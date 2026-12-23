@@ -1,0 +1,44 @@
+namespace blood_parser
+
+@derive(Copy, Show)
+struct TooBig { n: u64 }
+
+fn checked(n: u64) -> u64 fails { TooBig } {
+    if n > 100 { fail TooBig { n } } else { n }
+}
+
+fn page_size() -> u64 needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("page_size.txt") ?? ""
+    std.num.parse_u64(text.trim()) ?? 25
+}
+
+test "language: fixed clock provides deterministic time" {
+    provide { std.sys.Clock.Fixed } {
+        assert std.sys.Clock.now() == 0
+    }
+}
+
+test "ownership: a str slice borrows its lender" {
+    let text = "hello world"
+    let word = text[0..5]
+    assert word == "hello"
+}
+
+test "effects: catch and default a failure" {
+    assert (checked(50) ?? 0) == 50
+    assert (checked(200) ?? 100) == 100
+}
+
+test "bytes: reader parses little endian" {
+    let data: [u8; 4] = b"\x01\x00\x00\x00"
+    let r = std.bytes.Reader.new(data)
+    assert (r.u32_le() ?? 0) == 1
+}
+
+test "testing: read a file through MemFs" {
+    provide { std.sys.MemFs } {
+        assert page_size() == 25
+        std.sys.write_text("page_size.txt", "50\n")?
+        assert page_size() == 50
+    }
+}
