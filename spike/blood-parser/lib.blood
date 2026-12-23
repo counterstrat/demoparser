@@ -1,0 +1,9 @@
+namespace blood_parser
+
+pub fn greet() -> str {
+    "hello from blood_parser\n"
+}
+
+test "greets" {
+    assert greet() == "hello from blood_parser\n"
+}
