@@ -1,0 +1,1197 @@
+namespace blood_parser
+
+pub const NAME_BUF_CAP: u64 = 256u64
+
+@derive(Copy)
+pub struct PropValue {
+    pub present: bool
+    pub kind: u8
+    pub u64v: u64
+    pub i32v: i32
+    pub f32v: f32
+}
+
+pub const PROP_SLOTS: u64 = 11u64
+
+pub struct EntityState {
+    pub alive: bool
+    pub kind: u8
+    pub cls_id: u32
+    pub props: [PropValue; 11]
+    pub name_len: u32
+    pub name_bytes: [u8; 256]
+}
+
+fn empty_prop() -> PropValue {
+    PropValue { present: false, kind: DEC_NONE, u64v: 0u64, i32v: 0i32, f32v: 0.0f32 }
+}
+
+pub fn empty_entity() -> EntityState {
+    EntityState {
+        alive: false
+        kind: 0u8
+        cls_id: 0u32
+        props: [empty_prop(); 11]
+        name_len: 0u32
+        name_bytes: [0u8; 256]
+    }
+}
+
+fn empty_props_reset(mut ent: EntityState) {
+    for i in 0u64..PROP_SLOTS {
+        ent.props[i].present = false
+        ent.props[i].kind = DEC_NONE
+        ent.props[i].u64v = 0u64
+        ent.props[i].i32v = 0i32
+        ent.props[i].f32v = 0.0f32
+    }
+    ent.name_len = 0u32
+}
+
+@derive(Copy)
+pub struct DecodeOutcome {
+    pub last_relevant: i32
+    pub any_path: bool
+    pub n_decoded: u32
+    pub connect_touched: bool
+}
+
+priv fn fp_bump(mut fp: FieldPath, idx: u8, delta: i32) -> () fails { DemoParserError } {
+    if idx >= 7u8 {
+        fail DemoParserError.IllegalPathOp
+    }
+    fp.path[idx.to_u64()] += delta
+}
+
+priv fn fp_push(mut fp: FieldPath, value: i32, add: bool) -> () fails { DemoParserError } {
+    fp.last += 1u8
+    if fp.last >= 7u8 {
+        fail DemoParserError.IllegalPathOp
+    }
+    if add {
+        fp.path[fp.last.to_u64()] += value
+    } else {
+        fp.path[fp.last.to_u64()] = value
+    }
+}
+
+priv fn fp_pop(mut fp: FieldPath, n: u32) -> () fails { DemoParserError } {
+    if n > fp.last.to_u32() {
+        fail DemoParserError.IllegalPathOp
+    }
+    let k: u32 = 0u32
+    while k < n {
+        fp.path[fp.last.to_u64()] = 0i32
+        fp.last -= 1u8
+        k += 1u32
+    }
+}
+
+priv fn path_do_op(opcode: u8, mut r: Bitreader, mut fp: FieldPath) fails { DemoParserError } {
+    if opcode == 0u8 {
+        fp_bump(mut fp, fp.last, 1i32)?
+    } else if opcode == 1u8 {
+        fp_bump(mut fp, fp.last, 2i32)?
+    } else if opcode == 2u8 {
+        fp_bump(mut fp, fp.last, 3i32)?
+    } else if opcode == 3u8 {
+        fp_bump(mut fp, fp.last, 4i32)?
+    } else if opcode == 4u8 {
+        fp_bump(mut fp, fp.last, r.read_ubit_var_fp().to_i32() + 5i32)?
+    } else if opcode == 5u8 {
+        fp_push(mut fp, 0i32, false)?
+    } else if opcode == 6u8 {
+        fp_push(mut fp, r.read_ubit_var_fp().to_i32(), true)?
+    } else if opcode == 7u8 {
+        fp_bump(mut fp, fp.last, 1i32)?
+        fp_push(mut fp, 0i32, false)?
+    } else if opcode == 8u8 {
+        fp_bump(mut fp, fp.last, 1i32)?
+        fp_push(mut fp, r.read_ubit_var_fp().to_i32(), true)?
+    } else if opcode == 9u8 {
+        fp_bump(mut fp, fp.last, r.read_ubit_var_fp().to_i32())?
+        fp_push(mut fp, 0i32, false)?
+    } else if opcode == 10u8 {
+        fp_bump(mut fp, fp.last, r.read_ubit_var_fp().to_i32() + 2i32)?
+        fp_push(mut fp, r.read_ubit_var_fp().to_i32() + 1i32, true)?
+    } else if opcode == 11u8 {
+        fp_bump(mut fp, fp.last, r.read_nbits(3u32).to_i32() + 2i32)?
+        fp_push(mut fp, r.read_nbits(3u32).to_i32() + 1i32, false)?
+    } else if opcode == 12u8 {
+        fp_bump(mut fp, fp.last, r.read_nbits(4u32).to_i32() + 2i32)?
+        fp_push(mut fp, r.read_nbits(4u32).to_i32() + 1i32, false)?
+    } else if opcode == 13u8 {
+        fp_push(mut fp, r.read_ubit_var_fp().to_i32(), true)?
+        fp_push(mut fp, r.read_ubit_var_fp().to_i32(), true)?
+    } else if opcode == 14u8 {
+        fp_push(mut fp, r.read_nbits(5u32).to_i32(), false)?
+        fp_push(mut fp, r.read_nbits(5u32).to_i32(), false)?
+    } else if opcode == 15u8 {
+        fp_push(mut fp, r.read_ubit_var_fp().to_i32(), true)?
+        fp_push(mut fp, r.read_ubit_var_fp().to_i32(), true)?
+        fp_push(mut fp, r.read_ubit_var_fp().to_i32(), true)?
+    } else if opcode == 16u8 {
+        fp_push(mut fp, r.read_nbits(5u32).to_i32(), false)?
+        fp_push(mut fp, r.read_nbits(5u32).to_i32(), false)?
+        fp_push(mut fp, r.read_nbits(5u32).to_i32(), false)?
+    } else if opcode == 17u8 {
+        fp_bump(mut fp, fp.last, 1i32)?
+        fp_push(mut fp, r.read_ubit_var_fp().to_i32(), true)?
+        fp_push(mut fp, r.read_ubit_var_fp().to_i32(), true)?
+    } else if opcode == 18u8 {
+        fp_bump(mut fp, fp.last, 1i32)?
+        fp_push(mut fp, r.read_nbits(5u32).to_i32(), true)?
+        fp_push(mut fp, r.read_nbits(5u32).to_i32(), true)?
+    } else if opcode == 19u8 {
+        fp_bump(mut fp, fp.last, 1i32)?
+        fp_push(mut fp, r.read_ubit_var_fp().to_i32(), true)?
+        fp_push(mut fp, r.read_ubit_var_fp().to_i32(), true)?
+        fp_push(mut fp, r.read_ubit_var_fp().to_i32(), true)?
+    } else if opcode == 20u8 {
+        fp_bump(mut fp, fp.last, 1i32)?
+        fp_push(mut fp, r.read_nbits(5u32).to_i32(), true)?
+        fp_push(mut fp, r.read_nbits(5u32).to_i32(), true)?
+        fp_push(mut fp, r.read_nbits(5u32).to_i32(), true)?
+    } else if opcode == 21u8 {
+        fp_bump(mut fp, fp.last, r.read_u_bit_var().to_i32() + 2i32)?
+        fp_push(mut fp, r.read_ubit_var_fp().to_i32(), true)?
+        fp_push(mut fp, r.read_ubit_var_fp().to_i32(), true)?
+    } else if opcode == 22u8 {
+        fp_bump(mut fp, fp.last, r.read_u_bit_var().to_i32() + 2i32)?
+        fp_push(mut fp, r.read_nbits(5u32).to_i32(), true)?
+        fp_push(mut fp, r.read_nbits(5u32).to_i32(), true)?
+    } else if opcode == 23u8 {
+        fp_bump(mut fp, fp.last, r.read_u_bit_var().to_i32() + 2i32)?
+        fp_push(mut fp, r.read_ubit_var_fp().to_i32(), true)?
+        fp_push(mut fp, r.read_ubit_var_fp().to_i32(), true)?
+        fp_push(mut fp, r.read_ubit_var_fp().to_i32(), true)?
+    } else if opcode == 24u8 {
+        fp_bump(mut fp, fp.last, r.read_u_bit_var().to_i32() + 2i32)?
+        fp_push(mut fp, r.read_nbits(5u32).to_i32(), true)?
+        fp_push(mut fp, r.read_nbits(5u32).to_i32(), true)?
+        fp_push(mut fp, r.read_nbits(5u32).to_i32(), true)?
+    } else if opcode == 25u8 {
+        let n: u32 = r.read_u_bit_var()
+        fp_bump(mut fp, fp.last, r.read_u_bit_var().to_i32())?
+        let k: u32 = 0u32
+        while k < n {
+            fp_push(mut fp, r.read_ubit_var_fp().to_i32(), true)?
+            k += 1u32
+        }
+    } else if opcode == 26u8 {
+        let cnt: u64 = fp.last.to_u64() + 1u64
+        for i in 0u64..cnt {
+            if r.read_boolean() {
+                fp_bump(mut fp, i.to_u8(), r.read_varint32() + 1i32)?
+            }
+        }
+        let count: u32 = r.read_u_bit_var()
+        let k: u32 = 0u32
+        while k < count {
+            fp_push(mut fp, r.read_ubit_var_fp().to_i32(), false)?
+            k += 1u32
+        }
+    } else if opcode == 27u8 {
+        fp_pop(mut fp, 1u32)?
+        fp_bump(mut fp, fp.last, 1i32)?
+    } else if opcode == 28u8 {
+        fp_pop(mut fp, 1u32)?
+        fp_bump(mut fp, fp.last, r.read_ubit_var_fp().to_i32() + 1i32)?
+    } else if opcode == 29u8 {
+        fp_pop(mut fp, fp.last.to_u32())?
+        fp_bump(mut fp, 0u8, 1i32)?
+    } else if opcode == 30u8 {
+        fp_pop(mut fp, fp.last.to_u32())?
+        fp_bump(mut fp, 0u8, r.read_ubit_var_fp().to_i32() + 1i32)?
+    } else if opcode == 31u8 {
+        fp_pop(mut fp, fp.last.to_u32())?
+        fp_bump(mut fp, 0u8, r.read_nbits(3u32).to_i32() + 1i32)?
+    } else if opcode == 32u8 {
+        fp_pop(mut fp, fp.last.to_u32())?
+        fp_bump(mut fp, 0u8, r.read_nbits(6u32).to_i32() + 1i32)?
+    } else if opcode == 33u8 {
+        fp_pop(mut fp, r.read_ubit_var_fp())?
+        fp_bump(mut fp, fp.last, 1i32)?
+    } else if opcode == 34u8 {
+        fp_pop(mut fp, r.read_ubit_var_fp())?
+        fp_bump(mut fp, fp.last, r.read_varint32())?
+    } else if opcode == 35u8 {
+        fp_pop(mut fp, r.read_ubit_var_fp())?
+        let cnt: u64 = fp.last.to_u64() + 1u64
+        for i in 0u64..cnt {
+            if r.read_boolean() {
+                fp_bump(mut fp, i.to_u8(), r.read_varint32())?
+            }
+        }
+    } else if opcode == 36u8 {
+        let cnt: u64 = fp.last.to_u64() + 1u64
+        for i in 0u64..cnt {
+            if r.read_boolean() {
+                fp_bump(mut fp, i.to_u8(), r.read_varint32())?
+            }
+        }
+    } else if opcode == 37u8 {
+        if fp.last == 0u8 {
+            fail DemoParserError.IllegalPathOp
+        }
+        fp_bump(mut fp, fp.last - 1u8, 1i32)?
+    } else if opcode == 38u8 {
+        let cnt: u64 = fp.last.to_u64() + 1u64
+        for i in 0u64..cnt {
+            if r.read_boolean() {
+                fp_bump(mut fp, i.to_u8(), r.read_nbits(4u32).to_i32() - 7i32)?
+            }
+        }
+    } else {
+        fail DemoParserError.UnknownPathOp
+    }
+}
+
+priv fn parse_paths_bounded(
+    mut r: Bitreader,
+    bound: PathBound,
+    huf: [u8],
+    mut paths: Vec<FieldPath>
+) -> PathParseOutcome fails { DemoParserError } {
+    let fp = FieldPath { path: [-1i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], last: 0u8 }
+    let idx: u64 = 0u64
+    let last_rel: i32 = -1i32
+    let past: bool = false
+    loop {
+        if r.bits_remaining() == 0u64 {
+            fail DemoParserError.MalformedMessage
+        }
+        if r.bits_left < 17u32 {
+            r.refill()
+        }
+        let peeked: u64 = r.peek(17u32)
+        let pair: u64 = peeked * 2u64
+        let symbol: u8 = huf[pair]
+        let code_len: u8 = huf[pair + 1u64]
+        r.consume(code_len.to_u32())
+        if symbol == 39u8 {
+            break
+        }
+        path_do_op(symbol, mut r, mut fp)?
+        if !past {
+            if bound.is_past(fp) {
+                if last_rel < 0i32 {
+                    let out = PathParseOutcome { last_relevant: -1i32, any_path: true, n_paths: idx.to_u32() }
+                    return out
+                }
+                past = true
+            } else {
+                last_rel = idx.to_i32()
+            }
+        }
+        if idx >= paths.len() {
+            fail DemoParserError.MalformedMessage
+        }
+        paths[idx] = fp
+        idx += 1u64
+    }
+    let out = PathParseOutcome { last_relevant: last_rel, any_path: idx > 0u64, n_paths: idx.to_u32() }
+    out
+}
+
+@derive(Copy)
+pub struct PathParseOutcome {
+    pub last_relevant: i32
+    pub any_path: bool
+    pub n_paths: u32
+}
+
+priv fn decode_name_into(mut r: Bitreader, mut ent: EntityState) fails { DemoParserError } {
+    let len: u64 = 0u64
+    loop {
+        let c: u8 = r.read_nbits(8u32).to_u8()
+        if c == 0u8 {
+            break
+        }
+        if len >= NAME_BUF_CAP {
+            fail DemoParserError.MalformedMessage
+        }
+        ent.name_bytes[len] = c
+        len += 1u64
+    }
+    ent.name_len = len.to_u32()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn decode_fields_budgeted(
+    mut r: Bitreader,
+    mut ent: EntityState,
+    sers: Serializers,
+    root_ser: i32,
+    needed: NeededClass,
+    mut paths: Vec<FieldPath>,
+    huf: [u8],
+    is_baseline: bool
+) -> DecodeOutcome fails { DemoParserError } {
+    let parsed: PathParseOutcome = parse_paths_bounded(mut r, needed.bound, huf, mut paths)?
+    if parsed.last_relevant < 0i32 {
+        let out = DecodeOutcome { last_relevant: -1i32, any_path: parsed.any_path, n_decoded: 0u32, connect_touched: false }
+        return out
+    }
+    let last_i: u64 = parsed.last_relevant.to_u64()
+    let i: u64 = 0u64
+    let n_decoded: u32 = 0u32
+    let connect_touched: bool = false
+    while i <= last_i {
+        let fp: FieldPath = paths[i]
+        let node_idx: u32 = find_field_node(sers, root_ser, fp)?
+        let decoder: DecoderKind = decoder_from_node(sers, node_idx)?
+        let slot: i32 = find_needed_slot(needed, fp)
+        if slot >= 0i32 {
+            let slot_u: u64 = slot.to_u64()
+            if slot_u == SLOT_NAME.to_u64() {
+                decode_name_into(mut r, mut ent)?
+                ent.props[slot_u].present = true
+                ent.props[slot_u].kind = DEC_NONE
+                if !is_baseline && ent.kind == 1u8 {
+                    connect_touched = true
+                }
+            } else {
+                let qf_idx: u32 = node_qf_idx(sers, node_idx)
+                let val: DecodedValue = decode_scalar(mut r, decoder, qf_idx, sers.qf)?
+                ent.props[slot_u].present = true
+                ent.props[slot_u].kind = val.kind
+                if val.kind == DEC_F32 {
+                    ent.props[slot_u].f32v = val.f32v
+                    ent.props[slot_u].u64v = val.f32v.to_bits().to_u64()
+                } else if val.kind == DEC_I32 {
+                    ent.props[slot_u].i32v = val.i32v
+                    ent.props[slot_u].u64v = val.i32v.to_i64().to_u64()
+                } else if val.kind == DEC_U32 {
+                    ent.props[slot_u].u64v = val.u32v.to_u64()
+                } else if val.kind == DEC_U64 {
+                    ent.props[slot_u].u64v = val.u64v
+                }
+                if !is_baseline && ent.kind == 1u8 && (slot_u >= SLOT_TEAMNUM.to_u64() && slot_u <= SLOT_PAWN.to_u64()) {
+                    connect_touched = true
+                }
+            }
+            n_decoded += 1u32
+        } else {
+            let qf_idx: u32 = node_qf_idx(sers, node_idx)
+            skip_value(mut r, decoder, qf_idx, sers.qf)?
+        }
+        i += 1u64
+    }
+    let out = DecodeOutcome { last_relevant: parsed.last_relevant, any_path: parsed.any_path, n_decoded, connect_touched }
+    out
+}
+
+pub struct PlayerMetaData {
+    pub player_entity_id: i32
+    pub steamid: Option<u64>
+    pub controller_entid: Option<i32>
+    pub name: Option<str>
+    pub team_num: Option<u32>
+}
+
+pub struct ParseStats {
+    pub frames_first: u64
+    pub frames_second: u64
+    pub serializer_count: u64
+    pub class_count: u64
+    pub qf_count: u64
+    pub packet_entity_messages: u64
+    pub packet_entity_entries: u64
+    pub collected_calls: u64
+    pub candidate_rows: u64
+    pub sparse_rows: u64
+    pub skipped_rows: u64
+    pub baselines_count: u64
+    pub string_table_creates: u64
+    pub string_table_updates: u64
+    pub decode_calls: u64
+}
+
+pub struct RestrictedResult {
+    pub stream: EntitySparseStream
+    pub ticks: Vec<u32>
+    pub stats: ParseStats
+}
+
+pub struct ParserState {
+    pub ser: Serializers,
+    pub cls_len: u32,
+    pub cls_root_ser: Vec<i32>,
+    pub cls_kind: Vec<u8>,
+    pub cls_needed: Vec<NeededClass>,
+    pub huf: Vec<u8>,
+    pub baselines: BaselineStore,
+    pub st_tables: Vec<TableMetaEntry>,
+    pub entities: Vec<EntityState>,
+    pub players: Vec<PlayerMetaData>,
+    pub paths: Vec<FieldPath>,
+    pub events: Vec<i32>,
+    pub stream: EntitySparseStream,
+    pub ticks: Vec<u32>,
+    pub tick: i32,
+    pub frames_first: u64,
+    pub frames_second: u64,
+    pub packet_entity_messages: u64,
+    pub packet_entity_entries: u64,
+    pub collected_calls: u64,
+    pub candidate_rows: u64,
+    pub string_table_creates: u64,
+    pub string_table_updates: u64,
+    pub decode_calls: u64,
+}
+
+pub const PATH_SLOTS: u64 = 16384u64
+pub const ENTITY_INITIAL: u64 = 1024u64
+
+pub fn ParserState.new(huf_bytes: [u8]) -> ParserState {
+    let huf: Vec<u8> = Vec.with_capacity(262144u64)
+    huf.push_bytes(huf_bytes)
+    if huf.len() > 262144u64 {
+        huf.truncate(262144u64)
+    }
+    if huf.len() < 262144u64 {
+        huf.resize_u8(262144u64, 0u8)
+    }
+    let paths: Vec<FieldPath> = Vec.with_capacity(PATH_SLOTS)
+    let empty_fp = FieldPath { path: [-1i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], last: 0u8 }
+    for _ in 0u64..PATH_SLOTS {
+        paths.push(empty_fp)
+    }
+    let entities: Vec<EntityState> = Vec.with_capacity(ENTITY_INITIAL)
+    for _ in 0u64..ENTITY_INITIAL {
+        entities.push(empty_entity())
+    }
+    ParserState {
+        ser: Serializers.new_empty()
+        cls_len: 0u32
+        cls_root_ser: []
+        cls_kind: []
+        cls_needed: []
+        huf
+        baselines: BaselineStore.new()
+        st_tables: []
+        entities
+        players: []
+        paths
+        events: Vec.with_capacity(4096u64)
+        stream: EntitySparseStream.new()
+        ticks: Vec.with_capacity(60000u64)
+        tick: 0i32
+        frames_first: 0u64
+        frames_second: 0u64
+        packet_entity_messages: 0u64
+        packet_entity_entries: 0u64
+        collected_calls: 0u64
+        candidate_rows: 0u64
+        string_table_creates: 0u64
+        string_table_updates: 0u64
+        decode_calls: 0u64
+    }
+}
+
+priv fn bits_for_len(len: u32) -> u32 {
+    if len <= 1u32 {
+        return 0u32
+    }
+    let n: u64 = len.to_u64() - 1u64
+    let b: u32 = 0u32
+    let x: u64 = n
+    while x > 0u64 {
+        b += 1u32
+        x >>= 1u64
+    }
+    b
+}
+
+priv fn entity_handle_index(handle: u32) -> i32 {
+    if handle == 0x00ff_ffffu32 || handle == 0xffff_ffffu32 {
+        -1i32
+    } else {
+        (handle & 0x3fffu32).to_i32()
+    }
+}
+
+priv fn ensure_entities(mut st: ParserState, idx: u64) -> () fails { DemoParserError } {
+    if idx > 100000u64 {
+        fail DemoParserError.EntityNotFound
+    }
+    while st.entities.len() <= idx {
+        st.entities.push(empty_entity())
+    }
+}
+
+priv fn jump_to_end(mut r: Bitreader, entity_end: u64) -> () fails { DemoParserError } {
+    let pos: u64 = r.bit_pos()
+    if pos > entity_end {
+        fail DemoParserError.MalformedMessage
+    }
+    r.skip((entity_end - pos).to_u32())
+}
+
+priv fn load_sendtables_payload(mut st: ParserState, payload: [u8]) fails { DemoParserError } {
+    let off: u64 = 0u64
+    let len: u64 = 0u64
+    let found: bool = false
+    let pos: u64 = 0u64
+    while pos < payload.len() {
+        let f: WireField = wire_next(payload, mut pos)?
+        if f.field == 1u32 && f.wire == 2u32 {
+            off = f.start
+            len = f.len
+            found = true
+        }
+    }
+    if !found {
+        fail DemoParserError.MalformedMessage
+    }
+    let data = payload[off..off + len]
+    let ptr: u64 = 0u64
+    let n: u32 = read_varint(data, mut ptr)?
+    let n64: u64 = n.to_u64()
+    if ptr > data.len() || n64 > data.len() - ptr {
+        fail DemoParserError.MalformedMessage
+    }
+    let inner = data[ptr..ptr + n64]
+    let msg: CSVCMsg_FlattenedSerializer = try { CSVCMsg_FlattenedSerializer.decode(inner, proto.Options.standard())? } catch { _e => fail DemoParserError.MalformedMessage }
+    st.ser = Serializers.from_flattened(msg)?
+}
+
+priv fn load_class_info_payload(mut st: ParserState, payload: [u8]) fails { DemoParserError } {
+    let ids: Vec<i32> = []
+    let names: Vec<str> = []
+    let pos: u64 = 0u64
+    while pos < payload.len() {
+        let f: WireField = wire_next(payload, mut pos)?
+        if f.field == 1u32 && f.wire == 2u32 {
+            let cls = payload[f.start..f.start + f.len]
+            let ipos: u64 = 0u64
+            let cid: i32 = 0i32
+            let cname: str = ""
+            while ipos < cls.len() {
+                let inf: WireField = wire_next(cls, mut ipos)?
+                if inf.field == 1u32 && inf.wire == 0u32 {
+                    cid = inf.varint.to_u32().to_i32()
+                } else if inf.field == 2u32 && inf.wire == 2u32 {
+                    cname = std.text.from_utf8_lossy(cls[inf.start..inf.start + inf.len])
+                }
+            }
+            ids.push(cid)
+            names.push(cname)
+        }
+    }
+    let cls_len: u32 = (ids.len() + 1u64).to_u32()
+    let root_sers: Vec<i32> = Vec.with_capacity(cls_len.to_u64())
+    let kinds: Vec<u8> = Vec.with_capacity(cls_len.to_u64())
+    let neededs: Vec<NeededClass> = Vec.with_capacity(cls_len.to_u64())
+    let used: Vec<str> = []
+    for cid in 0u32..cls_len {
+        let nm: str = ""
+        let found: bool = for j in 0u64..ids.len() {
+            if ids[j] == cid.to_i32() {
+                nm = names[j].clone()
+                break true
+            }
+        } else {
+            false
+        }
+        let root_ser: i32 = -1i32
+        let kind: u8 = 0u8
+        let needed: NeededClass = empty_needed_class()
+        if found && nm.len() > 0u64 {
+            let already: bool = for u in 0u64..used.len() {
+                if used[u] == nm {
+                    break true
+                }
+            } else {
+                false
+            }
+            if !already {
+                if st.ser.by_name.lookup_str(nm) is .Some(si) {
+                    used.push(nm.clone())
+                    root_ser = si
+                    if nm == "CCSPlayerController" {
+                        kind = 1u8
+                    }
+                    if nm == "CCSPlayerPawn" || nm == "CCSPlayerController" {
+                        needed = build_needed_class(st.ser, si)
+                    }
+                }
+            }
+        }
+        root_sers.push(root_ser)
+        kinds.push(kind)
+        neededs.push(move needed)
+    }
+    st.cls_len = cls_len
+    st.cls_root_ser = root_sers
+    st.cls_kind = kinds
+    st.cls_needed = neededs
+}
+
+priv fn parse_create_stringtable_first(mut st: ParserState, msg_bytes: [u8]) fails { DemoParserError } {
+    let msg: CSVCMsg_CreateStringTable = try { CSVCMsg_CreateStringTable.decode(msg_bytes, proto.Options.standard())? } catch { _e => fail DemoParserError.MalformedMessage }
+    let name: str = msg.name ?? ""
+    let kind: u8 = table_kind(name)
+    if kind == TK_OTHER {
+        return
+    }
+    let raw: Vec<u8> = msg.string_data ?? []
+    let compressed: bool = msg.data_compressed ?? false
+    let data: Vec<u8> = if compressed {
+        try { snappy.decompress(raw.view_of(), snappy.DEFAULT_MAX_OUT)? } catch { _e => fail DemoParserError.MalformedMessage }
+    } else {
+        raw
+    }
+    let meta = TableMetaEntry {
+        kind
+        user_data_fixed: msg.user_data_fixed_size ?? false
+        user_data_size: msg.user_data_size ?? 0i32
+        flags: msg.flags ?? 0i32
+        var_bit_counts: msg.using_varint_bitcounts ?? false
+    }
+    let n_updates: i32 = msg.num_entries ?? 0i32
+    parse_string_table_entries(data.view_of(), n_updates, meta, mut st.baselines)?
+    st.st_tables.push(meta)
+    st.string_table_creates += 1u64
+}
+
+priv fn parse_update_stringtable_first(mut st: ParserState, msg_bytes: [u8]) fails { DemoParserError } {
+    let msg: CSVCMsg_UpdateStringTable = try { CSVCMsg_UpdateStringTable.decode(msg_bytes, proto.Options.standard())? } catch { _e => fail DemoParserError.MalformedMessage }
+    let tid: i32 = msg.table_id ?? 0i32
+    if tid < 0i32 || tid.to_u64() >= st.st_tables.len() {
+        fail DemoParserError.StringTableNotFound
+    }
+    let meta = st.st_tables[tid.to_u64()]
+    let data: Vec<u8> = msg.string_data ?? []
+    let n_updates: i32 = msg.num_changed_entries ?? 0i32
+    parse_string_table_entries(data.view_of(), n_updates, meta, mut st.baselines)?
+    st.st_tables.push(meta)
+    st.string_table_updates += 1u64
+}
+
+priv fn parse_create_stringtable_second(mut st: ParserState, msg_bytes: [u8]) fails { DemoParserError } {
+    let msg: CSVCMsg_CreateStringTable = try { CSVCMsg_CreateStringTable.decode(msg_bytes, proto.Options.standard())? } catch { _e => fail DemoParserError.MalformedMessage }
+    let name: str = msg.name ?? ""
+    let kind: u8 = table_kind(name)
+    let raw: Vec<u8> = msg.string_data ?? []
+    let compressed: bool = msg.data_compressed ?? false
+    let data: Vec<u8> = if compressed {
+        try { snappy.decompress(raw.view_of(), snappy.DEFAULT_MAX_OUT)? } catch { _e => fail DemoParserError.MalformedMessage }
+    } else {
+        raw
+    }
+    let meta = TableMetaEntry {
+        kind
+        user_data_fixed: msg.user_data_fixed_size ?? false
+        user_data_size: msg.user_data_size ?? 0i32
+        flags: msg.flags ?? 0i32
+        var_bit_counts: msg.using_varint_bitcounts ?? false
+    }
+    let n_updates: i32 = msg.num_entries ?? 0i32
+    parse_string_table_entries(data.view_of(), n_updates, meta, mut st.baselines)?
+    st.st_tables.push(meta)
+    st.string_table_creates += 1u64
+}
+
+priv fn parse_update_stringtable_second(mut st: ParserState, msg_bytes: [u8]) fails { DemoParserError } {
+    let msg: CSVCMsg_UpdateStringTable = try { CSVCMsg_UpdateStringTable.decode(msg_bytes, proto.Options.standard())? } catch { _e => fail DemoParserError.MalformedMessage }
+    let tid: i32 = msg.table_id ?? 0i32
+    if tid < 0i32 || tid.to_u64() >= st.st_tables.len() {
+        return
+    }
+    let meta = st.st_tables[tid.to_u64()]
+    let data: Vec<u8> = msg.string_data ?? []
+    let n_updates: i32 = msg.num_changed_entries ?? 0i32
+    parse_string_table_entries(data.view_of(), n_updates, meta, mut st.baselines)?
+    st.st_tables.push(meta)
+    st.string_table_updates += 1u64
+}
+
+priv fn skip_net_bytes(mut r: Bitreader, size: u32) fails { DemoParserError } {
+    let bits: u64 = size.to_u64() * 8u64
+    if bits > r.bits_remaining() || bits > std.u32.MAX.to_u64() {
+        fail DemoParserError.MalformedMessage
+    }
+    r.skip(bits.to_u32())
+}
+
+priv fn coord_from_ent(ent: EntityState, cell_slot: u64, off_slot: u64) -> Option<f32> {
+    let c = ent.props[cell_slot]
+    let o = ent.props[off_slot]
+    if c.present && o.present && c.kind == DEC_U32 && o.kind == DEC_F32 {
+        let cell_f: f32 = c.u64v.to_u32().to_f32()
+        let val: f32 = (cell_f * 512.0f32 - 16384.0f32) + o.f32v
+        return .Some(val)
+    }
+    .None
+}
+
+pub fn gather_extra_info(mut st: ParserState, entity_id: i32, is_baseline: bool) fails { DemoParserError } {
+    let _ = is_baseline
+    if entity_id < 0i32 || entity_id.to_u64() >= st.entities.len() {
+        fail DemoParserError.EntityNotFound
+    }
+    let idx: u64 = entity_id.to_u64()
+    if !st.entities[idx].alive || st.entities[idx].kind != 1u8 {
+        return
+    }
+    let e = st.entities[idx]
+    let p_team = e.props[SLOT_TEAMNUM.to_u64()]
+    let team_num: Option<u32> = if p_team.present {
+        if p_team.kind != DEC_U32 {
+            fail DemoParserError.MalformedMessage
+        }
+        .Some(p_team.u64v.to_u32())
+    } else {
+        .None
+    }
+    let p_name = e.props[SLOT_NAME.to_u64()]
+    let name: Option<str> = if p_name.present {
+        let nlen: u64 = e.name_len.to_u64()
+        .Some(std.text.from_utf8_lossy(e.name_bytes[0u64..nlen]))
+    } else {
+        .None
+    }
+    let p_steam = e.props[SLOT_STEAMID.to_u64()]
+    let steamid: Option<u64> = if p_steam.present {
+        if p_steam.kind != DEC_U64 {
+            fail DemoParserError.MalformedMessage
+        }
+        .Some(p_steam.u64v)
+    } else {
+        .None
+    }
+    let p_pawn = e.props[SLOT_PAWN.to_u64()]
+    let pawn: Option<i32> = if p_pawn.present {
+        if p_pawn.kind != DEC_U32 {
+            fail DemoParserError.MalformedMessage
+        }
+        .Some(entity_handle_index(p_pawn.u64v.to_u32()))
+    } else {
+        .None
+    }
+    if pawn is .Some(eid_pawn) {
+        let steam_ok: bool = if steamid is .Some(sv) { sv != 0u64 } else { true }
+        let team_ok: bool = if team_num is .Some(tv) { tv != 1u32 } else { true }
+        if eid_pawn != -1i32 && steam_ok && team_ok {
+            let remove_idx: i64 = -1i64
+            for j in 0u64..st.players.len() {
+                if st.players[j].steamid == steamid {
+                    remove_idx = j.to_i64()
+                    break
+                }
+            }
+            if remove_idx >= 0i64 {
+                let _discarded = try { st.players.remove(remove_idx.to_u64())? } catch { _e => fail DemoParserError.MalformedMessage }
+            }
+            let found: bool = false
+            let existing_idx: u64 = 0u64
+            let insert_at: u64 = st.players.len()
+            for j in 0u64..st.players.len() {
+                let pid: i32 = st.players[j].player_entity_id
+                if pid == eid_pawn {
+                    found = true
+                    existing_idx = j
+                    break
+                }
+                if pid > eid_pawn && insert_at == st.players.len() {
+                    insert_at = j
+                }
+            }
+            if found {
+                st.players[existing_idx].steamid = steamid
+                st.players[existing_idx].controller_entid = .Some(entity_id)
+                st.players[existing_idx].name = name
+                st.players[existing_idx].team_num = team_num
+            } else {
+                let meta = PlayerMetaData {
+                    player_entity_id: eid_pawn
+                    steamid
+                    controller_entid: .Some(entity_id)
+                    name
+                    team_num
+                }
+                try { st.players.insert(insert_at, move meta)? } catch { _e => fail DemoParserError.MalformedMessage }
+            }
+        }
+    }
+}
+
+priv fn create_new_entity(mut st: ParserState, mut r: Bitreader, entity_id: i32) fails { DemoParserError } {
+    if entity_id < 0i32 || entity_id > 100000i32 {
+        fail DemoParserError.EntityNotFound
+    }
+    let cls_bits: u32 = bits_for_len(st.cls_len)
+    let cls_id: u32 = r.read_nbits(cls_bits)
+    let _serial: u32 = r.read_nbits(17u32)
+    let _unknown: u32 = r.read_varint()
+    if cls_id >= st.cls_len {
+        fail DemoParserError.ClassNotFound
+    }
+    let cid_u: u64 = cls_id.to_u64()
+    let kind: u8 = st.cls_kind[cid_u]
+    let idx: u64 = entity_id.to_u64()
+    ensure_entities(mut st, idx)?
+    st.entities[idx].alive = true
+    st.entities[idx].kind = kind
+    st.entities[idx].cls_id = cls_id
+    empty_props_reset(mut st.entities[idx])
+    if st.cls_needed[cid_u].has_needed {
+        if st.baselines.get_cloned(cls_id) is .Some(base_bytes) {
+            let br = Bitreader.new(base_bytes.view_of())
+            let root_ser: i32 = st.cls_root_ser[cid_u]
+            let needed = st.cls_needed[cid_u]
+            let outcome = decode_fields_budgeted(
+                mut br,
+                mut st.entities[idx],
+                st.ser,
+                root_ser,
+                needed,
+                mut st.paths,
+                st.huf.view_of(),
+                true,
+            )?
+            st.decode_calls += 1u64
+            if outcome.n_decoded > 0u32 {
+                gather_extra_info(mut st, entity_id, true)?
+            }
+        }
+    }
+}
+
+priv fn update_entity_needed(
+    mut st: ParserState,
+    mut r: Bitreader,
+    entity_id: i32,
+    entity_end: u64,
+    is_create: bool
+) fails { DemoParserError } {
+    if entity_id < 0i32 || entity_id.to_u64() >= st.entities.len() {
+        fail DemoParserError.EntityNotFound
+    }
+    let idx: u64 = entity_id.to_u64()
+    if !st.entities[idx].alive {
+        fail DemoParserError.EntityNotFound
+    }
+    let cls_id: u32 = st.entities[idx].cls_id
+    if cls_id.to_u64() >= st.cls_needed.len() {
+        fail DemoParserError.ClassNotFound
+    }
+    let cid_u: u64 = cls_id.to_u64()
+    let needed = st.cls_needed[cid_u]
+    if !needed.has_needed {
+        jump_to_end(mut r, entity_end)?
+        return
+    }
+    let root_ser: i32 = st.cls_root_ser[cid_u]
+    let outcome = decode_fields_budgeted(
+        mut r,
+        mut st.entities[idx],
+        st.ser,
+        root_ser,
+        needed,
+        mut st.paths,
+        st.huf.view_of(),
+        false,
+    )?
+    st.decode_calls += 1u64
+    jump_to_end(mut r, entity_end)?
+    if outcome.n_decoded > 0u32 || (is_create && outcome.any_path) {
+        gather_extra_info(mut st, entity_id, false)?
+    }
+    if outcome.connect_touched {
+        st.events.push(entity_id)
+    }
+}
+
+priv fn parse_packet_ents(mut st: ParserState, msg_bytes: [u8]) fails { DemoParserError } {
+    let updated: i32 = 0i32
+    let pvs: u32 = 0u32
+    let data_start: u64 = 0u64
+    let data_len: u64 = 0u64
+    let ser_start: u64 = 0u64
+    let ser_len: u64 = 0u64
+    let pos: u64 = 0u64
+    while pos < msg_bytes.len() {
+        let f: WireField = wire_next(msg_bytes, mut pos)?
+        if f.field == 2u32 && f.wire == 0u32 {
+            updated = f.varint.to_u32().to_i32()
+        } else if f.field == 7u32 && f.wire == 2u32 {
+            data_start = f.start
+            data_len = f.len
+        } else if f.field == 13u32 && f.wire == 2u32 {
+            ser_start = f.start
+            ser_len = f.len
+        } else if f.field == 16u32 && f.wire == 0u32 {
+            pvs = f.varint.to_u32()
+        }
+    }
+    let data = msg_bytes[data_start..data_start + data_len]
+    let serialized = msg_bytes[ser_start..ser_start + ser_len]
+    st.events.clear()
+    if updated > 0i32 {
+        if updated.to_u64() > data.len() {
+            fail DemoParserError.MalformedMessage
+        }
+        st.packet_entity_entries += updated.to_u64()
+        let r = Bitreader.new(data)
+        let offs = Bitreader.new(serialized)
+        let entity_id: i32 = -1i32
+        let k: u64 = 0u64
+        while k < updated.to_u64() {
+            let delta: u32 = r.read_u_bit_var()
+            entity_id += 1i32 + delta.to_i32()
+            let cmd: u32 = r.read_nbits(2u32)
+            if cmd == 1u32 || cmd == 3u32 {
+                if entity_id >= 0i32 && entity_id.to_u64() < st.entities.len() {
+                    st.entities[entity_id.to_u64()].alive = false
+                }
+            } else if cmd == 2u32 {
+                let bits_this: u32 = offs.read_varint()
+                create_new_entity(mut st, mut r, entity_id)?
+                let end: u64 = r.bit_pos() + bits_this.to_u64()
+                update_entity_needed(mut st, mut r, entity_id, end, true)?
+            } else if cmd == 0u32 {
+                if pvs != 0u32 {
+                    if (r.read_nbits(2u32) & 1u32) == 1u32 {
+                        k += 1u64
+                        continue
+                    }
+                }
+                let bits_this: u32 = offs.read_varint()
+                let end: u64 = r.bit_pos() + bits_this.to_u64()
+                update_entity_needed(mut st, mut r, entity_id, end, false)?
+            } else {
+                fail DemoParserError.MalformedMessage
+            }
+            k += 1u64
+        }
+    }
+    for ei in 0u64..st.events.len() {
+        let eid: i32 = st.events[ei]
+        if eid >= 0i32 && eid.to_u64() < st.entities.len() && st.entities[eid.to_u64()].alive {
+            gather_extra_info(mut st, eid, false)?
+        }
+    }
+    st.events.clear()
+}
+
+priv fn collect_rows(mut st: ParserState) {
+    st.collected_calls += 1u64
+    st.ticks.push(st.tick.to_u32())
+    st.candidate_rows += st.players.len()
+    let tick_u: u32 = st.tick.to_u32()
+    for pi in 0u64..st.players.len() {
+        let p = st.players[pi]
+        let steamid: u64 = p.steamid ?? 0u64
+        let eid: i32 = p.player_entity_id
+        let x: Option<f32> = .None
+        let y: Option<f32> = .None
+        let z: Option<f32> = .None
+        let h: Option<i32> = .None
+        if eid >= 0i32 && eid.to_u64() < st.entities.len() && st.entities[eid.to_u64()].alive {
+            let ent = st.entities[eid.to_u64()]
+            x = coord_from_ent(ent, SLOT_CELL_X.to_u64(), SLOT_OFF_X.to_u64())
+            y = coord_from_ent(ent, SLOT_CELL_Y.to_u64(), SLOT_OFF_Y.to_u64())
+            z = coord_from_ent(ent, SLOT_CELL_Z.to_u64(), SLOT_OFF_Z.to_u64())
+            let hp = ent.props[SLOT_HEALTH.to_u64()]
+            if hp.present && hp.kind == DEC_I32 {
+                h = .Some(hp.i32v)
+            }
+        }
+        st.stream.emit_row(tick_u, steamid, p.name, x, y, z, h)
+    }
+}
+
+priv fn parse_packet_scratch(mut st: ParserState, data: [u8], first_pass: bool, is_fullpacket: bool, mut msg_buf: Vec<u8>) fails { DemoParserError } {
+    let r = Bitreader.new(data)
+    while r.bits_remaining() > 8u64 {
+        let mt: u32 = r.read_u_bit_var()
+        let size: u32 = r.read_varint()
+        if first_pass {
+            if mt == 44u32 || mt == 45u32 || mt == 51u32 {
+                r.read_n_bytes_into(mut msg_buf, size.to_u64())?
+                if mt == 44u32 {
+                    parse_create_stringtable_first(mut st, msg_buf.view_of())?
+                } else if mt == 45u32 {
+                    parse_update_stringtable_first(mut st, msg_buf.view_of())?
+                } else {
+                    st.st_tables.clear()
+                }
+            } else {
+                skip_net_bytes(mut r, size)?
+            }
+        } else {
+            if mt == 44u32 || mt == 45u32 || mt == 51u32 || mt == 55u32 {
+                if mt == 55u32 && is_fullpacket {
+                    st.packet_entity_messages += 1u64
+                    skip_net_bytes(mut r, size)?
+                } else {
+                    r.read_n_bytes_into(mut msg_buf, size.to_u64())?
+                    if mt == 55u32 {
+                        st.packet_entity_messages += 1u64
+                        parse_packet_ents(mut st, msg_buf.view_of())?
+                        if !is_fullpacket {
+                            collect_rows(mut st)
+                        }
+                    } else if mt == 44u32 {
+                        parse_create_stringtable_second(mut st, msg_buf.view_of())?
+                    } else if mt == 45u32 {
+                        parse_update_stringtable_second(mut st, msg_buf.view_of())?
+                    } else {
+                        st.st_tables.clear()
+                    }
+                }
+            } else {
+                skip_net_bytes(mut r, size)?
+            }
+        }
+    }
+}
+
+priv fn rd_outer_varint(demo: [u8], mut ptr: u64) -> Option<u32> fails { DemoParserError } {
+    let out: Option<u32> = try {
+        .Some(read_varint(demo, mut ptr)?)
+    } catch {
+        DemoParserError.OutOfBytesError => .None
+        e => fail e
+    }
+    out
+}
+
+priv fn walk_demo_frames(mut st: ParserState, demo: [u8], first_pass: bool) fails { DemoParserError } {
+    let decomp_buf: Vec<u8> = Vec.new<u8>()
+    let msg_buf: Vec<u8> = Vec.with_capacity(1024u64)
+    let ptr: u64 = 16u64
+    let len: u64 = demo.len()
+    while ptr + 3u64 <= len {
+        let cmd_opt: Option<u32> = rd_outer_varint(demo, mut ptr)?
+        if cmd_opt is .None {
+            break
+        }
+        let cmd: u32 = cmd_opt ?? 0u32
+        let tick_opt: Option<u32> = rd_outer_varint(demo, mut ptr)?
+        if tick_opt is .None {
+            break
+        }
+        let size_opt: Option<u32> = rd_outer_varint(demo, mut ptr)?
+        if size_opt is .None {
+            break
+        }
+        let size: u32 = size_opt ?? 0u32
+        let tick: u32 = tick_opt ?? 0u32
+        let msg_type: u32 = cmd & 0xffff_ffbfu32
+        let is_compressed: bool = (cmd & 64u32) == 64u32
+        if msg_type > 18u32 {
+            fail DemoParserError.MalformedMessage
+        }
+        st.tick = tick.to_i32()
+        let size64: u64 = size.to_u64()
+        if size64 > len - ptr {
+            break
+        }
+        let payload_start: u64 = ptr
+        let payload_end: u64 = ptr + size64
+        ptr = payload_end
+        if first_pass {
+            st.frames_first += 1u64
+        } else {
+            st.frames_second += 1u64
+        }
+        if msg_type == 0u32 {
+            break
+        }
+        let handle_frame: bool = if first_pass {
+            msg_type == 4u32 || msg_type == 5u32 || msg_type == 8u32 || msg_type == 13u32
+        } else {
+            msg_type == 7u32 || msg_type == 8u32 || msg_type == 13u32
+        }
+        if !handle_frame {
+            continue
+        }
+        let raw = demo[payload_start..payload_end]
+        if is_compressed {
+            decomp_buf.clear()
+            let written: u64 = try { snappy.decompress_into(raw, snappy.DEFAULT_MAX_OUT, mut decomp_buf)? } catch { _e => fail DemoParserError.MalformedMessage }
+            let payload = decomp_buf.view_of()[0u64..written]
+            dispatch_frame(mut st, msg_type, payload, first_pass, mut msg_buf)?
+        } else {
+            dispatch_frame(mut st, msg_type, raw, first_pass, mut msg_buf)?
+        }
+    }
+}
+
+priv fn dispatch_frame(mut st: ParserState, msg_type: u32, payload: [u8], first_pass: bool, mut msg_buf: Vec<u8>) fails { DemoParserError } {
+    if first_pass {
+        if msg_type == 4u32 {
+            load_sendtables_payload(mut st, payload)?
+        } else if msg_type == 5u32 {
+            load_class_info_payload(mut st, payload)?
+        } else if msg_type == 8u32 {
+            let range: DataRange = parse_demo_packet_data_range(payload)?
+            if range.len > 0u64 {
+                let data = payload[range.start..range.start + range.len]
+                parse_packet_scratch(mut st, data, true, false, mut msg_buf)?
+            }
+        } else if msg_type == 13u32 {
+            parse_demo_full_packet_string_table(payload, mut st.baselines)?
+        }
+    } else {
+        if msg_type == 7u32 || msg_type == 8u32 {
+            let range: DataRange = parse_demo_packet_data_range(payload)?
+            if range.len > 0u64 {
+                let data = payload[range.start..range.start + range.len]
+                parse_packet_scratch(mut st, data, false, false, mut msg_buf)?
+            }
+        } else if msg_type == 13u32 {
+            st.st_tables.clear()
+            parse_demo_full_packet_string_table(payload, mut st.baselines)?
+            let range: DataRange = parse_demo_full_packet_packet_range(payload)?
+            if range.len > 0u64 {
+                let data = payload[range.start..range.start + range.len]
+                parse_packet_scratch(mut st, data, false, true, mut msg_buf)?
+            }
+        }
+    }
+}
+
+fn demo_magic_ok(demo: [u8]) -> bool {
+    if demo.len() < 16u64 {
+        return false
+    }
+    let magic: [u8; 8] = [80u8, 66u8, 68u8, 69u8, 77u8, 83u8, 50u8, 0u8]
+    for i in 0u64..8u64 {
+        if demo[i] != magic[i] {
+            return false
+        }
+    }
+    true
+}
+
+pub fn parse_restricted_demo(demo: [u8], huf_bytes: [u8]) -> RestrictedResult fails { DemoParserError } {
+    if !demo_magic_ok(demo) {
+        fail DemoParserError.MalformedMessage
+    }
+    let st = ParserState.new(huf_bytes)
+    walk_demo_frames(mut st, demo, true)?
+    walk_demo_frames(mut st, demo, false)?
+    let stats = ParseStats {
+        frames_first: st.frames_first
+        frames_second: st.frames_second
+        serializer_count: st.ser.defs.len()
+        class_count: st.cls_len.to_u64() - 1u64
+        qf_count: st.ser.qf.len()
+        packet_entity_messages: st.packet_entity_messages
+        packet_entity_entries: st.packet_entity_entries
+        collected_calls: st.collected_calls
+        candidate_rows: st.candidate_rows
+        sparse_rows: st.stream.len()
+        skipped_rows: st.stream.skipped()
+        baselines_count: st.baselines.len()
+        string_table_creates: st.string_table_creates
+        string_table_updates: st.string_table_updates
+        decode_calls: st.decode_calls
+    }
+    RestrictedResult { stream: st.stream, ticks: st.ticks, stats }
+}

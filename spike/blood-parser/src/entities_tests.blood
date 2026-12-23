@@ -1,0 +1,1043 @@
+namespace blood_parser
+
+@derive(Show)
+enum EntityTestError {
+    MissingAsset { msg: str }
+    BadGolden
+}
+
+fn ent_read_candidates(candidates: Vec<str>, missing: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, EntityTestError } {
+    for p in candidates {
+        let exists = try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
+        if exists {
+            return std.sys.Fs.read(p)?
+        }
+    }
+    fail .MissingAsset { msg: missing.clone() }
+}
+
+fn ent_read_demo() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, EntityTestError } {
+    let c: Vec<str> = ["../../src/parser/test_demo.dem", "src/parser/test_demo.dem", "../src/parser/test_demo.dem"]
+    ent_read_candidates(c, "missing src/parser/test_demo.dem")?
+}
+
+fn ent_read_huf() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, EntityTestError } {
+    let c: Vec<str> = ["../../src/parser/src/second_pass/huf.b", "src/parser/src/second_pass/huf.b", "../src/parser/src/second_pass/huf.b"]
+    ent_read_candidates(c, "missing src/parser/src/second_pass/huf.b")?
+}
+
+test "entities smoke restricted parse" {
+    provide { std.sys.Host } {
+        let huf = ent_read_huf()?
+        let demo = ent_read_demo()?
+        let out = parse_restricted_demo(demo.view_of(), huf.view_of())?
+        assert out.stats.collected_calls == 57970u64
+        assert out.ticks.len() == 57970u64
+        assert out.stats.sparse_rows == 249023u64
+        assert out.stats.skipped_rows == 330677u64
+        assert out.stats.packet_entity_messages == 57986u64
+    }
+}
+
+fn ent_read_dense_golden() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, EntityTestError } {
+    let c: Vec<str> = ["../golden/entities/dense.bin.snappy", "spike/golden/entities/dense.bin.snappy"]
+    let compressed = ent_read_candidates(c, "missing spike/golden/entities/dense.bin.snappy; regenerate with cargo run -p counterstrat-demoparser --release --bin spike_golden_dump -- entities src/parser/test_demo.dem spike/golden/entities")?
+    try { snappy.decompress(compressed.view_of(), snappy.DEFAULT_MAX_OUT)? } catch { _e => fail EntityTestError.BadGolden }
+}
+
+fn ent_prim_col(batch: arrow.RecordBatch, idx: u64) -> view arrow.PrimitiveArray from { batch } fails { arrow.Error } {
+    match batch.column(idx) {
+        .Primitive(p) => p
+        _ => fail arrow.Error.TypeMismatch
+    }
+}
+
+fn ent_dict_col(batch: arrow.RecordBatch, idx: u64) -> view arrow.DictionaryArray from { batch } fails { arrow.Error } {
+    match batch.column(idx) {
+        .Dictionary(d) => d
+        _ => fail arrow.Error.TypeMismatch
+    }
+}
+
+fn ent_read_binary_names(batch: arrow.RecordBatch) -> Vec<str> from { batch } fails { arrow.Error } {
+    let d = ent_dict_col(batch, 2u64)?
+    let vals = d.values()
+    let out: Vec<str> = []
+    if vals is .Binary(bv) {
+        for i in 0u64..bv.len() {
+            if bv.get_str(i)? is .Some(s) {
+                out.push(s.clone())
+            }
+        }
+    }
+    out
+}
+
+@derive(Copy)
+struct DenseState {
+    present: bool
+    steamid: u64
+    flags: u8
+    name_code: u32
+    x_bits: u32
+    y_bits: u32
+    z_bits: u32
+    health: i32
+}
+
+test "entities parity: sparse rehydrates to Rust dense frame on test_demo" {
+    provide { std.sys.Host } {
+        let huf = ent_read_huf()?
+        let demo = ent_read_demo()?
+        let golden = ent_read_dense_golden()?
+        let res = parse_restricted_demo(demo.view_of(), huf.view_of())?
+        let ticks = res.ticks
+        let batch = res.stream.into_batch()?
+        let g = golden.view_of()
+        assert g.len() > 24u64
+        assert g[0] == 66u8 && g[1] == 68u8 && g[2] == 69u8 && g[3] == 77u8 && g[4] == 80u8 && g[5] == 68u8 && g[6] == 48u8 && g[7] == 49u8
+        let goff: u64 = 8u64
+        let want_rows: u64 = std.bytes.load_u64_le(g, goff)
+        goff += 8u64
+        let name_count: u64 = std.bytes.load_u32_le(g, goff).to_u64()
+        goff += 4u64
+        let golden_names: Vec<str> = []
+        for _ in 0u64..name_count {
+            let nlen: u64 = std.bytes.load_u32_le(g, goff).to_u64()
+            goff += 4u64
+            golden_names.push(std.text.from_utf8_lossy(g[goff..goff + nlen]))
+            goff += nlen
+        }
+        let sparse_names = ent_read_binary_names(batch)?
+        assert sparse_names.len() == golden_names.len()
+        for i in 0u64..golden_names.len() {
+            assert sparse_names[i] == golden_names[i]
+        }
+        let tick_col = ent_prim_col(batch, 0u64)?
+        let steam_col = ent_prim_col(batch, 1u64)?
+        let name_col = ent_dict_col(batch, 2u64)?
+        let x_col = ent_prim_col(batch, 3u64)?
+        let y_col = ent_prim_col(batch, 4u64)?
+        let z_col = ent_prim_col(batch, 5u64)?
+        let h_col = ent_prim_col(batch, 6u64)?
+        let sparse_rows: u64 = batch.num_rows()
+        assert sparse_rows == 249023u64
+        let states: Vec<DenseState> = []
+        let sidx: u64 = 0u64
+        let rows_done: u64 = 0u64
+        let mismatches: u64 = 0u64
+        let state_missing: u64 = 0u64
+        for tick_u in ticks {
+            while sidx < sparse_rows {
+                let rtick = tick_col.u32_at(sidx)
+                if rtick != tick_u {
+                    break
+                }
+                let sid = steam_col.u64_at(sidx)
+                let found: i64 = -1i64
+                for j in 0u64..states.len() {
+                    if states[j].steamid == sid {
+                        found = j.to_i64()
+                        break
+                    }
+                }
+                let idx_j: u64 = if found >= 0i64 {
+                    found.to_u64()
+                } else {
+                    let j = states.len()
+                    states.push(DenseState {
+                        present: false
+                        steamid: sid
+                        flags: 0u8
+                        name_code: 0u32
+                        x_bits: 0u32
+                        y_bits: 0u32
+                        z_bits: 0u32
+                        health: 0i32
+                    })
+                    j
+                }
+                let fl: u8 = 0u8
+                let nc: u32 = 0u32
+                let xb: u32 = 0u32
+                let yb: u32 = 0u32
+                let zb: u32 = 0u32
+                let hv: i32 = 0i32
+                if name_col.is_valid(sidx) {
+                    fl |= 1u8
+                    nc = name_col.key_index(sidx).to_u32()
+                }
+                if x_col.is_valid(sidx) {
+                    fl |= 2u8
+                    xb = x_col.f32_at(sidx).to_bits()
+                }
+                if y_col.is_valid(sidx) {
+                    fl |= 4u8
+                    yb = y_col.f32_at(sidx).to_bits()
+                }
+                if z_col.is_valid(sidx) {
+                    fl |= 8u8
+                    zb = z_col.f32_at(sidx).to_bits()
+                }
+                if h_col.is_valid(sidx) {
+                    fl |= 16u8
+                    hv = h_col.i32_at(sidx)
+                }
+                states[idx_j].present = true
+                states[idx_j].flags = fl
+                states[idx_j].name_code = nc
+                states[idx_j].x_bits = xb
+                states[idx_j].y_bits = yb
+                states[idx_j].z_bits = zb
+                states[idx_j].health = hv
+                sidx += 1u64
+            }
+            while rows_done < want_rows && goff < g.len() {
+                let row_start = goff
+                let gflags: u8 = g[goff]
+                let gtick: i32 = std.bytes.load_i32_le(g, goff + 1u64)
+                if gtick.to_u32() != tick_u {
+                    goff = row_start
+                    break
+                }
+                let gsteam: u64 = std.bytes.load_u64_le(g, goff + 5u64)
+                let gname: u32 = std.bytes.load_u32_le(g, goff + 13u64)
+                let gx: u32 = std.bytes.load_u32_le(g, goff + 17u64)
+                let gy: u32 = std.bytes.load_u32_le(g, goff + 21u64)
+                let gz: u32 = std.bytes.load_u32_le(g, goff + 25u64)
+                let gh: i32 = std.bytes.load_i32_le(g, goff + 29u64)
+                goff += 33u64
+                let si: i64 = -1i64
+                for j in 0u64..states.len() {
+                    if states[j].steamid == gsteam {
+                        si = j.to_i64()
+                        break
+                    }
+                }
+                if si < 0i64 {
+                    state_missing += 1u64
+                } else {
+                    let st = states[si.to_u64()]
+                    if !st.present || st.flags != gflags || st.name_code != gname || st.x_bits != gx || st.y_bits != gy || st.z_bits != gz || st.health != gh {
+                        if mismatches == 0u64 {
+                            dbg("mismatch")
+                            dbg(gtick)
+                            dbg(gsteam)
+                            dbg(gflags)
+                            dbg(st.flags)
+                            dbg(gname)
+                            dbg(st.name_code)
+                            dbg(gx)
+                            dbg(st.x_bits)
+                            dbg(gy)
+                            dbg(st.y_bits)
+                            dbg(gz)
+                            dbg(st.z_bits)
+                            dbg(gh)
+                            dbg(st.health)
+                        }
+                        mismatches += 1u64
+                    }
+                }
+                rows_done += 1u64
+            }
+        }
+        assert state_missing == 0u64
+        assert mismatches == 0u64
+        assert sidx == sparse_rows
+        assert rows_done == want_rows
+        assert goff == g.len()
+    }
+}
+
+fn ent_read_packet_sample() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, EntityTestError } {
+    let c: Vec<str> = ["../golden/entities/packet_entities_sample.bin", "spike/golden/entities/packet_entities_sample.bin"]
+    ent_read_candidates(c, "missing spike/golden/entities/packet_entities_sample.bin; regenerate with cargo run -p counterstrat-demoparser --release --bin spike_golden_dump -- entities src/parser/test_demo.dem spike/golden/entities")?
+}
+
+test "entities golden: per-message svc_PacketEntities sample decodes" {
+    provide { std.sys.Host } {
+        let b = ent_read_packet_sample()?
+        let s = b.view_of()
+        assert s.len() > 12u64
+        assert s[0] == 66u8 && s[1] == 80u8 && s[2] == 69u8 && s[3] == 86u8 && s[4] == 48u8 && s[5] == 48u8 && s[6] == 48u8 && s[7] == 49u8
+        let count: u64 = std.bytes.load_u32_le(s, 8u64).to_u64()
+        assert count == 32u64
+        let off: u64 = 12u64
+        for i in 0u64..count {
+            let tick: i32 = std.bytes.load_i32_le(s, off)
+            off += 4u64
+            let cmd: u8 = s[off]
+            off += 1u64
+            let fullpkt: u8 = s[off]
+            off += 1u64
+            let msg_idx: u32 = std.bytes.load_u32_le(s, off)
+            off += 4u64
+            let len: u64 = std.bytes.load_u32_le(s, off).to_u64()
+            off += 4u64
+            assert off + len <= s.len()
+            let payload = s[off..off + len]
+            let msg: CSVCMsg_PacketEntities = try { CSVCMsg_PacketEntities.decode(payload, proto.Options.standard())? } catch { _e => { assert false; return } }
+            if i == 0u64 {
+                assert tick == 1i32
+                assert cmd == 7u8
+                assert fullpkt == 0u8
+                assert msg_idx == 0u32
+                assert (msg.updated_entries ?? 0i32) == 278i32
+            }
+            off += len
+        }
+        assert off == s.len()
+    }
+}
+
+test "entities decode kernel: steady-state zero heap allocations and buffer copies" {
+    provide { std.sys.Host } {
+        let huf = ent_read_huf()?
+        let nodes: Vec<FieldNode> = []
+        nodes.push(FieldNode { kind: KIND_VALUE, decoder: DecoderKind.Unsigned, qf_idx: 0u32, inner: 0u32, ser_idx: -1i32, var_name: "x" })
+        let first_fields: Vec<u32> = []
+        first_fields.push(0u32)
+        let defs: Vec<SerDef> = []
+        defs.push(SerDef { name: "Test", fields: first_fields })
+        let sers = Serializers { defs, nodes, qf: [], by_name: Map.new<str, i32>() }
+        let entry_path: [i32; 7] = [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32]
+        let entries: Vec<NeededEntry> = []
+        entries.push(NeededEntry { path: entry_path, last: 0u8, slot: SLOT_CELL_X })
+        let needed = NeededClass {
+            has_needed: true
+            bound: PathBound { path: entry_path, len: 1u8 }
+            entries
+        }
+        let paths: Vec<FieldPath> = Vec.with_capacity(64u64)
+        let empty_fp = FieldPath { path: [-1i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], last: 0u8 }
+        for _ in 0u64..64u64 {
+            paths.push(empty_fp)
+        }
+        // path opcode 0 (1 bit: 0) + STOP (2 bits: 1,0) + varint 5 (8 bits)
+        let data: [u8; 2] = [0x2au8, 0x00u8]
+        let template = Bitreader.new(data)
+        let ent = empty_entity()
+        let r0 = template
+        let warm = decode_fields_budgeted(mut r0, mut ent, sers, 0i32, needed, mut paths, huf.view_of(), false)?
+        assert warm.last_relevant == 0i32 && warm.n_decoded == 1u32 && warm.any_path
+        assert ent.props[SLOT_CELL_X.to_u64()].present
+        assert ent.props[SLOT_CELL_X.to_u64()].kind == DEC_U32
+        assert ent.props[SLOT_CELL_X.to_u64()].u64v == 5u64
+        let h0: u64 = std.perf.heap_allocs()
+        let c0: u64 = std.perf.buffer_copies()
+        let acc: u64 = 0u64
+        for _ in 0u64..20000u64 {
+            let r = template
+            let out = decode_fields_budgeted(mut r, mut ent, sers, 0i32, needed, mut paths, huf.view_of(), false)?
+            acc += out.n_decoded.to_u64()
+        }
+        let h1: u64 = std.perf.heap_allocs()
+        let c1: u64 = std.perf.buffer_copies()
+        assert acc == 20000u64
+        assert h1 == h0
+        assert c1 == c0
+        assert ent.props[SLOT_CELL_X.to_u64()].u64v == 5u64
+    }
+}
+
+@derive(Copy)
+struct SpotTarget {
+    tick: u32
+    steamid: u64
+    flags: u8
+    name_code: u32
+    x_bits: u32
+    y_bits: u32
+    z_bits: u32
+    health: i32
+}
+
+fn spot_target_cmp(a: SpotTarget, b: SpotTarget) -> Ordering {
+    if a.tick < b.tick {
+        return .Less
+    }
+    if a.tick > b.tick {
+        return .Greater
+    }
+    if a.steamid < b.steamid {
+        return .Less
+    }
+    if a.steamid > b.steamid {
+        return .Greater
+    }
+    Ordering.Equal
+}
+
+test "entities parity: 100 random (tick, steamid) cells match Rust dense frame" {
+    provide { std.sys.Host } {
+        let huf = ent_read_huf()?
+        let demo = ent_read_demo()?
+        let golden = ent_read_dense_golden()?
+        let res = parse_restricted_demo(demo.view_of(), huf.view_of())?
+        let batch = res.stream.into_batch()?
+        let g = golden.view_of()
+        let goff: u64 = 8u64
+        let want_rows: u64 = std.bytes.load_u64_le(g, goff)
+        goff += 8u64
+        let name_count: u64 = std.bytes.load_u32_le(g, goff).to_u64()
+        goff += 4u64
+        let golden_names: Vec<str> = []
+        for _ in 0u64..name_count {
+            let nlen: u64 = std.bytes.load_u32_le(g, goff).to_u64()
+            goff += 4u64
+            golden_names.push(std.text.from_utf8_lossy(g[goff..goff + nlen]))
+            goff += nlen
+        }
+        let sparse_names = ent_read_binary_names(batch)?
+        assert sparse_names.len() == golden_names.len()
+        for i in 0u64..golden_names.len() {
+            assert sparse_names[i] == golden_names[i]
+        }
+        let row_base: u64 = goff
+        assert row_base + want_rows * 33u64 == g.len()
+        let targets: Vec<SpotTarget> = []
+        let lcg: u64 = 0x9e37_79b9_7f4a_7c15u64
+        for _ in 0u64..100u64 {
+            lcg = lcg.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+            let idx: u64 = lcg % want_rows
+            let ro: u64 = row_base + idx * 33u64
+            let gtick: i32 = std.bytes.load_i32_le(g, ro + 1u64)
+            let gsteam: u64 = std.bytes.load_u64_le(g, ro + 5u64)
+            let gflags: u8 = g[ro]
+            let gname: u32 = std.bytes.load_u32_le(g, ro + 13u64)
+            let gx: u32 = std.bytes.load_u32_le(g, ro + 17u64)
+            let gy: u32 = std.bytes.load_u32_le(g, ro + 21u64)
+            let gz: u32 = std.bytes.load_u32_le(g, ro + 25u64)
+            let gh: i32 = std.bytes.load_i32_le(g, ro + 29u64)
+            targets.push(SpotTarget {
+                tick: gtick.to_u32()
+                steamid: gsteam
+                flags: gflags
+                name_code: gname
+                x_bits: gx
+                y_bits: gy
+                z_bits: gz
+                health: gh
+            })
+        }
+        targets.sort_by(spot_target_cmp)
+        let tick_col = ent_prim_col(batch, 0u64)?
+        let steam_col = ent_prim_col(batch, 1u64)?
+        let name_col = ent_dict_col(batch, 2u64)?
+        let x_col = ent_prim_col(batch, 3u64)?
+        let y_col = ent_prim_col(batch, 4u64)?
+        let z_col = ent_prim_col(batch, 5u64)?
+        let h_col = ent_prim_col(batch, 6u64)?
+        let sparse_rows: u64 = batch.num_rows()
+        let states: Vec<DenseState> = []
+        let sidx: u64 = 0u64
+        let checked: u64 = 0u64
+        let mismatches: u64 = 0u64
+        for t in targets {
+            while sidx < sparse_rows {
+                let rtick: u32 = tick_col.u32_at(sidx)
+                if rtick > t.tick {
+                    break
+                }
+                let sid: u64 = steam_col.u64_at(sidx)
+                let found: i64 = -1i64
+                for j in 0u64..states.len() {
+                    if states[j].steamid == sid {
+                        found = j.to_i64()
+                        break
+                    }
+                }
+                let idx_j: u64 = if found >= 0i64 {
+                    found.to_u64()
+                } else {
+                    let j = states.len()
+                    states.push(DenseState {
+                        present: false
+                        steamid: sid
+                        flags: 0u8
+                        name_code: 0u32
+                        x_bits: 0u32
+                        y_bits: 0u32
+                        z_bits: 0u32
+                        health: 0i32
+                    })
+                    j
+                }
+                let fl: u8 = 0u8
+                let nc: u32 = 0u32
+                let xb: u32 = 0u32
+                let yb: u32 = 0u32
+                let zb: u32 = 0u32
+                let hv: i32 = 0i32
+                if name_col.is_valid(sidx) {
+                    fl |= 1u8
+                    nc = name_col.key_index(sidx).to_u32()
+                }
+                if x_col.is_valid(sidx) {
+                    fl |= 2u8
+                    xb = x_col.f32_at(sidx).to_bits()
+                }
+                if y_col.is_valid(sidx) {
+                    fl |= 4u8
+                    yb = y_col.f32_at(sidx).to_bits()
+                }
+                if z_col.is_valid(sidx) {
+                    fl |= 8u8
+                    zb = z_col.f32_at(sidx).to_bits()
+                }
+                if h_col.is_valid(sidx) {
+                    fl |= 16u8
+                    hv = h_col.i32_at(sidx)
+                }
+                states[idx_j].present = true
+                states[idx_j].flags = fl
+                states[idx_j].name_code = nc
+                states[idx_j].x_bits = xb
+                states[idx_j].y_bits = yb
+                states[idx_j].z_bits = zb
+                states[idx_j].health = hv
+                sidx += 1u64
+            }
+            let si: i64 = -1i64
+            for j in 0u64..states.len() {
+                if states[j].steamid == t.steamid {
+                    si = j.to_i64()
+                    break
+                }
+            }
+            if si < 0i64 {
+                mismatches += 1u64
+            } else {
+                let st = states[si.to_u64()]
+                if !st.present || st.flags != t.flags || st.name_code != t.name_code || st.x_bits != t.x_bits || st.y_bits != t.y_bits || st.z_bits != t.z_bits || st.health != t.health {
+                    mismatches += 1u64
+                }
+            }
+            checked += 1u64
+        }
+        assert checked == 100u64
+        assert mismatches == 0u64
+    }
+}
+
+@derive(Copy)
+struct DenseRow {
+    tick: u32
+    steamid: u64
+    flags: u8
+    name_code: u32
+    x_bits: u32
+    y_bits: u32
+    z_bits: u32
+    health: i32
+}
+
+fn ent_rehydrate_dense(batch: arrow.RecordBatch, ticks: Vec<u32>) -> Vec<DenseRow> fails { arrow.Error } {
+    let tick_col = ent_prim_col(batch, 0u64)?
+    let steam_col = ent_prim_col(batch, 1u64)?
+    let name_col = ent_dict_col(batch, 2u64)?
+    let x_col = ent_prim_col(batch, 3u64)?
+    let y_col = ent_prim_col(batch, 4u64)?
+    let z_col = ent_prim_col(batch, 5u64)?
+    let h_col = ent_prim_col(batch, 6u64)?
+    let sparse_rows: u64 = batch.num_rows()
+    let states: Vec<DenseState> = []
+    let out: Vec<DenseRow> = Vec.with_capacity(ticks.len() * 10u64)
+    let sidx: u64 = 0u64
+    for tick in ticks {
+        while sidx < sparse_rows {
+            let rtick: u32 = tick_col.u32_at(sidx)
+            if rtick > tick {
+                break
+            }
+            let sid: u64 = steam_col.u64_at(sidx)
+            let found: i64 = -1i64
+            for j in 0u64..states.len() {
+                if states[j].steamid == sid {
+                    found = j.to_i64()
+                    break
+                }
+            }
+            let idx_j: u64 = if found >= 0i64 {
+                found.to_u64()
+            } else {
+                let j = states.len()
+                states.push(DenseState {
+                    present: false
+                    steamid: sid
+                    flags: 0u8
+                    name_code: 0u32
+                    x_bits: 0u32
+                    y_bits: 0u32
+                    z_bits: 0u32
+                    health: 0i32
+                })
+                j
+            }
+            let flags: u8 = 0u8
+            let name_code: u32 = 0u32
+            let x_bits: u32 = 0u32
+            let y_bits: u32 = 0u32
+            let z_bits: u32 = 0u32
+            let health: i32 = 0i32
+            if name_col.is_valid(sidx) {
+                flags |= 1u8
+                name_code = name_col.key_index(sidx).to_u32()
+            }
+            if x_col.is_valid(sidx) {
+                flags |= 2u8
+                x_bits = x_col.f32_at(sidx).to_bits()
+            }
+            if y_col.is_valid(sidx) {
+                flags |= 4u8
+                y_bits = y_col.f32_at(sidx).to_bits()
+            }
+            if z_col.is_valid(sidx) {
+                flags |= 8u8
+                z_bits = z_col.f32_at(sidx).to_bits()
+            }
+            if h_col.is_valid(sidx) {
+                flags |= 16u8
+                health = h_col.i32_at(sidx)
+            }
+            states[idx_j].present = true
+            states[idx_j].flags = flags
+            states[idx_j].name_code = name_code
+            states[idx_j].x_bits = x_bits
+            states[idx_j].y_bits = y_bits
+            states[idx_j].z_bits = z_bits
+            states[idx_j].health = health
+            sidx += 1u64
+        }
+        for j in 0u64..states.len() {
+            let s = states[j]
+            if s.present {
+                out.push(DenseRow {
+                    tick
+                    steamid: s.steamid
+                    flags: s.flags
+                    name_code: s.name_code
+                    x_bits: s.x_bits
+                    y_bits: s.y_bits
+                    z_bits: s.z_bits
+                    health: s.health
+                })
+            }
+        }
+    }
+    out
+}
+
+fn ent_read_replay_context() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, EntityTestError } {
+    let c: Vec<str> = ["../golden/entities/replay_context.bin", "spike/golden/entities/replay_context.bin"]
+    ent_read_candidates(c, "missing spike/golden/entities/replay_context.bin; regenerate with cargo run -p counterstrat-demoparser --release --bin spike_golden_dump -- entities src/parser/test_demo.dem spike/golden/entities")?
+}
+
+test "entities replay: sample svc_PacketEntities buffers decode through entity delta path" {
+    provide { std.sys.Host } {
+        let huf = ent_read_huf()?
+        let ctx = ent_read_replay_context()?
+        let c = ctx.view_of()
+        assert c.len() > 12u64
+        assert c[0] == 66u8 && c[1] == 82u8 && c[2] == 69u8 && c[3] == 80u8 && c[4] == 48u8 && c[5] == 48u8 && c[6] == 48u8 && c[7] == 49u8
+        let off: u64 = 8u64
+        let st_len: u64 = std.bytes.load_u32_le(c, off).to_u64()
+        off += 4u64
+        let sendtables = c[off..off + st_len]
+        off += st_len
+        let ci_len: u64 = std.bytes.load_u32_le(c, off).to_u64()
+        off += 4u64
+        let classinfo = c[off..off + ci_len]
+        off += ci_len
+        let base_count: u64 = std.bytes.load_u32_le(c, off).to_u64()
+        off += 4u64
+        let st = ParserState.new(huf.view_of())
+        load_sendtables_payload(mut st, sendtables)?
+        load_class_info_payload(mut st, classinfo)?
+        for _ in 0u64..base_count {
+            let key: u32 = std.bytes.load_u32_le(c, off)
+            off += 4u64
+            let blen: u64 = std.bytes.load_u32_le(c, off).to_u64()
+            off += 4u64
+            let v: Vec<u8> = []
+            v.push_bytes(c[off..off + blen])
+            off += blen
+            st.baselines.set(key, move v)
+        }
+        assert off == c.len()
+        let sb = ent_read_packet_sample()?
+        let s = sb.view_of()
+        let count: u64 = std.bytes.load_u32_le(s, 8u64).to_u64()
+        assert count == 32u64
+        let soff: u64 = 12u64
+        for _ in 0u64..count {
+            let tick: i32 = std.bytes.load_i32_le(s, soff)
+            soff += 4u64
+            let _cmd: u8 = s[soff]
+            soff += 1u64
+            let fullpkt: u8 = s[soff]
+            soff += 1u64
+            let _midx: u32 = std.bytes.load_u32_le(s, soff)
+            soff += 4u64
+            let len: u64 = std.bytes.load_u32_le(s, soff).to_u64()
+            soff += 4u64
+            let payload = s[soff..soff + len]
+            soff += len
+            st.tick = tick
+            if fullpkt != 0u8 {
+                continue
+            }
+            parse_packet_ents(mut st, payload)?
+            collect_rows(mut st)
+        }
+        assert soff == s.len()
+        assert st.ticks.len() == 31u64
+        assert st.ticks[0u64] == 1u32 && st.ticks[30u64] == 31u32
+        let ticks = st.ticks
+        let batch = st.stream.into_batch()?
+        let sparse_names = ent_read_binary_names(batch)?
+        let dense = ent_rehydrate_dense(batch, ticks)?
+        let golden = ent_read_dense_golden()?
+        let g = golden.view_of()
+        let goff: u64 = 8u64
+        let _want_rows: u64 = std.bytes.load_u64_le(g, goff)
+        goff += 8u64
+        let name_count: u64 = std.bytes.load_u32_le(g, goff).to_u64()
+        goff += 4u64
+        let golden_names: Vec<str> = []
+        for _ in 0u64..name_count {
+            let nlen: u64 = std.bytes.load_u32_le(g, goff).to_u64()
+            goff += 4u64
+            golden_names.push(std.text.from_utf8_lossy(g[goff..goff + nlen]))
+            goff += nlen
+        }
+        assert sparse_names.len() == golden_names.len()
+        for i in 0u64..golden_names.len() {
+            assert sparse_names[i] == golden_names[i]
+        }
+        assert dense.len() == 310u64
+        let row_base: u64 = goff
+        for i in 0u64..dense.len() {
+            let ro: u64 = row_base + i * 33u64
+            let gflags: u8 = g[ro]
+            let gtick: i32 = std.bytes.load_i32_le(g, ro + 1u64)
+            let gsteam: u64 = std.bytes.load_u64_le(g, ro + 5u64)
+            let gname: u32 = std.bytes.load_u32_le(g, ro + 13u64)
+            let gx: u32 = std.bytes.load_u32_le(g, ro + 17u64)
+            let gy: u32 = std.bytes.load_u32_le(g, ro + 21u64)
+            let gz: u32 = std.bytes.load_u32_le(g, ro + 25u64)
+            let gh: i32 = std.bytes.load_i32_le(g, ro + 29u64)
+            let d = dense[i]
+            assert d.tick == gtick.to_u32()
+            assert d.steamid == gsteam
+            assert d.flags == gflags
+            assert d.name_code == gname
+            assert d.x_bits == gx
+            assert d.y_bits == gy
+            assert d.z_bits == gz
+            assert d.health == gh
+        }
+    }
+}
+
+struct EntBitWriter {
+    bytes: Vec<u8>
+    bit_len: u64
+}
+
+fn ent_bw_new() -> EntBitWriter {
+    EntBitWriter { bytes: [], bit_len: 0u64 }
+}
+
+fn ent_bw_write(mut w: EntBitWriter, value: u64, n: u32) {
+    for i in 0u32..n {
+        let bit: u64 = (value >> i.to_u64()) & 1u64
+        let pos: u64 = w.bit_len
+        let byte: u64 = pos / 8u64
+        while byte >= w.bytes.len() {
+            w.bytes.push(0u8)
+        }
+        if bit != 0u64 {
+            let sh: u32 = (pos % 8u64).to_u32()
+            w.bytes[byte] = w.bytes[byte] | (1u8 << sh.to_u8())
+        }
+        w.bit_len += 1u64
+    }
+}
+
+fn ent_bw_ubit_var(mut w: EntBitWriter, v: u32) {
+    if v < 16u32 {
+        ent_bw_write(mut w, v.to_u64(), 6u32)
+    } else if v < 256u32 {
+        ent_bw_write(mut w, (0x10u32 | (v & 15u32)).to_u64(), 6u32)
+        ent_bw_write(mut w, (v >> 4u32).to_u64(), 4u32)
+    } else if v < 4096u32 {
+        ent_bw_write(mut w, (0x20u32 | (v & 15u32)).to_u64(), 6u32)
+        ent_bw_write(mut w, (v >> 4u32).to_u64(), 8u32)
+    } else {
+        ent_bw_write(mut w, (0x30u32 | (v & 15u32)).to_u64(), 6u32)
+        ent_bw_write(mut w, (v >> 4u32).to_u64(), 28u32)
+    }
+}
+
+fn ent_bw_varint(mut w: EntBitWriter, value: u64) {
+    loop (v: u64 = value) {
+        if v < 0x80u64 {
+            ent_bw_write(mut w, v, 8u32)
+            break
+        }
+        ent_bw_write(mut w, (v & 0x7fu64) | 0x80u64, 8u32)
+        continue(v >> 7u64)
+    }
+}
+
+fn ent_push_proto_varint(mut out: Vec<u8>, value: u64) {
+    loop (v: u64 = value) {
+        if v < 0x80u64 {
+            out.push(v.to_u8())
+            break
+        }
+        out.push(((v & 0x7fu64) | 0x80u64).to_u8())
+        continue(v >> 7u64)
+    }
+}
+
+fn ent_build_pe_packet(entity_data: [u8], serialized: [u8], updated: u32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push(0x10u8)
+    ent_push_proto_varint(mut out, updated.to_u64())
+    out.push(0x3au8)
+    ent_push_proto_varint(mut out, entity_data.len())
+    out.push_bytes(entity_data)
+    out.push(0x6au8)
+    ent_push_proto_varint(mut out, serialized.len())
+    out.push_bytes(serialized)
+    out
+}
+
+fn ent_build_delete_pe(entity_id: u32) -> Vec<u8> {
+    let w = ent_bw_new()
+    ent_bw_ubit_var(mut w, entity_id)
+    ent_bw_write(mut w, 1u64, 2u32)
+    let empty: [u8] = []
+    ent_build_pe_packet(w.bytes.view_of(), empty, 1u32)
+}
+
+fn ent_build_packet_entities_stream(payload: [u8]) -> Vec<u8> {
+    let w = ent_bw_new()
+    ent_bw_ubit_var(mut w, 55u32)
+    ent_bw_varint(mut w, payload.len())
+    for i in 0u64..payload.len() {
+        ent_bw_write(mut w, payload[i].to_u64(), 8u32)
+    }
+    w.bytes
+}
+
+fn ent_build_pop_bits(value: u32) -> Vec<u8> {
+    let w = ent_bw_new()
+    for _ in 0u64..4u64 {
+        ent_bw_write(mut w, 0u64, 1u32)
+    }
+    ent_bw_write(mut w, value.to_u64(), 31u32)
+    w.bytes
+}
+
+test "entities adversarial: pop counts fail IllegalPathOp instead of truncating" {
+    provide { std.sys.Host } {
+        for op in [33u8, 34u8, 35u8] {
+            for value in [1_000_000u32, 300u32, 5u32] {
+                let bits = ent_build_pop_bits(value)
+                let fp = FieldPath { path: [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], last: 2u8 }
+                let r = Bitreader.new(bits.view_of())
+                let ok: bool = try {
+                    path_do_op(op, mut r, mut fp)?
+                    true
+                } catch {
+                    DemoParserError.IllegalPathOp => false
+                    e => fail e
+                }
+                assert !ok
+            }
+        }
+        let bits_ok = ent_build_pop_bits(2u32)
+        let fp_ok = FieldPath { path: [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], last: 2u8 }
+        let r_ok = Bitreader.new(bits_ok.view_of())
+        path_do_op(33u8, mut r_ok, mut fp_ok)?
+        assert fp_ok.last == 0u8
+        assert fp_ok.path[0u64] == 1i32
+    }
+}
+
+test "entities adversarial: out-of-range field paths and path-count cap fail cleanly" {
+    provide { std.sys.Host } {
+        let huf = ent_read_huf()?
+        let nodes: Vec<FieldNode> = []
+        nodes.push(FieldNode { kind: KIND_VALUE, decoder: DecoderKind.Unsigned, qf_idx: 0u32, inner: 0u32, ser_idx: -1i32, var_name: "x" })
+        let fields: Vec<u32> = []
+        fields.push(0u32)
+        let defs: Vec<SerDef> = []
+        defs.push(SerDef { name: "A", fields })
+        let sers = Serializers { defs, nodes, qf: [], by_name: Map.new<str, i32>() }
+        let fp_bad1 = FieldPath { path: [1i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], last: 0u8 }
+        let bad1: bool = try { let _ = find_field_node(sers, 0i32, fp_bad1)?; false } catch { DemoParserError.IllegalPathOp => true, e => fail e }
+        assert bad1
+        let fp_bad2 = FieldPath { path: [-1i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], last: 0u8 }
+        let bad2: bool = try { let _ = find_field_node(sers, 0i32, fp_bad2)?; false } catch { DemoParserError.IllegalPathOp => true, e => fail e }
+        assert bad2
+        let fp_bad3 = FieldPath { path: [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], last: 6u8 }
+        let bad3: bool = try { let _ = find_field_node(sers, 0i32, fp_bad3)?; false } catch { DemoParserError.IllegalPathOp => true, e => fail e }
+        assert bad3
+
+        let paths: Vec<FieldPath> = Vec.with_capacity(PATH_SLOTS)
+        let empty_fp = FieldPath { path: [-1i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], last: 0u8 }
+        for _ in 0u64..PATH_SLOTS {
+            paths.push(empty_fp)
+        }
+        let data: Vec<u8> = Vec.with_capacity(2100u64)
+        for _ in 0u64..2100u64 {
+            data.push(0u8)
+        }
+        let r = Bitreader.new(data.view_of())
+        let bound = PathBound { path: [2147483647i32, 2147483647i32, 2147483647i32, 2147483647i32, 2147483647i32, 2147483647i32, 2147483647i32], len: 7u8 }
+        let capped: bool = try { let _ = parse_paths_bounded(mut r, bound, huf.view_of(), mut paths)?; false } catch { DemoParserError.MalformedMessage => true, e => fail e }
+        assert capped
+    }
+}
+
+test "entities adversarial: forged updated_entries and delete of never-created entity" {
+    provide { std.sys.Host } {
+        let huf = ent_read_huf()?
+        let st = ParserState.new(huf.view_of())
+        let del5 = ent_build_delete_pe(5u32)
+        parse_packet_ents(mut st, del5.view_of())?
+        assert st.packet_entity_entries == 1u64
+        assert !st.entities[5u64].alive
+        let del_huge = ent_build_delete_pe(5000u32)
+        parse_packet_ents(mut st, del_huge.view_of())?
+        assert st.packet_entity_entries == 2u64
+        assert st.entities.len() == ENTITY_INITIAL
+        let forged_data: [u8; 1] = [0x40u8]
+        let empty: [u8] = []
+        let forged = ent_build_pe_packet(forged_data, empty, 2_000_000_000u32)
+        let rejected: bool = try { parse_packet_ents(mut st, forged.view_of())?; false } catch { DemoParserError.MalformedMessage => true, e => fail e }
+        assert rejected
+        assert st.packet_entity_entries == 2u64
+    }
+}
+
+test "entities fullpacket: svc_PacketEntities skipped in continuous second pass" {
+    provide { std.sys.Host } {
+        let huf = ent_read_huf()?
+        let sb = ent_read_packet_sample()?
+        let s = sb.view_of()
+        let off0: u64 = 12u64
+        let _tick0: i32 = std.bytes.load_i32_le(s, off0)
+        let _cmd0: u8 = s[off0 + 4u64]
+        let _full0: u8 = s[off0 + 5u64]
+        let _midx0: u32 = std.bytes.load_u32_le(s, off0 + 6u64)
+        let len0: u64 = std.bytes.load_u32_le(s, off0 + 10u64).to_u64()
+        let payload0 = s[off0 + 14u64..off0 + 14u64 + len0]
+        let stream = ent_build_packet_entities_stream(payload0)
+        let st = ParserState.new(huf.view_of())
+        let msg_buf: Vec<u8> = Vec.with_capacity(1024u64)
+        parse_packet_scratch(mut st, stream.view_of(), false, true, mut msg_buf)?
+        assert st.packet_entity_messages == 1u64
+        assert st.packet_entity_entries == 0u64
+        assert st.players.len() == 0u64
+        assert st.ticks.len() == 0u64
+        // Same stream in a non-full packet is decoded (delete-only so class info is not needed).
+        let del = ent_build_delete_pe(3u32)
+        let dstream = ent_build_packet_entities_stream(del.view_of())
+        parse_packet_scratch(mut st, dstream.view_of(), false, false, mut msg_buf)?
+        assert st.packet_entity_messages == 2u64
+        assert st.packet_entity_entries == 1u64
+    }
+}
+
+test "entities player-delete propagation matches Rust restricted semantics" {
+    provide { std.sys.Host } {
+        let huf = ent_read_huf()?
+        // Pawn delete: players map keeps the player, metadata columns stay, pawn props become null.
+        let st_p = ParserState.new(huf.view_of())
+        st_p.tick = 42i32
+        st_p.entities[5u64].alive = true
+        st_p.entities[5u64].kind = 0u8
+        st_p.entities[5u64].props[SLOT_CELL_X.to_u64()] = PropValue { present: true, kind: DEC_U32, u64v: 512u64, i32v: 0i32, f32v: 0.0f32 }
+        st_p.entities[5u64].props[SLOT_OFF_X.to_u64()] = PropValue { present: true, kind: DEC_F32, u64v: 0u64, i32v: 0i32, f32v: 1.5f32 }
+        st_p.entities[5u64].props[SLOT_HEALTH.to_u64()] = PropValue { present: true, kind: DEC_I32, u64v: 0u64, i32v: 75i32, f32v: 0.0f32 }
+        st_p.entities[9u64].alive = true
+        st_p.entities[9u64].kind = 1u8
+        st_p.players.push(PlayerMetaData {
+            player_entity_id: 5i32
+            steamid: .Some(12345u64)
+            controller_entid: .Some(9i32)
+            name: .Some("P")
+            team_num: .Some(2u32)
+        })
+        let del_pawn = ent_build_delete_pe(5u32)
+        parse_packet_ents(mut st_p, del_pawn.view_of())?
+        assert !st_p.entities[5u64].alive
+        assert st_p.players.len() == 1u64
+        assert st_p.players[0u64].player_entity_id == 5i32
+        assert (st_p.players[0u64].steamid ?? 0u64) == 12345u64
+        collect_rows(mut st_p)
+        let batch_p = st_p.stream.into_batch()?
+        assert batch_p.num_rows() == 1u64
+        let tp = ent_prim_col(batch_p, 0u64)?
+        let sp = ent_prim_col(batch_p, 1u64)?
+        let np = ent_dict_col(batch_p, 2u64)?
+        let xp = ent_prim_col(batch_p, 3u64)?
+        let yp = ent_prim_col(batch_p, 4u64)?
+        let zp = ent_prim_col(batch_p, 5u64)?
+        let hp = ent_prim_col(batch_p, 6u64)?
+        assert tp.u32_at(0u64) == 42u32
+        assert sp.u64_at(0u64) == 12345u64
+        assert np.is_valid(0u64)
+        assert !xp.is_valid(0u64) && !yp.is_valid(0u64) && !zp.is_valid(0u64) && !hp.is_valid(0u64)
+        let names_p = ent_read_binary_names(batch_p)?
+        assert names_p.len() == 1u64 && names_p[0u64] == "P"
+
+        // Controller delete: players map and pawn values survive; row still carries values.
+        let st_c = ParserState.new(huf.view_of())
+        st_c.tick = 43i32
+        st_c.entities[5u64].alive = true
+        st_c.entities[5u64].kind = 0u8
+        st_c.entities[5u64].props[SLOT_CELL_X.to_u64()] = PropValue { present: true, kind: DEC_U32, u64v: 512u64, i32v: 0i32, f32v: 0.0f32 }
+        st_c.entities[5u64].props[SLOT_OFF_X.to_u64()] = PropValue { present: true, kind: DEC_F32, u64v: 0u64, i32v: 0i32, f32v: 1.5f32 }
+        st_c.entities[5u64].props[SLOT_HEALTH.to_u64()] = PropValue { present: true, kind: DEC_I32, u64v: 0u64, i32v: 75i32, f32v: 0.0f32 }
+        st_c.entities[9u64].alive = true
+        st_c.entities[9u64].kind = 1u8
+        st_c.players.push(PlayerMetaData {
+            player_entity_id: 5i32
+            steamid: .Some(54321u64)
+            controller_entid: .Some(9i32)
+            name: .Some("Q")
+            team_num: .Some(3u32)
+        })
+        let del_ctrl = ent_build_delete_pe(9u32)
+        parse_packet_ents(mut st_c, del_ctrl.view_of())?
+        assert !st_c.entities[9u64].alive
+        assert st_c.players.len() == 1u64
+        assert (st_c.players[0u64].controller_entid ?? 0i32) == 9i32
+        collect_rows(mut st_c)
+        let batch_c = st_c.stream.into_batch()?
+        assert batch_c.num_rows() == 1u64
+        let tc = ent_prim_col(batch_c, 0u64)?
+        let sc = ent_prim_col(batch_c, 1u64)?
+        let nc = ent_dict_col(batch_c, 2u64)?
+        let xc = ent_prim_col(batch_c, 3u64)?
+        let yc = ent_prim_col(batch_c, 4u64)?
+        let zc = ent_prim_col(batch_c, 5u64)?
+        let hc = ent_prim_col(batch_c, 6u64)?
+        assert tc.u32_at(0u64) == 43u32
+        assert sc.u64_at(0u64) == 54321u64
+        assert nc.is_valid(0u64)
+        assert xc.is_valid(0u64) && !yc.is_valid(0u64) && !zc.is_valid(0u64) && hc.is_valid(0u64)
+        let expect_x: f32 = 512.0f32 * 512.0f32 - 16384.0f32 + 1.5f32
+        assert xc.f32_at(0u64).to_bits() == expect_x.to_bits()
+        assert hc.i32_at(0u64) == 75i32
+        let names_c = ent_read_binary_names(batch_c)?
+        assert names_c.len() == 1u64 && names_c[0u64] == "Q"
+    }
+}
