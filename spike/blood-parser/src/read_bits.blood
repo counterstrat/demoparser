@@ -1,0 +1,278 @@
+namespace blood_parser
+
+@derive(Show)
+pub enum DemoParserError {
+    OutOfBytesError
+    MalformedMessage
+    FailedByteRead { msg: str }
+}
+
+@derive(Copy)
+pub struct Bitreader {
+    priv data: view [u8]
+    priv pos: u64
+    pub bits_left: u32
+    pub bits: u64
+    pub total_bits_left: u32
+}
+
+fn slice_len(d: [u8]) -> u64 {
+    d.len()
+}
+
+fn byte_at(d: [u8], i: u64) -> u8 {
+    d[i]
+}
+
+fn shl64(value: u64, n: u64) -> u64 {
+    value << (n & 63)
+}
+
+fn shr64(value: u64, n: u64) -> u64 {
+    value >> (n & 63)
+}
+
+fn shl32(value: u32, n: u32) -> u32 {
+    value << (n & 31)
+}
+
+fn load_u64_le(d: [u8], byte: u64) -> u64 {
+    loop (acc: u64 = 0, i: u64 = 0) {
+        if i >= 8 {
+            break acc
+        }
+        continue(acc | (d[byte + i].to_u64() << (8 * i)), i + 1)
+    }
+}
+
+fn load_tail_u64_le(d: [u8], byte: u64) -> u64 {
+    loop (acc: u64 = 0, i: u64 = 0) {
+        if i >= 8 {
+            break acc
+        }
+        let b: u64 = if byte + i < d.len() { d[byte + i].to_u64() } else { 0 }
+        continue(acc | (b << (8 * i)), i + 1)
+    }
+}
+
+pub fn read_varint(bytes: [u8], mut ptr: u64) -> u32 fails { DemoParserError } {
+    loop (result: u32 = 0, count: u32 = 0) {
+        if count >= 5 {
+            break result
+        }
+        if ptr >= bytes.len() {
+            fail .OutOfBytesError
+        }
+        let b = bytes[ptr].to_u32()
+        ptr += 1
+        let next = result | shl32(b & 127, 7 * count)
+        if b & 0x80 == 0 {
+            break next
+        }
+        continue(next, count + 1)
+    }
+}
+
+pub fn Bitreader.new(data: [u8]) -> Bitreader {
+    Bitreader {
+        data
+        pos: 0
+        bits: 0
+        bits_left: 0
+        total_bits_left: 0
+    }
+}
+
+pub fn Bitreader.consume(mut r: Bitreader, n: u32) {
+    r.bits_left = r.bits_left.wrapping_sub(n)
+    r.bits = shr64(r.bits, n.to_u64())
+    r.pos += n.to_u64()
+}
+
+pub fn Bitreader.peek(r: Bitreader, n: u32) -> u64 {
+    let mask = shl64(1u64, n.to_u64()).wrapping_sub(1u64)
+    r.bits & mask
+}
+
+pub fn Bitreader.refill(mut r: Bitreader) {
+    let byte = r.pos >> 3
+    let shift = (r.pos & 7).to_u32()
+    if byte + 8 <= slice_len(r.data) {
+        let raw = load_u64_le(r.data, byte)
+        r.bits = shr64(raw, shift.to_u64())
+        r.bits_left = 64 - shift
+    } else {
+        r.refill_tail(byte, shift)
+    }
+}
+
+priv fn Bitreader.refill_tail(mut r: Bitreader, byte: u64, shift: u32) {
+    let raw = load_tail_u64_le(r.data, byte)
+    r.bits = shr64(raw, shift.to_u64())
+    let remaining = slice_len(r.data) * 8
+    let valid = remaining.saturating_sub(r.pos)
+    let limit = (64 - shift).to_u64()
+    let capped = if valid < limit { valid } else { limit }
+    r.bits_left = capped.to_u32()
+}
+
+pub fn Bitreader.skip(mut r: Bitreader, n: u32) {
+    if n <= r.bits_left {
+        r.consume(n)
+    } else {
+        r.pos += n.to_u64()
+        r.refill()
+    }
+}
+
+pub fn Bitreader.bit_pos(r: Bitreader) -> u64 {
+    r.pos
+}
+
+pub fn Bitreader.bits_remaining(r: Bitreader) -> u64 {
+    (slice_len(r.data) * 8).saturating_sub(r.pos)
+}
+
+pub fn Bitreader.has_bits_remaining(r: Bitreader) -> bool {
+    r.bits_remaining() > 0
+}
+
+pub fn Bitreader.skip_varint(mut r: Bitreader) {
+    if r.bits_left < 40 {
+        r.refill()
+    }
+    let mask: u64 = 0x80_8080_8080
+    let stops = (std.u64.MAX - r.bits) & mask
+    let len: u32 = if stops == 0 { 40 } else { stops.trailing_zeros().to_u32() + 1 }
+    r.consume(len)
+}
+
+pub fn Bitreader.read_nbits(mut r: Bitreader, n: u32) -> u32 {
+    if r.bits_left < n {
+        r.refill()
+    }
+    let b = r.peek(n)
+    r.consume(n)
+    b.to_u32()
+}
+
+pub fn Bitreader.read_bits(mut r: Bitreader, n: u32) -> u32 {
+    r.read_nbits(n)
+}
+
+pub fn Bitreader.read_u_bit_var(mut r: Bitreader) -> u32 {
+    let bits = r.read_nbits(6)
+    if (bits & 0b110000) == 0b10000 {
+        (bits & 0b1111) | (r.read_nbits(4) << 4)
+    } else if (bits & 0b110000) == 0b100000 {
+        (bits & 0b1111) | (r.read_nbits(8) << 4)
+    } else if (bits & 0b110000) == 0b110000 {
+        (bits & 0b1111) | (r.read_nbits(28) << 4)
+    } else {
+        bits
+    }
+}
+
+pub fn Bitreader.read_varint32(mut r: Bitreader) -> i32 {
+    let x = r.read_varint().to_i32()
+    let y = x >> 1
+    if (x & 1) != 0 { -y - 1 } else { y }
+}
+
+pub fn Bitreader.read_varint(mut r: Bitreader) -> u32 {
+    loop (result: u32 = 0, count: u32 = 0) {
+        if count >= 5 {
+            break result
+        }
+        let b = r.read_nbits(8)
+        let next = result | shl32(b & 127, 7 * count)
+        if b & 0x80 == 0 {
+            break next
+        }
+        continue(next, count + 1)
+    }
+}
+
+pub fn Bitreader.read_varint_u_64(mut r: Bitreader) -> u64 fails { DemoParserError } {
+    loop (result: u64 = 0, count: u64 = 0, shift: u64 = 0) {
+        let b = r.read_nbits(8)
+        if b < 0x80 {
+            if count > 9 || (count == 9 && b > 1) {
+                fail .MalformedMessage
+            }
+            break result | shl64(b.to_u64(), shift)
+        }
+        let next = result | shl64((b.to_u64() & 127), shift)
+        continue(next, count + 1, shift + 7)
+    }
+}
+
+pub fn Bitreader.read_boolean(mut r: Bitreader) -> bool {
+    r.read_nbits(1) != 0
+}
+
+pub fn Bitreader.read_n_bytes(mut r: Bitreader, n: u64) -> Vec<u8> fails { DemoParserError } {
+    let remaining = r.bits_remaining()
+    let overflow = n > std.u64.MAX / 8
+    let too_long = if overflow { true } else { n * 8 > remaining }
+    if too_long {
+        let left = remaining / 8
+        let msg = "Failed to read message/command. bytes left in stream: ${left}, requested bytes: $n"
+        fail .FailedByteRead { msg }
+    }
+    let bytes: Vec<u8> = Vec.with_capacity(n)
+    let byte = r.pos >> 3
+    let shift = (r.pos & 7).to_u32()
+    if shift == 0 {
+        for i in 0..n {
+            bytes.push(byte_at(r.data, byte + i))
+        }
+    } else {
+        let shift8 = shift.to_u8()
+        let inv8 = (8 - shift).to_u8()
+        for i in 0..n {
+            let lo = byte_at(r.data, byte + i)
+            let hi = byte_at(r.data, byte + i + 1)
+            bytes.push((lo >> shift8) | (hi << inv8))
+        }
+    }
+    r.pos += n * 8
+    r.refill()
+    bytes
+}
+
+pub fn Bitreader.read_ubit_var_fp(mut r: Bitreader) -> u32 {
+    if r.read_boolean() {
+        return r.read_nbits(2)
+    }
+    if r.read_boolean() {
+        return r.read_nbits(4)
+    }
+    if r.read_boolean() {
+        return r.read_nbits(10)
+    }
+    if r.read_boolean() {
+        return r.read_nbits(17)
+    }
+    r.read_nbits(31)
+}
+
+pub fn Bitreader.read_bit_coord(mut r: Bitreader) -> f32 {
+    let int_val: u32 = 0
+    let frac_val: u32 = 0
+    let i2 = r.read_boolean()
+    let f2 = r.read_boolean()
+    if !i2 && !f2 {
+        return 0.0
+    }
+    let sign = r.read_boolean()
+    if i2 {
+        int_val = r.read_nbits(14) + 1
+    }
+    if f2 {
+        frac_val = r.read_nbits(5)
+    }
+    let resol: f64 = 1.0 / 32.0
+    let result: f32 = (int_val.to_f64() + (frac_val.to_f64() * resol)).to_f32()
+    if sign { -result } else { result }
+}

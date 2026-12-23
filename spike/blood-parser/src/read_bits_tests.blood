@@ -1,0 +1,367 @@
+namespace blood_parser
+
+@derive(std.Json)
+struct GoldenStep {
+    op: str
+    arg: u64
+    value: u64
+    ok: bool
+    error: str
+    bytes_hex: str
+    bit_pos: u64
+    bits_remaining: u64
+    bits_left: u64
+    bits: u64
+    total_bits_left: u64
+}
+
+@derive(std.Json)
+struct GoldenBitCase {
+    name: str
+    data_hex: str
+    steps: Vec<GoldenStep>
+}
+
+@derive(std.Json)
+struct GoldenVarCall {
+    value: u64
+    ok: bool
+    error: str
+    ptr: u64
+}
+
+@derive(std.Json)
+struct GoldenVarCase {
+    name: str
+    data_hex: str
+    start_ptr: u64
+    calls: Vec<GoldenVarCall>
+}
+
+@derive(std.Json)
+struct Golden {
+    version: u64
+    bitreader_cases: Vec<GoldenBitCase>
+    standalone_varint_cases: Vec<GoldenVarCase>
+}
+
+struct StepRun {
+    value: u64
+    ok: bool
+    error: str
+    bytes: Vec<u8>
+}
+
+fn error_name(e: DemoParserError) -> str {
+    match e {
+        .OutOfBytesError => "OutOfBytesError"
+        .MalformedMessage => "MalformedMessage"
+        .FailedByteRead { .. } => "FailedByteRead"
+    }
+}
+
+fn hex_nibble(c: u8) -> u8 {
+    if c >= '0' && c <= '9' {
+        c - '0'
+    } else if c >= 'a' && c <= 'f' {
+        c - 'a' + 10
+    } else {
+        c - 'A' + 10
+    }
+}
+
+fn decode_hex(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let count = s.len() / 2
+    for i in 0..count {
+        let hi = hex_nibble(s.byte(i * 2))
+        let lo = hex_nibble(s.byte(i * 2 + 1))
+        out.push((hi << 4) | lo)
+    }
+    out
+}
+
+fn read_golden_text() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let exists = try { std.sys.Fs.exists("../golden/read_bits.json")? } catch { std.sys.IoError { .. } => false }
+    if exists {
+        let text = std.sys.Fs.read_text("../golden/read_bits.json")?
+        text
+    } else {
+        let text = std.sys.Fs.read_text("spike/golden/read_bits.json")?
+        text
+    }
+}
+
+fn load_golden() -> Golden needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let text = read_golden_text()?
+    let golden = std.json.decode<Golden>(text)?
+    golden
+}
+
+fn run_golden_step(mut r: Bitreader, op: str, arg: u64) -> StepRun {
+    if op == "read_nbits" {
+        StepRun { value: r.read_nbits(arg.to_u32()).to_u64(), ok: true, error: "", bytes: [] }
+    } else if op == "read_u_bit_var" {
+        StepRun { value: r.read_u_bit_var().to_u64(), ok: true, error: "", bytes: [] }
+    } else if op == "method_varint" {
+        StepRun { value: r.read_varint().to_u64(), ok: true, error: "", bytes: [] }
+    } else if op == "skip" {
+        r.skip(arg.to_u32())
+        StepRun { value: 0, ok: true, error: "", bytes: [] }
+    } else if op == "skip_varint" {
+        r.skip_varint()
+        StepRun { value: 0, ok: true, error: "", bytes: [] }
+    } else if op == "peek" {
+        StepRun { value: r.peek(arg.to_u32()), ok: true, error: "", bytes: [] }
+    } else if op == "consume" {
+        r.consume(arg.to_u32())
+        StepRun { value: 0, ok: true, error: "", bytes: [] }
+    } else if op == "refill" {
+        r.refill()
+        StepRun { value: 0, ok: true, error: "", bytes: [] }
+    } else if op == "read_boolean" {
+        StepRun { value: if r.read_boolean() { 1 } else { 0 }, ok: true, error: "", bytes: [] }
+    } else if op == "read_varint32" {
+        StepRun { value: r.read_varint32().to_u32().to_u64(), ok: true, error: "", bytes: [] }
+    } else if op == "read_varint_u_64" {
+        let out = try { (r.read_varint_u_64()?, true, "") } catch { e => (0u64, false, error_name(e)) }
+        StepRun { value: out.0, ok: out.1, error: out.2, bytes: [] }
+    } else if op == "read_ubit_var_fp" {
+        StepRun { value: r.read_ubit_var_fp().to_u64(), ok: true, error: "", bytes: [] }
+    } else if op == "read_bit_coord" {
+        let bits = std.f32.to_bits(r.read_bit_coord()).to_u64()
+        StepRun { value: bits, ok: true, error: "", bytes: [] }
+    } else if op == "read_n_bytes" {
+        let out = try {
+            let v = r.read_n_bytes(arg)?
+            (v.len(), true, "", v)
+        } catch { e => (0u64, false, error_name(e), Vec.new<u8>()) }
+        StepRun { value: out.0, ok: out.1, error: out.2, bytes: out.3 }
+    } else {
+        assert false
+        StepRun { value: 0, ok: false, error: "unknown_op", bytes: [] }
+    }
+}
+
+fn check_bitreader_case(c: GoldenBitCase) {
+    let data = decode_hex(c.data_hex)
+    let r = Bitreader.new(data)
+    for step in c.steps {
+        let op = step.op.clone()
+        let ran = run_golden_step(mut r, op, step.arg)
+        assert ran.ok == step.ok
+        assert ran.error == step.error
+        if step.ok {
+            assert ran.value == step.value
+            if op == "read_n_bytes" {
+                assert ran.bytes == decode_hex(step.bytes_hex)
+            }
+        }
+        assert r.bit_pos() == step.bit_pos
+        assert r.bits_remaining() == step.bits_remaining
+        assert r.bits_left.to_u64() == step.bits_left
+        assert r.bits == step.bits
+        assert r.total_bits_left.to_u64() == step.total_bits_left
+    }
+}
+
+fn check_standalone_case(c: GoldenVarCase) {
+    let data = decode_hex(c.data_hex)
+    let ptr: u64 = c.start_ptr
+    for call in c.calls {
+        let out = try { (read_varint(data, mut ptr)?.to_u64(), true, "") } catch { e => (0u64, false, error_name(e)) }
+        assert out.1 == call.ok
+        assert out.2 == call.error
+        if call.ok {
+            assert out.0 == call.value
+        }
+        assert ptr == call.ptr
+    }
+}
+
+test "golden: bitreader matches Rust vectors byte-exact" {
+    provide { std.sys.Host } {
+        let golden = load_golden()?
+        assert golden.version == 1
+        assert golden.bitreader_cases.len() > 0
+        for c in move golden.bitreader_cases {
+            check_bitreader_case(c)
+        }
+    }
+}
+
+test "golden: standalone read_varint matches Rust vectors byte-exact" {
+    provide { std.sys.Host } {
+        let golden = load_golden()?
+        assert golden.version == 1
+        assert golden.standalone_varint_cases.len() > 0
+        for c in move golden.standalone_varint_cases {
+            check_standalone_case(c)
+        }
+    }
+}
+
+test "explicit edge: peek and read_nbits widths above 32 are deterministic" {
+    let data: [u8; 8] = b"\x01\x23\x45\x67\x89\xab\xcd\xef"
+    let r = Bitreader.new(data)
+    assert r.read_nbits(40) == 0x67452301
+    assert r.bit_pos() == 40
+    let r2 = Bitreader.new(data)
+    assert r2.peek(0) == 0
+    r2.refill()
+    assert r2.peek(64) == 0
+    let r3 = Bitreader.new(data)
+    assert r3.read_nbits(64) == 0
+    assert r3.bit_pos() == 64
+    assert r3.bits_remaining() == 0
+    let r4 = Bitreader.new(data)
+    assert r4.read_nbits(33) == 0x67452301
+}
+
+fn encode_u32_varint(value: u32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    loop (v: u32 = value) {
+        if v < 0x80 {
+            out.push(v.to_u8())
+            break
+        }
+        let low = (v & 0x7f).to_u8()
+        out.push(low | 0x80u8)
+        continue(v >> 7)
+    }
+    out
+}
+
+fn ref_read_nbits(data: [u8], start: u64, n: u32) -> u32 {
+    let out: u32 = 0
+    let total = data.len() * 8
+    for i in 0..n.to_u64() {
+        let at = start + i
+        if at < total {
+            let byte = data[at >> 3].to_u64()
+            let bit = (byte >> (at & 7)) & 1
+            out |= (bit.to_u32() << i.to_u32())
+        }
+    }
+    out
+}
+
+fn ref_varint(data: [u8], start: u64) -> (u64, u64, bool) {
+    loop (ptr: u64 = start, result: u32 = 0, count: u32 = 0) {
+        if count >= 5 {
+            break (result.to_u64(), ptr, true)
+        }
+        if ptr >= data.len() {
+            break (0u64, ptr, false)
+        }
+        let b = data[ptr].to_u32()
+        let next = result | ((b & 127) << (7 * count))
+        if b & 0x80 == 0 {
+            break (next.to_u64(), ptr + 1, true)
+        }
+        continue(ptr + 1, next, count + 1)
+    }
+}
+
+test "property: varint round-trip through standalone and method readers" (seed: u64, mut t: std.Tape) {
+    for _ in 0..64 {
+        let raw = t.draw<u32>()
+        let encoded = encode_u32_varint(raw)
+        let ptr: u64 = 0
+        let standalone = read_varint(encoded, mut ptr)?
+        assert standalone == raw
+        assert ptr == encoded.len()
+        let r = Bitreader.new(encoded)
+        let method = r.read_varint()
+        assert method == raw
+        assert r.bit_pos() == encoded.len() * 8
+    }
+}
+
+test "property: read_nbits matches direct extraction across byte boundaries" (seed: u64, mut t: std.Tape) {
+    for _ in 0..48 {
+        let data = t.bytes(32)
+        let total = data.len() * 8
+        let start = t.pick(total + 1)
+        let width = t.uint_span(1, 32).to_u32()
+        let expected = ref_read_nbits(data, start, width)
+        let r = Bitreader.new(data)
+        r.skip(start.to_u32())
+        let got = r.read_nbits(width)
+        assert got == expected
+        assert r.bit_pos() == start + width.to_u64()
+        assert r.bits_remaining() == total.saturating_sub(start + width.to_u64())
+        assert r.has_bits_remaining() == (r.bits_remaining() > 0)
+        let r2 = Bitreader.new(data)
+        r2.skip(start.to_u32())
+        let got2 = r2.read_bits(width)
+        assert got2 == expected
+        assert r2.bit_pos() == r.bit_pos()
+    }
+}
+
+test "property: sequential read_nbits tracks a reference cursor" (seed: u64, mut t: std.Tape) {
+    for _ in 0..16 {
+        let data = t.bytes(24)
+        let r = Bitreader.new(data)
+        let cursor: u64 = 0
+        for _ in 0..24 {
+            let width = t.uint_span(1, 32).to_u32()
+            let expected = ref_read_nbits(data, cursor, width)
+            let got = r.read_nbits(width)
+            assert got == expected
+            cursor += width.to_u64()
+            assert r.bit_pos() == cursor
+            assert r.bits_remaining() == (data.len() * 8).saturating_sub(cursor)
+        }
+    }
+}
+
+test "property: standalone read_varint matches reference including truncation" (seed: u64, mut t: std.Tape) {
+    for _ in 0..64 {
+        let data = t.bytes(10)
+        let start = t.pick(data.len() + 2)
+        let expected = ref_varint(data, start)
+        let ptr: u64 = start
+        let out = try { (read_varint(data, mut ptr)?.to_u64(), true, "") } catch { e => (0u64, false, error_name(e)) }
+        assert ptr == expected.1
+        if expected.2 {
+            assert out.1
+            assert out.0 == expected.0
+        } else {
+            assert !out.1
+            assert out.2 == "OutOfBytesError"
+            assert ptr == expected.1
+        }
+    }
+}
+
+test "property: truncated varint inputs fail, five-byte continuation quirk succeeds" (seed: u64, mut t: std.Tape) {
+    for _ in 0..32 {
+        let k = t.uint_span(1, 6)
+        let data: Vec<u8> = []
+        for _ in 0..k {
+            data.push(0x80u8)
+        }
+        let ptr: u64 = 0
+        let out = try { (read_varint(data, mut ptr)?.to_u64(), true) } catch { DemoParserError.OutOfBytesError => (0u64, false), e => fail e }
+        if k < 5 {
+            assert !out.1
+            assert ptr == k
+        } else {
+            assert out.1
+            assert out.0 == 0
+            assert ptr == 5
+        }
+    }
+    for k in 0..5u64 {
+        let data: Vec<u8> = []
+        for _ in 0..k {
+            data.push(0x80u8)
+        }
+        let ptr: u64 = 0
+        let out = try { (read_varint(data, mut ptr)?.to_u64(), true) } catch { DemoParserError.OutOfBytesError => (0u64, false), e => fail e }
+        assert !out.1
+        assert ptr == k
+    }
+}
