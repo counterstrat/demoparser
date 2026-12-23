@@ -1,0 +1,456 @@
+namespace proto_normalize
+
+fn test_field_desc_full(name: str, number: i32, label: i32, typ: i32, default_value: Option<str>, oneof_index: Option<i32>, packed: Option<bool>) -> Vec<u8> {
+    let w = proto.Writer.new()
+    w.present_string(1, name)
+    w.present_int32(3, number)
+    w.present_int32(4, label)
+    w.present_int32(5, typ)
+    if default_value is .Some(v) {
+        w.present_string(7, v)
+    }
+    if packed is .Some(v) {
+        let option_writer = proto.Writer.new()
+        option_writer.present_bool(2, v)
+        let options = option_writer.finish()
+        w.message(8, options.view_of())
+    }
+    if oneof_index is .Some(v) {
+        w.present_int32(9, v)
+    }
+    w.finish()
+}
+
+fn test_field_desc(name: str, number: i32, label: i32, typ: i32, default_value: Option<str>, oneof_index: Option<i32>) -> Vec<u8> {
+    test_field_desc_full(name, number, label, typ, default_value, oneof_index, .None)
+}
+
+fn test_enum_value_desc(name: str, number: i32) -> Vec<u8> {
+    let w = proto.Writer.new()
+    w.present_string(1, name)
+    w.present_int32(2, number)
+    w.finish()
+}
+
+fn test_enum_desc(name: str) -> Vec<u8> {
+    let w = proto.Writer.new()
+    w.present_string(1, name)
+    if name == "EOne" {
+        let v1 = test_enum_value_desc("EONE_ONE", 1)
+        let v2 = test_enum_value_desc("EONE_TWO", 2)
+        w.message(2, v1.view_of())
+        w.message(2, v2.view_of())
+    } else {
+        let v1 = test_enum_value_desc("EZERO_ONE", 1)
+        let v2 = test_enum_value_desc("EZERO_ZERO", 0)
+        w.message(2, v1.view_of())
+        w.message(2, v2.view_of())
+    }
+    w.finish()
+}
+
+fn test_message_desc() -> Vec<u8> {
+    let w = proto.Writer.new()
+    w.present_string(1, "M")
+    let required_field = test_field_desc("a", 1, 2, 5, .Some("7"), .None)
+    let optional_field = test_field_desc("b", 2, 1, 9, .None, .None)
+    let repeated_field = test_field_desc("c", 3, 3, 17, .None, .None)
+    let oneof_field = test_field_desc("d", 4, 1, 9, .None, .Some(0))
+    let map_field = test_field_desc("map_field", 5, 3, 11, .None, .None)
+    let packed_true_field = test_field_desc_full("packed_true", 6, 3, 17, .None, .None, .Some(true))
+    let packed_false_field = test_field_desc_full("packed_false", 7, 3, 17, .None, .None, .Some(false))
+    let repeated_string_field = test_field_desc("repeated_string", 8, 3, 9, .None, .None)
+    w.message(2, required_field.view_of())
+    w.message(2, optional_field.view_of())
+    w.message(2, repeated_field.view_of())
+    w.message(2, oneof_field.view_of())
+    w.message(2, map_field.view_of())
+    w.message(2, packed_true_field.view_of())
+    w.message(2, packed_false_field.view_of())
+    w.message(2, repeated_string_field.view_of())
+
+    let map_options = proto.Writer.new()
+    map_options.present_bool(7, true)
+    let map_options_bytes = map_options.finish()
+    let map_entry = proto.Writer.new()
+    map_entry.present_string(1, "MapEntry")
+    let key_field = test_field_desc("key", 1, 1, 9, .None, .None)
+    let value_field = test_field_desc("value", 2, 1, 5, .None, .None)
+    map_entry.message(2, key_field.view_of())
+    map_entry.message(2, value_field.view_of())
+    map_entry.message(7, map_options_bytes.view_of())
+    let map_entry_bytes = map_entry.finish()
+    w.message(3, map_entry_bytes.view_of())
+
+    let e_one = test_enum_desc("EOne")
+    let e_zero = test_enum_desc("EZero")
+    w.message(4, e_one.view_of())
+    w.message(4, e_zero.view_of())
+
+    let ext_range = proto.Writer.new()
+    ext_range.present_int32(1, 100)
+    ext_range.present_int32(2, 200)
+    let ext_range_bytes = ext_range.finish()
+    w.message(5, ext_range_bytes.view_of())
+
+    let nested_ext = test_field_desc("nested_ext", 1000, 1, 5, .None, .None)
+    w.message(6, nested_ext.view_of())
+
+    let oneof_decl = proto.Writer.new()
+    oneof_decl.present_string(1, "choice")
+    let oneof_decl_bytes = oneof_decl.finish()
+    w.message(8, oneof_decl_bytes.view_of())
+    w.finish()
+}
+
+fn test_descriptor_set() -> Vec<u8> {
+    let descriptor_file = proto.Writer.new()
+    descriptor_file.present_string(1, "google/protobuf/descriptor.proto")
+    let descriptor_file_bytes = descriptor_file.finish()
+
+    let test_file = proto.Writer.new()
+    test_file.present_string(1, "test.proto")
+    test_file.present_string(3, "google/protobuf/descriptor.proto")
+    test_file.present_string(3, "other.proto")
+    let msg = test_message_desc()
+    test_file.message(4, msg.view_of())
+    let top_ext = test_field_desc("top_ext", 1001, 1, 5, .None, .None)
+    test_file.message(7, top_ext.view_of())
+    let test_file_bytes = test_file.finish()
+
+    let other_file = proto.Writer.new()
+    other_file.present_string(1, "other.proto")
+    let other_file_bytes = other_file.finish()
+
+    let set = proto.Writer.new()
+    set.message(1, descriptor_file_bytes.view_of())
+    set.message(1, test_file_bytes.view_of())
+    set.message(1, other_file_bytes.view_of())
+    set.finish()
+}
+
+fn find_message(data: [u8], want: str) -> Option<Vec<u8>> fails { proto.Error } {
+    let fields = collect_fields(data)?
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == 4 && f.wire() is .LengthDelimited {
+            let payload: [u8] = f.payload(data)
+            if read_string_field(payload, 1)? == want {
+                return .Some(copy_bytes(payload))
+            }
+        }
+    }
+    .None
+}
+
+fn copy_bytes(data: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..data.len {
+        out.push(data[i])
+    }
+    out
+}
+
+fn find_nested_message(data: [u8], want: str) -> Option<Vec<u8>> fails { proto.Error } {
+    let fields = collect_fields(data)?
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == 3 && f.wire() is .LengthDelimited {
+            let payload: [u8] = f.payload(data)
+            if read_string_field(payload, 1)? == want {
+                return .Some(copy_bytes(payload))
+            }
+        }
+    }
+    .None
+}
+
+fn find_enum(data: [u8], want: str) -> Option<Vec<u8>> fails { proto.Error } {
+    let fields = collect_fields(data)?
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == 4 && f.wire() is .LengthDelimited {
+            let payload: [u8] = f.payload(data)
+            if read_string_field(payload, 1)? == want {
+                return .Some(copy_bytes(payload))
+            }
+        }
+    }
+    .None
+}
+
+fn find_field(data: [u8], want: str) -> Option<Vec<u8>> fails { proto.Error } {
+    let fields = collect_fields(data)?
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == 2 && f.wire() is .LengthDelimited {
+            let payload: [u8] = f.payload(data)
+            if read_string_field(payload, 1)? == want {
+                return .Some(copy_bytes(payload))
+            }
+        }
+    }
+    .None
+}
+
+fn test_field_packed(field_data: [u8]) -> Option<bool> fails { proto.Error } {
+    let fields = collect_fields(field_data)?
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == 8 && f.wire() is .LengthDelimited {
+            let options_data: [u8] = f.payload(field_data)
+            let packed = field_packed_option(options_data)?
+            return packed
+        }
+    }
+    .None
+}
+
+fn read_dep_list(file_data: [u8]) -> Vec<str> fails { proto.Error } {
+    let fields = collect_fields(file_data)?
+    let r = proto.Reader.new(file_data, desc_options())?
+    let out: Vec<str> = []
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == 3 && f.wire() is .LengthDelimited {
+            out.push(r.string(file_data, f)?)
+        }
+    }
+    out
+}
+
+fn read_dependency_indices(file_data: [u8], number: u32) -> Vec<i32> fails { proto.Error } {
+    let fields = collect_fields(file_data)?
+    let r = proto.Reader.new(file_data, desc_options())?
+    let out: Vec<i32> = []
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == number && (f.wire() is .Varint || f.wire() is .LengthDelimited) {
+            let values: Vec<i32> = []
+            r.read_repeated_int32(file_data, f, mut values)?
+            for v in values {
+                out.push(v)
+            }
+        }
+    }
+    out
+}
+
+fn enum_first_value(data: [u8]) -> (str, i32) fails { proto.Error } {
+    let fields = collect_fields(data)?
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == 2 && f.wire() is .LengthDelimited {
+            let payload: [u8] = f.payload(data)
+            return (read_string_field(payload, 1)?, read_int32_field(payload, 2, 0)?)
+        }
+    }
+    ("", 0)
+}
+
+fn enum_value_count(data: [u8]) -> u64 fails { proto.Error } {
+    let fields = collect_fields(data)?
+    let n: u64 = 0
+    for i in 0..fields.len() {
+        if fields[i].number() == 2 && fields[i].wire() is .LengthDelimited { n += 1 }
+    }
+    n
+}
+
+test "normalize converts proto2 Valve-style descriptors to bproto proto3" {
+    let raw = test_descriptor_set()
+    let result = normalize_descriptor_set(raw.view_of())?
+    assert result.stats.files_in == 3
+    assert result.stats.files_out == 2
+    assert result.stats.files_dropped == 1
+    assert result.stats.dependencies_dropped == 1
+    assert result.stats.extends_dropped == 2
+    assert result.stats.extension_ranges_dropped == 1
+    assert result.stats.required_to_optional == 1
+    assert result.stats.fields_marked_optional == 2
+    assert result.stats.packed_false_added == 1
+    assert result.stats.default_values_dropped == 1
+    assert result.stats.enum_dummy_zero_inserted == 1
+    assert result.stats.enum_zero_moved_first == 1
+    assert result.stats.syntax_set_proto3 == 2
+    assert result.stats.dummy_zero_enums.len() == 1
+    assert result.stats.dummy_zero_enums[0] == "EOne"
+    assert result.stats.zero_moved_enums.len() == 1
+    assert result.stats.zero_moved_enums[0] == "EZero"
+
+    let normalized = result.bytes
+    let data = normalized.view_of()
+    let r = proto.Reader.new(data, desc_options())?
+    let file_count: u64 = 0
+    let saw_test: bool = false
+    let saw_other: bool = false
+    while r.next(data)? is .Some(file_field) {
+        if file_field.number() == 1 && file_field.wire() is .LengthDelimited {
+            file_count += 1
+            let file_data: [u8] = file_field.payload(data)
+            let file_name: str = read_string_field(file_data, 1)?
+            assert file_name != DESCRIPTOR_PROTO
+            assert read_string_field(file_data, 12)? == "proto3"
+            if file_name == "test.proto" {
+                saw_test = true
+                let dep_fields = collect_fields(file_data)?
+                let fr = proto.Reader.new(file_data, desc_options())?
+                let dependency_count: u64 = 0
+                let saw_other_dep: bool = false
+                let saw_descriptor_dep: bool = false
+                let saw_top_ext: bool = false
+                for di in 0..dep_fields.len() {
+                    let df = dep_fields[di]
+                    if df.number() == 3 && df.wire() is .LengthDelimited {
+                        let dep = fr.string(file_data, df)?
+                        dependency_count += 1
+                        if dep == "other.proto" { saw_other_dep = true }
+                        if dep == DESCRIPTOR_PROTO { saw_descriptor_dep = true }
+                    } else if df.number() == 7 && df.wire() is .LengthDelimited {
+                        saw_top_ext = true
+                    }
+                }
+                assert dependency_count == 1
+                assert saw_other_dep
+                assert !saw_descriptor_dep
+                assert !saw_top_ext
+                let msg_opt = find_message(file_data, "M")?
+                let .Some(msg) = msg_opt else { assert false; return }
+                assert find_field(msg, "a")? is .Some
+                let .Some(field_a) = find_field(msg, "a")? else { assert false; return }
+                assert read_int32_field(field_a, 4, 0)? == 1
+                assert has_field_number(field_a, 17)?
+                assert !has_field_number(field_a, 7)?
+                let .Some(field_b) = find_field(msg, "b")? else { assert false; return }
+                assert read_int32_field(field_b, 4, 0)? == 1
+                assert has_field_number(field_b, 17)?
+                let .Some(field_c) = find_field(msg, "c")? else { assert false; return }
+                assert read_int32_field(field_c, 4, 0)? == 3
+                assert !has_field_number(field_c, 17)?
+                assert test_field_packed(field_c)? == .Some(false)
+                let .Some(packed_true) = find_field(msg, "packed_true")? else { assert false; return }
+                assert test_field_packed(packed_true)? == .Some(true)
+                let .Some(packed_false) = find_field(msg, "packed_false")? else { assert false; return }
+                assert test_field_packed(packed_false)? == .Some(false)
+                let .Some(repeated_string) = find_field(msg, "repeated_string")? else { assert false; return }
+                assert test_field_packed(repeated_string)? is .None
+                let .Some(field_d) = find_field(msg, "d")? else { assert false; return }
+                assert read_int32_field(field_d, 4, 0)? == 1
+                assert has_field_number(field_d, 9)?
+                assert !has_field_number(field_d, 17)?
+                let .Some(field_map) = find_field(msg, "map_field")? else { assert false; return }
+                assert read_int32_field(field_map, 4, 0)? == 3
+                assert !has_field_number(field_map, 17)?
+                assert !has_field_number(msg, 5)?
+                assert !has_field_number(msg, 6)?
+                let .Some(map_entry) = find_nested_message(msg, "MapEntry")? else { assert false; return }
+                let .Some(key_f) = find_field(map_entry, "key")? else { assert false; return }
+                assert read_int32_field(key_f, 4, 0)? == 1
+                assert !has_field_number(key_f, 17)?
+                let .Some(e_one) = find_enum(msg, "EOne")? else { assert false; return }
+                let (first_name, first_num) = enum_first_value(e_one)?
+                assert first_name == "ZzDummyZero"
+                assert first_num == 0
+                assert enum_value_count(e_one)? == 3
+                let .Some(e_zero) = find_enum(msg, "EZero")? else { assert false; return }
+                let (zero_name, zero_num) = enum_first_value(e_zero)?
+                assert zero_name == "EZERO_ZERO"
+                assert zero_num == 0
+                assert enum_value_count(e_zero)? == 2
+            } else if file_name == "other.proto" {
+                saw_other = true
+                assert !has_field_number(file_data, 3)?
+            }
+        }
+    }
+    assert file_count == 2
+    assert saw_test
+    assert saw_other
+}
+
+test "normalize is idempotent on its own output" {
+    let raw = test_descriptor_set()
+    let first = normalize_descriptor_set(raw.view_of())?
+    let second = normalize_descriptor_set(first.bytes.view_of())?
+    assert std.bytes.eq(first.bytes.view_of(), second.bytes.view_of())
+}
+
+
+test "unique_dummy_name adds collision suffixes" {
+    let empty: Vec<str> = []
+    assert unique_dummy_name(empty) == "ZzDummyZero"
+    let one: Vec<str> = ["ZzDummyZero"]
+    assert unique_dummy_name(one) == "ZzDummyZero_0"
+    let two: Vec<str> = ["ZzDummyZero", "ZzDummyZero_0"]
+    assert unique_dummy_name(two) == "ZzDummyZero_1"
+}
+
+test "normalize_enum handles existing ZzDummyZero name and empty enum" {
+    let collision = proto.Writer.new()
+    collision.present_string(1, "ECollision")
+    let v1 = test_enum_value_desc("ZzDummyZero", 5)
+    let v2 = test_enum_value_desc("OTHER", 1)
+    collision.message(2, v1.view_of())
+    collision.message(2, v2.view_of())
+    let collision_bytes = collision.finish()
+    let stats: NormalizeStats = NormalizeStats {}
+    let out = normalize_enum(collision_bytes.view_of(), mut stats)?
+    assert stats.enum_dummy_zero_inserted == 1
+    let (first_name, first_num) = enum_first_value(out.view_of())?
+    assert first_name == "ZzDummyZero_0"
+    assert first_num == 0
+    assert enum_value_count(out.view_of())? == 3
+
+    let empty = proto.Writer.new()
+    empty.present_string(1, "EEmpty")
+    let empty_bytes = empty.finish()
+    let stats2: NormalizeStats = NormalizeStats {}
+    let out2 = normalize_enum(empty_bytes.view_of(), mut stats2)?
+    assert stats2.enum_dummy_zero_inserted == 0
+    assert stats2.enum_zero_moved_first == 0
+    assert read_string_field(out2.view_of(), 1)? == "EEmpty"
+    assert enum_value_count(out2.view_of())? == 0
+}
+
+test "normalize remaps public and weak dependency indices after dropping descriptor.proto" {
+    let file = proto.Writer.new()
+    file.present_string(1, "deps.proto")
+    file.present_string(3, "before.proto")
+    file.present_string(3, "google/protobuf/descriptor.proto")
+    file.present_string(3, "other.proto")
+    file.present_string(3, "after.proto")
+    file.present_int32(10, 0)
+    file.present_int32(10, 1)
+    file.present_int32(10, 2)
+    file.present_int32(11, 1)
+    file.present_int32(11, 3)
+    let file_bytes = file.finish()
+    let set = proto.Writer.new()
+    set.message(1, file_bytes.view_of())
+    let set_bytes = set.finish()
+
+    let result = normalize_descriptor_set(set_bytes.view_of())?
+    assert result.stats.dependencies_dropped == 1
+    let data = result.bytes.view_of()
+    let r = proto.Reader.new(data, desc_options())?
+    let saw_file: bool = false
+    while r.next(data)? is .Some(top) {
+        if top.number() == 1 && top.wire() is .LengthDelimited {
+            saw_file = true
+            let file_data: [u8] = top.payload(data)
+            let deps = read_dep_list(file_data)?
+            assert deps.len() == 3
+            assert deps[0] == "before.proto"
+            assert deps[1] == "other.proto"
+            assert deps[2] == "after.proto"
+            let public_deps = read_dependency_indices(file_data, 10)?
+            assert public_deps.len() == 2
+            assert public_deps[0] == 0
+            assert public_deps[1] == 1
+            let weak_deps = read_dependency_indices(file_data, 11)?
+            assert weak_deps.len() == 1
+            assert weak_deps[0] == 2
+        }
+    }
+    assert saw_file
+}

@@ -1,25 +1,24 @@
 # Blood Spike Results
 
-## Environment (task #45)
+## Environment (task #45, updated for toolchain 0.0.20 in task #48)
 
-- Date: 2026-12-22
-- Blood: `blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1)`, installed in `~/.blood` from the official GitHub Releases archive (`github.com/anomalyco/blood` release `v0.0.19`, via `tools/install/install.sh --version 0.0.19`); SKILL.md's note about release URLs returning 404 was stale.
+- Date: 2026-12-22; toolchain updated 2026-12-23 in task #48 (absorbing task #55)
+- Blood: `blood 0.0.20 (#46d1449e, store vintage #c0ae8ad1)`, installed in `~/.blood` from the official GitHub Releases archive (`github.com/anomalyco/blood` release `v0.0.20`, tag commit `aca318dd3399d2e5fd63f1c4ac201eb34419c615`, linux-x86_64 archive SHA-256 `84c56ebaf9043debfb346ecb1e1463bfe58f95ad533884f2b26b890d7d7d91c7`, via `tools/install/install.sh --version 0.0.20`). The earlier `v0.0.19` install was `blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1)`.
+- `v0.0.20` release-note review: targeted patch on 0.0.19. Fixes several ownership-checker memory-safety bugs; tightens method-call/`@derive` resolution across packages; `sql.sqlite.Memory` now needs `std.sys.Clock`; local store cache format updated and `OLDEST_CHECKOUT_PIN` raised to 0.0.20 (old `.blood` caches rebuild automatically); passing `view Vec<T>`/`view Bytes` directly to a generic expecting `[T]` now needs `.view_of()` (restored in 0.0.21); returning part of a `str` picked by `??`/`if`/`match` is refused. Existing spike code needed no 0.0.19→0.0.20 source changes.
 - Clang: `Ubuntu clang version 18.1.3 (1ubuntu1)`
 - Linker: Ubuntu LLD 18.1.3 (`ld.lld` / `ld.lld-18`; `lld` installed). GNU ld 2.42 (`ld.bfd`) is also installed.
 - OS: Ubuntu 24.04, kernel 7.0.0-44-generic, x86_64, glibc 2.39
 - CPU: AMD Ryzen 7 7735HS; `grep -m1 -o avx2 /proc/cpuinfo` matched `avx2`
 - CPU baseline: **v3** (default). `BLOOD_CPU=generic` was not set, so perf numbers from this host carry no generic-baseline caveat.
-- Package pin: `spike/blood-parser/package.blood` sets `toolchain: "0.0.19"`.
+- Package pin: `spike/blood-parser/package.blood` sets `toolchain: "0.0.20"`; `package.lock` locks `snappy` and `proto` from `refs/tags/v0.0.20` at commit `aca318dd3399d2e5fd63f1c4ac201eb34419c615` (`snappy` hash `blake3:e2a35f5b805b99fe47b04e3f7fe740db94077e5bb741f8d0e3f89d1d51e8d123`, `proto` hash `blake3:dfb959e8c8c49993b2bed696ea277723ee2680dcf99e37c8852206644191d219`).
 
 ## Install and onboarding notes
 
-- Installed the pinned 0.0.19 release explicitly; it is also the latest release at the time of install.
-- Historical 0.0.19 bug on Linux x86-64 with GNU ld (#59, #82, fixed by #83 in 0.0.20): the default dev-mode native link failed against the bundled dev `libblood_std` archive because `__blood_heap_allocs` is defined as TLS but referenced as non-TLS in `fn_*.o`. Release archives are clean.
-  - Historical workarounds before `lld` was installed: `BLOOD_DEV_BACKEND=x64` for dev-mode `blood test` (kept the v3 CPU baseline; dev/test only), `blood test --release`, `BLOOD_CPU=generic`, or installing `lld`.
-- Current linker setup: with `lld` installed, Blood 0.0.19 auto-selects `ld.lld-18` (probed from `ld.lld-23`..`ld.lld-16` / `ld.lld` on PATH) and links directly with it; no `-fuse-ld=lld`, `BLOOD_CC` wrapper, `BLOOD_LD`, or other env var is needed.
-  - Verified bare with `BLOOD_DEV_BACKEND` and `BLOOD_CPU` unset: `blood test`, `blood check`, and `blood lint` all pass.
+- Installed the pinned 0.0.20 release explicitly on 2026-12-23 (latest release at that time; v0.0.20 published 2026-12-23T16:02:57Z). Earlier onboarding install was 0.0.19.
+- Historical 0.0.19 bug on Linux x86-64 with GNU ld (#59, #82, fixed by #83 in 0.0.20): the default dev-mode native link failed against the bundled dev `libblood_std` archive because `__blood_heap_allocs` is defined as TLS but referenced as non-TLS in `fn_*.o`. **Retired as of 0.0.20.** The 0.0.19 workaround notes (`BLOOD_DEV_BACKEND=x64`, `blood test --release`, `BLOOD_CPU=generic`, installing `lld`) are historical only.
+- Current linker setup (0.0.20): `lld` is installed and Blood auto-selects `ld.lld-18`; no `-fuse-ld=lld`, `BLOOD_CC` wrapper, `BLOOD_LD`, or other env var is needed. Verified bare with `BLOOD_DEV_BACKEND` and `BLOOD_CPU` unset: `blood test`, `blood check`, `blood lint`, and `blood test --release` (non-tape tests pass; the 5 `std.Tape` property tests are refused under `--release`, as on 0.0.19) all run clean.
 - Onboarding pass read `skills/blood/SKILL.md` and the guide cards `language`, `ownership`, `effects`, `bytes`, `testing`, and `perf`. `onboarding_tests.blood` runs representative card examples (fixed clock, borrowed `str` slice, failure default, `Reader`, `MemFs`) as a smoke test. The `perf` card is oriented around `blood bench` (`bench_*` functions) and `blood profile` rather than unit tests, so it was read and documented rather than exercised in `onboarding_tests.blood`.
-- Rough onboarding time: ~20 minutes including install, reading, card examples, and diagnosing the dev-link workaround.
+- Rough onboarding time: ~20 minutes including install, reading, card examples, and diagnosing the dev-link workaround (on 0.0.19).
 
 ## Inner-loop verification (in `spike/blood-parser/`)
 
@@ -30,7 +29,7 @@
 
 For later tasks: use bare `blood test`, `blood check`, and `blood lint` (no env vars needed), and `--release` / `blood build` for perf measurements on the v3 baseline.
 
-Future: the team plans to upgrade the pinned compiler to 0.0.20 once it is released (it includes PR #83, the root-cause fix for #59/#82), at which point these 0.0.19-specific linker caveats can be retired.
+Toolchain upgrade complete in task #48: pinned compiler moved to 0.0.20 (the 0.0.19-specific linker caveats above are retired).
 
 ## Task #46: bitreader and varint port (`src/parser/src/first_pass/read_bits.rs`)
 
@@ -232,3 +231,200 @@ blood lint
 # Blood walker on the large real demo (compares against golden large_mirage counts)
 SPIKE_LARGE_DEMO=/home/mitchwadair/Downloads/iem-cologne-major-2026-spirit-vs-falcons-bo3-wEPPcZigNVs8eZdF9kjqcz/spirit-vs-falcons-m2-mirage.dem blood test -k large
 ```
+
+## Task #48: `proto.gen` regeneration check and differential decode (gate 4)
+
+Date: 2026-12-23. Blood is pre-alpha with no back-compat before 1.0 and no published native speed numbers vs Rust.
+
+### Toolchain prerequisite (absorbing task #55)
+
+- Reviewed GitHub release `v0.0.20` (published 2026-12-23T16:02:57Z; tag commit `aca318dd3399d2e5fd63f1c4ac201eb34419c615`); release notes summarized in the environment section above.
+- Updated `spike/blood-parser/package.blood` to `toolchain: "0.0.20"`; `blood pkg update` refreshed `package.lock` (`snappy` moved `2d107f137191` -> `aca318dd3399` at `refs/tags/v0.0.20`).
+- Installed `v0.0.20` into `~/.blood/toolchains/v0.0.20` via `tools/install/install.sh --version 0.0.20`.
+- Pre-proto baseline on 0.0.20 (bare, no env vars): `blood test` 24 passed; `blood check` ok; `blood lint` ok; `blood test --release` 19 passed, 5 `std.Tape` property tests refused (as on 0.0.19). No existing spike source needed changes for 0.0.19 -> 0.0.20.
+
+### Generator build and source
+
+```sh
+git clone --depth 1 --branch v0.0.20 https://github.com/anomalyco/blood.git /tmp/opencode/blood
+cd /tmp/opencode/blood/apps/bproto
+blood build bproto.main -o /tmp/opencode/bproto
+# -> ok: built bproto.main -> /tmp/opencode/bproto (~14.7 s)
+```
+
+Generator source is Blood tag `v0.0.20` (`apps/bproto` + `pkg/proto/gen` at `aca318dd3399d2e5fd63f1c4ac201eb34419c615`); compiler used was `blood 0.0.20 (#46d1449e, store vintage #c0ae8ad1)`. Proto inputs are the local `src/csgoproto/GameTracking-CS2/Protobufs/` clone (commit `980913a`), which contains `netmessages.proto`, `networkbasetypes.proto`, and their imported `valveextensions.proto`, `network_connection.proto`, `source2_steam_stats.proto`, and `google/protobuf/descriptor.proto`.
+
+### Generator runs against the two spike protos (verbatim failures)
+
+Command (both requested protos; same output when run individually for either proto):
+
+```sh
+/tmp/opencode/bproto generate \
+  --out /tmp/opencode/bproto-out \
+  --proto-path src/csgoproto/GameTracking-CS2/Protobufs \
+  networkbasetypes.proto netmessages.proto
+# exit=2
+```
+
+Verbatim stderr:
+
+```text
+google/protobuf/descriptor.proto:57:13: proto[E00] syntax_error: expected field name
+network_connection.proto:3:8: proto[E05] illegal_type_or_label: proto3 does not support extend
+networkbasetypes.proto:8:8: proto[E05] illegal_type_or_label: proto3 does not support extend
+valveextensions.proto:3:8: proto[E05] illegal_type_or_label: proto3 does not support extend
+valveextensions.proto:7:8: proto[E05] illegal_type_or_label: proto3 does not support extend
+valveextensions.proto:19:8: proto[E05] illegal_type_or_label: proto3 does not support extend
+```
+
+Running `bproto generate` over the full `PROTO_NAMES` list (`steammessages.proto gcsdk_gcmessages.proto demo.proto cstrike15_gcmessages.proto cstrike15_usermessages.proto usermessages.proto networkbasetypes.proto engine_gcmessages.proto netmessages.proto network_connection.proto cs_usercmd.proto usercmd.proto gameevents.proto cs_gameevents.proto`, same `--proto-path`) also exits 2 with the same descriptor/`extend` diagnostics plus:
+
+```text
+steammessages.proto:3:8: proto[E05] illegal_type_or_label: proto3 does not support extend
+steammessages.proto:7:8: proto[E05] illegal_type_or_label: proto3 does not support extend
+usermessages.proto:640:13: proto[E00] syntax_error: expected field name
+```
+
+Specific blockers observed in `pkg/proto/gen` v0.0.20 (`parse.blood`, `validate.blood`):
+
+1. **Proto3 only.** Every Valve proto lacks a `syntax` declaration (proto2 default); once `extend`/import blockers are removed, bproto reports `only proto3 schemas are supported (expected syntax = "proto3";)` for each file.
+2. **`extend` refused.** Top-level extensions (`extend .google.protobuf.MessageOptions/FieldOptions/EnumValueOptions`) are rejected with `proto3 does not support extend`; `networkbasetypes.proto`, `network_connection.proto`, `valveextensions.proto`, and `steammessages.proto` all contain them.
+3. **`extensions` ranges not parsed.** `google/protobuf/descriptor.proto:57` (`extensions 1000 to max;`) and `usermessages.proto:640` (`extensions 100 to 200;`) fail as `syntax_error: expected field name`.
+4. **Non-zero-first enums.** With imports/extensions stripped and `syntax = "proto3";` added, validation fails `proto[E02] invalid_enum: first proto3 enum value must be 0` for `CLC_Messages` (20), `SVC_Messages` (40), `SVC_Messages_LowFrequency` (600), `Bidirectional_Messages` (16), and `SpawnGroupFlags_t` (1) (and `netmessages.proto` error lines 7/24/95/99 plus `networkbasetypes.proto` line 36).
+5. **`required` fields refused** (`validate.blood:365,405`: `proto3 does not support required fields`); `demo.proto` uses `required string demo_file_stamp = 1`, so the full `PROTO_NAMES` set needs proto2 `required` support or schema rewriting too.
+6. **Custom option semantics dropped.** The parser skips unknown `option` statements and field options (`default`, `boxed_type`, `synthetic_default`, `codegen_delta_encoder`, `maximum_size_bytes`, etc.). Wire decoding is unaffected for the spike messages, but Rust parser codegen uses `boxed_type`/`synthetic_default` defaults (e.g. `CEntityMsg.target_entity` default 16777215, `CPlayerSlot` -1) and prost's generated defaults/attributes; Blood generated codecs would not reproduce those codegen-level conventions without a separate option-aware layer.
+
+### Blood normalizer tool and one-command regeneration
+
+The raw generator above still fails on untouched Valve protos; the committed pipeline therefore normalizes a `protoc` descriptor set in Blood before invoking `bproto`.
+
+- Tool package: `spike/tools/proto-normalize/` (own `package.blood` pinned `toolchain: "0.0.20"`, `entry: "proto_normalize.main"`, `deps: [proto]`; `package.lock` pins `proto` at `refs/tags/v0.0.20` commit `aca318dd...`; `.blood/` is gitignored). It is a separate package so it does not affect `spike/blood-parser/` discovery.
+- Core: `spike/tools/proto-normalize/src/normalize.blood` — pure wire-level transformer over `FileDescriptorSet` bytes using `pkg/proto` (`Reader`/`Writer`), with `NormalizeResult { bytes, stats }` and per-change stats (files, deps, extends, extension ranges, required fields, optional fields, packed=false additions, defaults, enum dummy zeros/moves).
+- CLI: `spike/tools/proto-normalize/src/main.blood` — modes:
+  - `proto-normalize normalize <input.pb> <output.pb>`: pure descriptor-set normalization.
+  - `proto-normalize regen --bproto PATH --proto-path DIR --out DIR [--protoc PATH] <proto files...>`: runs `protoc --proto_path=DIR --descriptor_set_out=<tmp> --include_imports <files...>`, normalizes in Blood, writes temp files under `/tmp/opencode/proto-normalize-<pid>-{raw,normalized}.pb` (creating `/tmp/opencode` if needed, removing them on success/failure), runs `bproto generate --out DIR --descriptor-set <tmp>`, then runs `bproto check --out DIR --descriptor-set <tmp>`. This is the one-command regeneration entry point.
+  - `proto-normalize check ...`: same but runs only `bproto check` (verifies committed generated files are byte-exact against the normalized schema).
+- `protoc` is used only as the proto2 descriptor emitter (`libprotoc 3.21.12`, `/usr/bin/protoc`); all normalization/patching and pipeline orchestration code is Blood, no Python. `--proto-path=src/csgoproto/GameTracking-CS2/Protobufs` already contains `google/protobuf/descriptor.proto`, so `/usr/include` is not needed.
+
+Transforms applied in `normalize.blood` (deterministic, idempotent; tested on synthetic descriptors with `required`, `extend`, `extensions`, nonzero-first enum, existing-zero enum, `ZzDummyZero` name collision, empty enum, oneof, map-entry, default value, packed true/false/absent, public/weak dependency remapping across a dropped import, and `descriptor.proto` import):
+
+1. Drop `google/protobuf/descriptor.proto` file descriptor and remove imports of it (remapping `public_dependency`/`weak_dependency` indices to the kept dependency list).
+2. Strip top-level `extension` fields (`FileDescriptorProto.extension`, tag 7) and message `extension` fields (tag 6) and `extension_range` fields (tag 5). This drops Valve's `extend` options and `extensions` ranges.
+3. Set every file's `syntax` field (tag 12) to `"proto3"`.
+4. Rewrite every singular non-oneof, non-map-entry field (including proto2 `required`) to label `LABEL_OPTIONAL` (`1`) and set `proto3_optional = true` (`17`), so `bproto` emits `std.Option<T> = .None` for every singular scalar/enum/message/bytes/string field, matching prost's `Option<T>` contract. Repeated fields stay `LABEL_REPEATED`; real oneof fields keep `oneof_index` and no `proto3_optional`; synthetic map-entry key/value fields stay plain optional labels. (We set `proto3_optional` without adding synthetic `oneof_decl` entries; `pkg/proto/gen/descriptor.blood` accepts this and maps it to `RawLabel.Optional`. Strict external descriptor validators may expect a synthetic oneof; this is a documented descriptor-shape caveat.)
+5. Strip `FieldDescriptorProto.default_value` (tag 7); bproto ignores proto2 defaults/options, and our generated fields are `Option<T>` with `.None` default so presence matches prost.
+6. For repeated packable scalar/enum fields with no explicit `packed = true` (packed option absent or false), add explicit `FieldOptions.packed = false` so generated Blood `encode` emits proto2/prost unpacked wire form (`w.int32`/`w.fixed32` loops instead of `w.packed_*`). `bproto` v0.0.20 honors `packed=false` (`pkg/proto/gen/generate/codec.blood:118`; covered by `proto_gen_tests.blood` `deltas [packed=false]`). Spike set: 6 fields (including `CCLCMsg_ListenEvents.event_mask` and `ProtoFlattenedSerializer_t.fields_index`); full `PROTO_NAMES`: 85 fields. Explicit `packed = true` options are preserved (e.g. `CSVCMsg_PacketEntities.cmd_recv_status`).
+7. For enums whose first declared value is non-zero: if a zero value already exists later, move that value to the front (preserving names/numbers; e.g. `EDemoCommands`, `eRollType` in the full set); otherwise insert a dummy first value `ZzDummyZero = 0` (unique name check suffixes collisions as `ZzDummyZero_0`, ...) so bproto validation passes while real wire numbers stay unchanged. Open enums (`Unknown(i32)`) preserve unknown wire values. Dummy zero names do leak as an extra enum variant, and generated `std.Default` for those enums returns the first variant (`ZzDummyZero`); no generated field is a bare enum (all singular enum fields are `std.Option<Enum>`, repeated are `Vec<Enum>`), so field defaults remain `.None`, but direct `Default` on an enum value would be `ZzDummyZero`. Enums with zero declared values are left unchanged (no dummy inserted); bproto later rejects empty enums with `proto3 enum must declare at least one value`, and real `protoc` schemas always have at least one value.
+
+Build normalizer and regenerate `spike/blood-parser/src/protos/` from repo root:
+
+```sh
+cd spike/tools/proto-normalize
+blood build proto_normalize.main -o /tmp/opencode/proto-normalize
+cd /home/mitchwadair/Projects/demoparser
+
+/tmp/opencode/proto-normalize regen \
+  --bproto /tmp/opencode/bproto \
+  --proto-path src/csgoproto/GameTracking-CS2/Protobufs \
+  --out spike/blood-parser/src/protos \
+  networkbasetypes.proto netmessages.proto
+```
+
+The `regen` run prints protoc warnings (missing `syntax`/unused import) and normalizer stats for the spike set:
+
+```text
+proto-normalize: files 6 -> 5 (dropped 1); syntax->proto3 5; dropped extends 17, extension ranges 0, descriptor deps 4; required->optional 0; fields optional 556; packed=false added 6; defaults dropped 21; enum dummy zeros 5, zeros moved first 0
+proto-normalize: inserted ZzDummyZero in enum SpawnGroupFlags_t
+proto-normalize: inserted ZzDummyZero in enum CLC_Messages
+proto-normalize: inserted ZzDummyZero in enum SVC_Messages
+proto-normalize: inserted ZzDummyZero in enum SVC_Messages_LowFrequency
+proto-normalize: inserted ZzDummyZero in enum Bidirectional_Messages
+```
+
+`bproto generate` + `bproto check` both exit 0; output files in `spike/blood-parser/src/protos/` are:
+
+- `netmessages.pb.blood` (4,859 lines)
+- `networkbasetypes.pb.blood` (1,816 lines)
+- `source2_steam_stats.pb.blood` (1,518 lines; imported by `netmessages.proto`)
+- `network_connection.pb.blood` (385 lines)
+- `valveextensions.pb.blood` (37 lines)
+- `bproto.manifest` (tracks all five outputs + normalized descriptor source SHA-256)
+
+Re-running `proto-normalize regen ...` produced byte-identical files (`sha256sum` before/after match). Hand-written codecs (`src/protos/netmessages.blood`, `networkbasetypes.blood`) were removed; the directory now contains only bproto-generated outputs + manifest. Generated codecs emit `encode`/`encoded_len`/`write`/`decode`/`merge_reader` and keep unknown fields in `proto.UnknownFields`.
+
+### Differential tests against generated codecs
+
+- `spike/golden/protos/protos.json` (36,551 bytes, 61 fixtures, version 1) — generated from Rust/prost by `src/parser/src/bin/spike_golden_dump.rs` (`protos` subcommand): full-field, edge (present default/zero/false/empty), and empty fixtures for every spike-relevant message, 3 real wire captures each for `CSVCMsg_PacketEntities`, `CSVCMsg_CreateStringTable`, `CSVCMsg_UpdateStringTable` from `src/parser/test_demo.dem` (`real_0`..`real_2`), and `listen_events` (`CCLCMsg_ListenEvents`, `event_mask` repeated fixed32, prost-encoded unpacked: `0d010000000d040302010defbeadde`) for packedness re-encode parity. Existing bitreader JSON mode is unchanged (default invocation writes identical bytes; verified by `cmp`). When a demo path is supplied but zero real captures are collected (missing/unreadable file or no matching messages), `spike_golden_dump` now prints a clear stderr warning and still writes the synthetic fixtures; valid regeneration with `test_demo.dem` is byte-identical to the committed JSON.
+- `spike/blood-parser/src/protos_tests.blood` — updated for generated shapes: `decode(bytes, proto.Options.standard())`, `CNETMsg_SignonState.signon_state` compared via `SignonState_t.to_i32`, raw-keyword fields accessed as `r#type`; all 61 fixtures decode and are asserted field-for-field against prost's expected values (including packed `sint32` `cmd_recv_status`, `delta_data` tag 6, presence/edge cases), and `CCLCMsg_ListenEvents.encode(decoded)` is asserted byte-equal to prost's unpacked bytes. Added a generated-codec unknown-field preservation/re-encode test. Generated codecs did not lose any behavior the hand-written minimum ones had; they additionally expose the full message set and encode paths.
+- Rust `spike_golden_dump` remains dev-only; `cargo check -q -p counterstrat-demoparser --bin spike_golden_dump --bin spike_frame_dump` is clean, and regenerating `protos.json` remains deterministic.
+
+Regenerate golden fixtures (from repo root):
+
+```sh
+cargo run -p counterstrat-demoparser --release --bin spike_golden_dump -- \
+  protos spike/golden/protos/protos.json src/parser/test_demo.dem
+# existing bitreader golden mode is unchanged:
+cargo run -p counterstrat-demoparser --release --bin spike_golden_dump -- spike/golden/read_bits.json
+```
+
+### Full `PROTO_NAMES` scale check
+
+Ran the same pipeline in a temp directory (not committed) over `PROTO_NAMES` + transitive imports:
+
+```sh
+protoc --proto_path=src/csgoproto/GameTracking-CS2/Protobufs \
+  --descriptor_set_out=/tmp/opencode/proto-desc/full-raw.pb --include_imports \
+  steammessages.proto gcsdk_gcmessages.proto demo.proto cstrike15_gcmessages.proto \
+  cstrike15_usermessages.proto usermessages.proto networkbasetypes.proto \
+  engine_gcmessages.proto netmessages.proto network_connection.proto cs_usercmd.proto \
+  usercmd.proto gameevents.proto cs_gameevents.proto
+/tmp/opencode/proto-normalize normalize \
+  /tmp/opencode/proto-desc/full-raw.pb /tmp/opencode/proto-desc/full-normalized.pb
+/tmp/opencode/bproto generate --out /tmp/opencode/bproto-full-out \
+  --descriptor-set /tmp/opencode/proto-desc/full-normalized.pb
+/tmp/opencode/bproto check --out /tmp/opencode/bproto-full-out \
+  --descriptor-set /tmp/opencode/proto-desc/full-normalized.pb
+```
+
+Results: `protoc` exit 0 (warnings only); normalizer exit 0 with stats `files 17 -> 16 (dropped 1); syntax->proto3 16; dropped extends 20, extension ranges 1, descriptor deps 10; required->optional 1; fields optional 2299; packed=false added 85; defaults dropped 94; enum dummy zeros 15, zeros moved first 2` (dummy zero in `ECsgoGCMsg`, `ECsgoSteamUserStat`, `QuestType`, `SpawnGroupFlags_t`, `ECstrike15UserMessages`, `ECommand`, `ECommandResult`, `EBaseUserMessages`, `EBaseEntityMessages`, `CLC_Messages`, `SVC_Messages`, `SVC_Messages_LowFrequency`, `Bidirectional_Messages`, `EBaseGameEvents`, `ECsgoGameEvents`; moved existing zero first in `EDemoCommands`, `eRollType`). `bproto generate` exit 0 and `bproto check` exit 0. Per-file success (all 16; line counts): `cs_gameevents.pb.blood` 457, `cstrike15_gcmessages.pb.blood` 11,065, `cstrike15_usermessages.pb.blood` 5,156, `cs_usercmd.pb.blood` 398, `demo.pb.blood` 1,530, `engine_gcmessages.pb.blood` 77, `gameevents.pb.blood` 1,085, `gcsdk_gcmessages.pb.blood` 2,700, `netmessages.pb.blood` 4,851, `networkbasetypes.pb.blood` 1,800, `network_connection.pb.blood` 385, `source2_steam_stats.pb.blood` 1,518, `steammessages.pb.blood` 205, `usercmd.pb.blood` 366, `usermessages.pb.blood` 7,359, `valveextensions.pb.blood` 37 — 38,989 lines total, zero failures. A scratch package containing those 16 generated files + `bproto.manifest` with `.blood` dep `proto` passed `blood check` (`ok: check`, ~2.4 s). Full-set generated codecs were compile-checked, not differential-tested (differential fixtures cover the spike messages only).
+
+Residual limitations (honest):
+- Proto2 parsing relies on external `protoc`; Blood normalizer operates on descriptor bytes (not a proto2 lexer). Blood's own `proto.gen` still cannot parse untouched Valve proto2 sources directly.
+- Normalized descriptor sets mark explicit presence with `label=1` + `proto3_optional=true` but do not add synthetic oneofs; bproto accepts this, strict external descriptor tools may prefer synthetic oneofs.
+- Extension declarations/ranges, custom option values, and proto2 `default_value` are dropped/ignored (bproto ignores options; prost's wire codecs also ignore custom options; generated Blood codecs expose `Option<T>` fields rather than prost's convenience accessor methods with proto2 default fallbacks). `ZzDummyZero` is an extra open-enum variant and the enum `Default` for those enums.
+- Full `PROTO_NAMES` generation and `blood check` pass, but only the spike-relevant messages have golden differential tests.
+- `service` and `edition` descriptor fields pass through untouched (untested; none of the 14 `PROTO_NAMES` or spike protos use them).
+
+### `delta_patch.rs` applicability
+
+- `src/csgoproto/build_support/delta_patch.rs` patches only `CMsgServerUserCmd` (`STRUCT_NAME`), field `delta_data` (`FIELD_NAME`), tag `6` (`FIELD_TAG`), after prost-build.
+- `CMsgServerUserCmd` is defined in `netmessages.proto:667`; current upstream `netmessages.proto:673` already has `optional bytes delta_data = 6;`. Therefore on this checkout `patch()` finds the existing `delta_data` field with tag 6 and returns the generated text unchanged (idempotent no-op). No `networkbasetypes.proto` message is touched by the patch.
+- The normalized generated `CMsgServerUserCmd` codec includes tag `6` as `delta_data`; fixtures `user_commands` (`full`/`edge`) and test `packet entities delta_data tag 6 decodes on CMsgServerUserCmd` cover presence and absence. If upstream ever omits the field again, an analogous post-generation patch would be needed; it is a tiny step, not a generator blocker.
+
+### Verification (final state, blood 0.0.20, bare unless noted)
+
+`spike/blood-parser/`:
+
+- `BLOOD_NO_VERDICT_CACHE=1 blood test` -> `ok listed=0 picked=28 executed=28 passed=28 failed=0 skipped=0 refused=0`
+- `blood check` -> `ok: check`
+- `blood lint` -> exit 0; one advice finding in external `pkg/proto` (`proto.Reader` is 72 bytes with `@derive(Copy)`, `large_copy_struct`); no spike findings; no `blood-lint.json` suppression added.
+- `blood test --release` -> `listed=0 picked=28 executed=23 passed=23 failed=0 skipped=0 refused=5` (5 `std.Tape` property tests refused under release; exit code 2 from refusal, baseline behavior)
+- `blood test --release -k golden` -> `picked=7 passed=7 failed=0 skipped=0 refused=0`
+- `blood test --release -k 'packet entities delta_data'` and `-k 'unknown fields'` -> 1 passed each, exit 0
+
+`spike/tools/proto-normalize/`:
+
+- `BLOOD_NO_VERDICT_CACHE=1 blood test` -> `ok listed=0 picked=5 executed=5 passed=5 failed=0 skipped=0 refused=0` (tests cover descriptor.proto drop/imports, public/weak dependency index remapping across dropped/kept deps, extend/extension_range stripping, required->optional, presence fields, default stripping, packed=false insertion vs preserved true/false/non-packable, dummy zero insertion, existing-zero reordering, `ZzDummyZero` collision suffixing, empty-enum no-op, and normalization idempotence)
+- `blood check` -> `ok: check`
+- `blood lint` -> exit 0; same external `pkg/proto` `proto.Reader` advice only
+- `blood test --release` -> `ok listed=0 picked=5 executed=5 passed=5 failed=0 skipped=0 refused=0`
+
+Other:
+
+- `cargo check -q -p counterstrat-demoparser --bin spike_golden_dump --bin spike_frame_dump` -> clean
+- `proto-normalize regen ...` for spike protos exits 0 (includes `bproto generate` + `bproto check`), and a second run leaves `src/protos/` byte-identical (`sha256sum` stable).
+- Rust default bitreader golden mode still writes identical `read_bits.json`; `protos` golden regeneration with `test_demo.dem` is byte-identical to committed `protos.json`; missing-demo regeneration emits the stderr warning and omits real captures; two consecutive `proto-normalize regen` runs leave `spike/blood-parser/src/protos/` byte-identical and `/tmp/opencode/proto-normalize-*` temp files cleaned up.
+
+### Gate 4 call
+
+**Raw `proto.gen` on untouched Valve protos still fails** (verbatim failures above: proto3-only, `extend`, `extensions` ranges, nonzero-first enums, `required`), so raw generator replacement of prost is not possible without normalization. **With the committed Blood normalization pipeline**, `bproto` generates the spike's protos from the normalized descriptor set with `bproto check` clean, and all 61 differential fixtures (including real `test_demo.dem` captures, edge/presence cases, and the unpacked repeated-scalar re-encode fixture) pass field-for-field against prost using the generated codecs. The full `PROTO_NAMES` set + transitive imports also normalizes, generates 16 files, and passes `blood check` in a scratch package. Gate 4 is therefore **pass via normalization pipeline**, with the limitations above: external `protoc` is still needed to parse proto2, descriptor `proto3_optional` is emitted without synthetic oneofs, extension/custom-option/default metadata is dropped, `ZzDummyZero` is an extra enum variant / enum default for nonzero-first enums, `service`/`edition` descriptor fields pass through untested, and only spike messages have differential decode fixtures.

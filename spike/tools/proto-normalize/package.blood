@@ -1,0 +1,7 @@
+Package {
+    name: "proto_normalize"
+    version: "0.1.0"
+    toolchain: "0.0.20"
+    entry: "proto_normalize.main"
+    deps: [Dep { name: "proto", source: .Blood }]
+}

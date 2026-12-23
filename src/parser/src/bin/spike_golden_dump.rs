@@ -1082,7 +1082,7 @@ fn write_varint_case(out: &mut String, c: &VCase) {
     out.push_str("]}");
 }
 
-fn main() {
+fn main_read_bits() {
     let path = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "spike/golden/read_bits.json".to_string());
@@ -1118,4 +1118,1107 @@ fn main() {
         varint_cases.len(),
         path
     );
+}
+
+use csgoproto::csvc_msg_game_event_list;
+use csgoproto::csvc_msg_list_game_events;
+use csgoproto::csvc_msg_packet_entities;
+use csgoproto::c_msg_c_vars;
+use csgoproto::*;
+use prost::bytes::Bytes;
+use prost::Message as _;
+
+enum J {
+    Null,
+    Bool(bool),
+    Num(String),
+    Str(String),
+    Arr(Vec<J>),
+    Obj(Vec<(&'static str, J)>),
+}
+
+fn jb(v: bool) -> J {
+    J::Bool(v)
+}
+
+fn ji(v: impl ToString) -> J {
+    J::Num(v.to_string())
+}
+
+fn jf(v: f32) -> J {
+    J::Num(format!("{:?}", v))
+}
+
+fn js(v: &str) -> J {
+    J::Str(v.to_string())
+}
+
+fn j_opt<T>(v: &Option<T>, f: impl FnOnce(&T) -> J) -> J {
+    match v {
+        Some(x) => f(x),
+        None => J::Null,
+    }
+}
+
+fn j_vec<T>(v: &[T], f: impl Fn(&T) -> J) -> J {
+    J::Arr(v.iter().map(f).collect())
+}
+
+fn j_bytes(v: &Option<Bytes>) -> J {
+    j_opt(v, |b| js(&hex(b.as_ref())))
+}
+
+fn j_str(v: &Option<String>) -> J {
+    j_opt(v, |s| js(s))
+}
+
+fn j_str_vec(v: &[String]) -> J {
+    j_vec(v, |s| js(s))
+}
+
+fn write_j(j: &J, out: &mut String) {
+    match j {
+        J::Null => out.push_str("null"),
+        J::Bool(v) => out.push_str(if *v { "true" } else { "false" }),
+        J::Num(v) => out.push_str(v),
+        J::Str(s) => {
+            out.push('"');
+            push_escaped(out, s);
+            out.push('"');
+        }
+        J::Arr(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_j(item, out);
+            }
+            out.push(']');
+        }
+        J::Obj(fields) => {
+            out.push('{');
+            for (i, (key, value)) in fields.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push('"');
+                push_escaped(out, key);
+                out.push_str("\":");
+                write_j(value, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+fn pb_alternate_baseline_json(msg: &csvc_msg_packet_entities::AlternateBaselineT) -> J {
+    J::Obj(vec![
+        ("entity_index", j_opt(&msg.entity_index, |v| ji(*v))),
+        ("baseline_index", j_opt(&msg.baseline_index, |v| ji(*v))),
+    ])
+}
+
+fn pb_non_transmitted_json(msg: &csvc_msg_packet_entities::NonTransmittedEntitiesT) -> J {
+    J::Obj(vec![
+        ("header_count", j_opt(&msg.header_count, |v| ji(*v))),
+        ("data", j_bytes(&msg.data)),
+    ])
+}
+
+fn pb_outofpvs_json(msg: &csvc_msg_packet_entities::OutofpvsEntityUpdatesT) -> J {
+    J::Obj(vec![
+        ("count", j_opt(&msg.count, |v| ji(*v))),
+        ("data", j_bytes(&msg.data)),
+    ])
+}
+
+fn packet_entities_json(name: &str, msg: &CsvcMsgPacketEntities) -> J {
+    let bytes = msg.encode_to_vec();
+    J::Obj(vec![
+        ("name", js(name)),
+        ("bytes_hex", js(&hex(&bytes))),
+        ("max_entries", j_opt(&msg.max_entries, |v| ji(*v))),
+        ("updated_entries", j_opt(&msg.updated_entries, |v| ji(*v))),
+        ("legacy_is_delta", j_opt(&msg.legacy_is_delta, |v| jb(*v))),
+        ("update_baseline", j_opt(&msg.update_baseline, |v| jb(*v))),
+        ("baseline", j_opt(&msg.baseline, |v| ji(*v))),
+        ("delta_from", j_opt(&msg.delta_from, |v| ji(*v))),
+        ("entity_data", j_bytes(&msg.entity_data)),
+        ("pending_full_frame", j_opt(&msg.pending_full_frame, |v| jb(*v))),
+        ("active_spawngroup_handle", j_opt(&msg.active_spawngroup_handle, |v| ji(*v))),
+        ("max_spawngroup_creationsequence", j_opt(&msg.max_spawngroup_creationsequence, |v| ji(*v))),
+        ("last_cmd_number_executed", j_opt(&msg.last_cmd_number_executed, |v| ji(*v))),
+        ("last_cmd_number_recv_delta", j_opt(&msg.last_cmd_number_recv_delta, |v| ji(*v))),
+        ("server_tick", j_opt(&msg.server_tick, |v| ji(*v))),
+        ("serialized_entities", j_bytes(&msg.serialized_entities)),
+        ("alternate_baselines", j_vec(&msg.alternate_baselines, pb_alternate_baseline_json)),
+        ("has_pvs_vis_bits_deprecated", j_opt(&msg.has_pvs_vis_bits_deprecated, |v| ji(*v))),
+        ("cmd_recv_status", j_vec(&msg.cmd_recv_status, |v| ji(*v))),
+        ("non_transmitted_entities", j_opt(&msg.non_transmitted_entities, pb_non_transmitted_json)),
+        ("cq_starved_command_ticks", j_opt(&msg.cq_starved_command_ticks, |v| ji(*v))),
+        ("cq_discarded_command_ticks", j_opt(&msg.cq_discarded_command_ticks, |v| ji(*v))),
+        ("outofpvs_entity_updates", j_opt(&msg.outofpvs_entity_updates, pb_outofpvs_json)),
+        ("dev_padding", j_bytes(&msg.dev_padding)),
+    ])
+}
+
+fn create_string_table_json(name: &str, msg: &CsvcMsgCreateStringTable) -> J {
+    let bytes = msg.encode_to_vec();
+    J::Obj(vec![
+        ("name", js(name)),
+        ("bytes_hex", js(&hex(&bytes))),
+        ("table_name", j_str(&msg.name)),
+        ("num_entries", j_opt(&msg.num_entries, |v| ji(*v))),
+        ("user_data_fixed_size", j_opt(&msg.user_data_fixed_size, |v| jb(*v))),
+        ("user_data_size", j_opt(&msg.user_data_size, |v| ji(*v))),
+        ("user_data_size_bits", j_opt(&msg.user_data_size_bits, |v| ji(*v))),
+        ("flags", j_opt(&msg.flags, |v| ji(*v))),
+        ("string_data", j_bytes(&msg.string_data)),
+        ("data_compressed", j_opt(&msg.data_compressed, |v| jb(*v))),
+        ("using_varint_bitcounts", j_opt(&msg.using_varint_bitcounts, |v| jb(*v))),
+    ])
+}
+
+fn update_string_table_json(name: &str, msg: &CsvcMsgUpdateStringTable) -> J {
+    let bytes = msg.encode_to_vec();
+    J::Obj(vec![
+        ("name", js(name)),
+        ("bytes_hex", js(&hex(&bytes))),
+        ("table_id", j_opt(&msg.table_id, |v| ji(*v))),
+        ("num_changed_entries", j_opt(&msg.num_changed_entries, |v| ji(*v))),
+        ("string_data", j_bytes(&msg.string_data)),
+    ])
+}
+
+fn empty_message_json(name: &str, bytes: &[u8]) -> J {
+    J::Obj(vec![
+        ("name", js(name)),
+        ("bytes_hex", js(&hex(bytes))),
+    ])
+}
+
+fn game_event_list_key_json(msg: &csvc_msg_game_event_list::KeyT) -> J {
+    J::Obj(vec![
+        ("key_type", j_opt(&msg.r#type, |v| ji(*v))),
+        ("name", j_str(&msg.name)),
+    ])
+}
+
+fn game_event_list_descriptor_json(msg: &csvc_msg_game_event_list::DescriptorT) -> J {
+    J::Obj(vec![
+        ("eventid", j_opt(&msg.eventid, |v| ji(*v))),
+        ("name", j_str(&msg.name)),
+        ("keys", j_vec(&msg.keys, game_event_list_key_json)),
+    ])
+}
+
+fn game_event_list_json(name: &str, msg: &CsvcMsgGameEventList) -> J {
+    let bytes = msg.encode_to_vec();
+    J::Obj(vec![
+        ("name", js(name)),
+        ("bytes_hex", js(&hex(&bytes))),
+        ("descriptors", j_vec(&msg.descriptors, game_event_list_descriptor_json)),
+    ])
+}
+
+fn quantized_float_alias_json(msg: &QuantizedFloatEncoderAliasT) -> J {
+    J::Obj(vec![
+        ("name", j_str(&msg.name)),
+        ("bit_count", j_opt(&msg.bit_count, |v| ji(*v))),
+        ("encode_flags", j_opt(&msg.encode_flags, |v| ji(*v))),
+        ("min_value", j_opt(&msg.min_value, |v| jf(*v))),
+        ("max_value", j_opt(&msg.max_value, |v| jf(*v))),
+        ("validate", j_opt(&msg.validate, |v| jb(*v))),
+    ])
+}
+
+fn game_session_config_fields(msg: &CsvcMsgGameSessionConfiguration) -> Vec<(&'static str, J)> {
+    vec![
+        ("is_multiplayer", j_opt(&msg.is_multiplayer, |v| jb(*v))),
+        ("is_loadsavegame", j_opt(&msg.is_loadsavegame, |v| jb(*v))),
+        ("is_background_map", j_opt(&msg.is_background_map, |v| jb(*v))),
+        ("is_headless", j_opt(&msg.is_headless, |v| jb(*v))),
+        ("min_client_limit", j_opt(&msg.min_client_limit, |v| ji(*v))),
+        ("max_client_limit", j_opt(&msg.max_client_limit, |v| ji(*v))),
+        ("max_clients", j_opt(&msg.max_clients, |v| ji(*v))),
+        ("tick_interval", j_opt(&msg.tick_interval, |v| ji(*v))),
+        ("hostname", j_str(&msg.hostname)),
+        ("savegamename", j_str(&msg.savegamename)),
+        ("s1_mapname", j_str(&msg.s1_mapname)),
+        ("gamemode", j_str(&msg.gamemode)),
+        ("server_ip_address", j_str(&msg.server_ip_address)),
+        ("data", j_bytes(&msg.data)),
+        ("is_localonly", j_opt(&msg.is_localonly, |v| jb(*v))),
+        ("no_steam_server", j_opt(&msg.no_steam_server, |v| jb(*v))),
+        ("is_transition", j_opt(&msg.is_transition, |v| jb(*v))),
+        ("previouslevel", j_str(&msg.previouslevel)),
+        ("landmarkname", j_str(&msg.landmarkname)),
+        ("quantized_float_encoder_aliases", j_vec(&msg.quantized_float_encoder_aliases, quantized_float_alias_json)),
+        ("max_coord", j_opt(&msg.max_coord, |v| jf(*v))),
+    ]
+}
+
+fn game_session_config_json(name: &str, msg: &CsvcMsgGameSessionConfiguration) -> J {
+    let bytes = msg.encode_to_vec();
+    let mut fields = vec![
+        ("name", js(name)),
+        ("bytes_hex", js(&hex(&bytes))),
+    ];
+    fields.extend(game_session_config_fields(msg));
+    J::Obj(fields)
+}
+
+fn server_info_json(name: &str, msg: &CsvcMsgServerInfo) -> J {
+    let bytes = msg.encode_to_vec();
+    J::Obj(vec![
+        ("name", js(name)),
+        ("bytes_hex", js(&hex(&bytes))),
+        ("protocol", j_opt(&msg.protocol, |v| ji(*v))),
+        ("server_count", j_opt(&msg.server_count, |v| ji(*v))),
+        ("is_dedicated", j_opt(&msg.is_dedicated, |v| jb(*v))),
+        ("is_hltv", j_opt(&msg.is_hltv, |v| jb(*v))),
+        ("c_os", j_opt(&msg.c_os, |v| ji(*v))),
+        ("max_clients", j_opt(&msg.max_clients, |v| ji(*v))),
+        ("max_classes", j_opt(&msg.max_classes, |v| ji(*v))),
+        ("player_slot", j_opt(&msg.player_slot, |v| ji(*v))),
+        ("tick_interval", j_opt(&msg.tick_interval, |v| jf(*v))),
+        ("game_dir", j_str(&msg.game_dir)),
+        ("map_name", j_str(&msg.map_name)),
+        ("sky_name", j_str(&msg.sky_name)),
+        ("host_name", j_str(&msg.host_name)),
+        ("addon_name", j_str(&msg.addon_name)),
+        ("game_session_config", j_opt(&msg.game_session_config, |v| J::Obj(game_session_config_fields(v)))),
+        ("game_session_manifest", j_bytes(&msg.game_session_manifest)),
+    ])
+}
+
+fn server_user_cmd_json(msg: &CMsgServerUserCmd) -> J {
+    J::Obj(vec![
+        ("data", j_bytes(&msg.data)),
+        ("cmd_number", j_opt(&msg.cmd_number, |v| ji(*v))),
+        ("player_slot", j_opt(&msg.player_slot, |v| ji(*v))),
+        ("server_tick_executed", j_opt(&msg.server_tick_executed, |v| ji(*v))),
+        ("client_tick", j_opt(&msg.client_tick, |v| ji(*v))),
+        ("delta_data", j_bytes(&msg.delta_data)),
+        ("delta_processed", j_opt(&msg.delta_processed, |v| jb(*v))),
+    ])
+}
+
+fn user_commands_json(name: &str, msg: &CsvcMsgUserCommands) -> J {
+    let bytes = msg.encode_to_vec();
+    J::Obj(vec![
+        ("name", js(name)),
+        ("bytes_hex", js(&hex(&bytes))),
+        ("commands", j_vec(&msg.commands, server_user_cmd_json)),
+    ])
+}
+
+fn player_info_json(name: &str, msg: &CMsgPlayerInfo) -> J {
+    let bytes = msg.encode_to_vec();
+    J::Obj(vec![
+        ("name", js(name)),
+        ("bytes_hex", js(&hex(&bytes))),
+        ("player_name", j_str(&msg.name)),
+        ("xuid", j_opt(&msg.xuid, |v| ji(*v))),
+        ("userid", j_opt(&msg.userid, |v| ji(*v))),
+        ("steamid", j_opt(&msg.steamid, |v| ji(*v))),
+        ("fakeplayer", j_opt(&msg.fakeplayer, |v| jb(*v))),
+        ("ishltv", j_opt(&msg.ishltv, |v| jb(*v))),
+        ("clan_member", j_opt(&msg.clan_member, |v| jb(*v))),
+        ("clan_officer", j_opt(&msg.clan_officer, |v| jb(*v))),
+    ])
+}
+
+fn entity_msg_json(name: &str, msg: &CEntityMsg) -> J {
+    let bytes = msg.encode_to_vec();
+    J::Obj(vec![
+        ("name", js(name)),
+        ("bytes_hex", js(&hex(&bytes))),
+        ("target_entity", j_opt(&msg.target_entity, |v| ji(*v))),
+    ])
+}
+
+fn vector_fields(msg: &CMsgVector) -> Vec<(&'static str, J)> {
+    vec![
+        ("x", j_opt(&msg.x, |v| jf(*v))),
+        ("y", j_opt(&msg.y, |v| jf(*v))),
+        ("z", j_opt(&msg.z, |v| jf(*v))),
+        ("w", j_opt(&msg.w, |v| jf(*v))),
+    ]
+}
+
+fn vector_json(name: &str, msg: &CMsgVector) -> J {
+    let bytes = msg.encode_to_vec();
+    let mut fields = vec![("name", js(name)), ("bytes_hex", js(&hex(&bytes)))];
+    fields.extend(vector_fields(msg));
+    J::Obj(fields)
+}
+
+fn qangle_json(name: &str, msg: &CMsgQAngle) -> J {
+    let bytes = msg.encode_to_vec();
+    J::Obj(vec![
+        ("name", js(name)),
+        ("bytes_hex", js(&hex(&bytes))),
+        ("x", j_opt(&msg.x, |v| jf(*v))),
+        ("y", j_opt(&msg.y, |v| jf(*v))),
+        ("z", j_opt(&msg.z, |v| jf(*v))),
+    ])
+}
+
+fn quaternion_fields(msg: &CMsgQuaternion) -> Vec<(&'static str, J)> {
+    vec![
+        ("x", j_opt(&msg.x, |v| jf(*v))),
+        ("y", j_opt(&msg.y, |v| jf(*v))),
+        ("z", j_opt(&msg.z, |v| jf(*v))),
+        ("w", j_opt(&msg.w, |v| jf(*v))),
+    ]
+}
+
+fn quaternion_json(name: &str, msg: &CMsgQuaternion) -> J {
+    let bytes = msg.encode_to_vec();
+    let mut fields = vec![("name", js(name)), ("bytes_hex", js(&hex(&bytes)))];
+    fields.extend(quaternion_fields(msg));
+    J::Obj(fields)
+}
+
+fn transform_json(name: &str, msg: &CMsgTransform) -> J {
+    let bytes = msg.encode_to_vec();
+    J::Obj(vec![
+        ("name", js(name)),
+        ("bytes_hex", js(&hex(&bytes))),
+        ("position", j_opt(&msg.position, |v| J::Obj(vector_fields(v)))),
+        ("scale", j_opt(&msg.scale, |v| jf(*v))),
+        ("orientation", j_opt(&msg.orientation, |v| J::Obj(quaternion_fields(v)))),
+    ])
+}
+
+fn rgba_json(name: &str, msg: &CMsgRgba) -> J {
+    let bytes = msg.encode_to_vec();
+    J::Obj(vec![
+        ("name", js(name)),
+        ("bytes_hex", js(&hex(&bytes))),
+        ("r", j_opt(&msg.r, |v| ji(*v))),
+        ("g", j_opt(&msg.g, |v| ji(*v))),
+        ("b", j_opt(&msg.b, |v| ji(*v))),
+        ("a", j_opt(&msg.a, |v| ji(*v))),
+    ])
+}
+
+fn cvar_json(msg: &c_msg_c_vars::CVar) -> J {
+    J::Obj(vec![
+        ("cvar_name", j_str(&msg.name)),
+        ("value", j_str(&msg.value)),
+    ])
+}
+
+fn cvars_fields(msg: &CMsgCVars) -> Vec<(&'static str, J)> {
+    vec![("cvars", j_vec(&msg.cvars, cvar_json))]
+}
+
+fn cvars_json(name: &str, msg: &CMsgCVars) -> J {
+    let bytes = msg.encode_to_vec();
+    let mut fields = vec![("name", js(name)), ("bytes_hex", js(&hex(&bytes)))];
+    fields.extend(cvars_fields(msg));
+    J::Obj(fields)
+}
+
+fn game_event_key_json(msg: &csvc_msg_game_event::KeyT) -> J {
+    J::Obj(vec![
+        ("key_type", j_opt(&msg.r#type, |v| ji(*v))),
+        ("val_string", j_str(&msg.val_string)),
+        ("val_float", j_opt(&msg.val_float, |v| jf(*v))),
+        ("val_long", j_opt(&msg.val_long, |v| ji(*v))),
+        ("val_short", j_opt(&msg.val_short, |v| ji(*v))),
+        ("val_byte", j_opt(&msg.val_byte, |v| ji(*v))),
+        ("val_bool", j_opt(&msg.val_bool, |v| jb(*v))),
+        ("val_uint64", j_opt(&msg.val_uint64, |v| ji(*v))),
+    ])
+}
+
+fn game_event_fields(msg: &CsvcMsgGameEvent) -> Vec<(&'static str, J)> {
+    vec![
+        ("event_name", j_str(&msg.event_name)),
+        ("eventid", j_opt(&msg.eventid, |v| ji(*v))),
+        ("keys", j_vec(&msg.keys, game_event_key_json)),
+    ]
+}
+
+fn game_event_json(name: &str, msg: &CsvcMsgGameEvent) -> J {
+    let bytes = msg.encode_to_vec();
+    let mut fields = vec![("name", js(name)), ("bytes_hex", js(&hex(&bytes)))];
+    fields.extend(game_event_fields(msg));
+    J::Obj(fields)
+}
+
+fn list_game_event_json(msg: &csvc_msg_list_game_events::EventT) -> J {
+    J::Obj(vec![
+        ("tick", j_opt(&msg.tick, |v| ji(*v))),
+        ("event", j_opt(&msg.event, |v| J::Obj(game_event_fields(v)))),
+    ])
+}
+
+fn list_game_events_json(name: &str, msg: &CsvcMsgListGameEvents) -> J {
+    let bytes = msg.encode_to_vec();
+    J::Obj(vec![
+        ("name", js(name)),
+        ("bytes_hex", js(&hex(&bytes))),
+        ("events", j_vec(&msg.events, list_game_event_json)),
+    ])
+}
+
+fn listen_events_json(name: &str, msg: &CclcMsgListenEvents) -> J {
+    let bytes = msg.encode_to_vec();
+    J::Obj(vec![
+        ("name", js(name)),
+        ("bytes_hex", js(&hex(&bytes))),
+        ("event_mask", j_vec(&msg.event_mask, |v| ji(*v))),
+    ])
+}
+
+fn net_tick_json(name: &str, msg: &CnetMsgTick) -> J {
+    let bytes = msg.encode_to_vec();
+    J::Obj(vec![
+        ("name", js(name)),
+        ("bytes_hex", js(&hex(&bytes))),
+        ("tick", j_opt(&msg.tick, |v| ji(*v))),
+        ("host_computationtime", j_opt(&msg.host_computationtime, |v| ji(*v))),
+        ("host_computationtime_std_deviation", j_opt(&msg.host_computationtime_std_deviation, |v| ji(*v))),
+        ("legacy_host_loss", j_opt(&msg.legacy_host_loss, |v| ji(*v))),
+        ("host_unfiltered_frametime", j_opt(&msg.host_unfiltered_frametime, |v| ji(*v))),
+        ("hltv_replay_flags", j_opt(&msg.hltv_replay_flags, |v| ji(*v))),
+        ("expected_long_tick", j_opt(&msg.expected_long_tick, |v| ji(*v))),
+        ("expected_long_tick_reason", j_str(&msg.expected_long_tick_reason)),
+        ("host_frame_dropped_pct_x10", j_opt(&msg.host_frame_dropped_pct_x10, |v| ji(*v))),
+        ("host_frame_irregular_arrival_pct_x10", j_opt(&msg.host_frame_irregular_arrival_pct_x10, |v| ji(*v))),
+    ])
+}
+
+fn string_cmd_json(name: &str, msg: &CnetMsgStringCmd) -> J {
+    let bytes = msg.encode_to_vec();
+    J::Obj(vec![
+        ("name", js(name)),
+        ("bytes_hex", js(&hex(&bytes))),
+        ("command", j_str(&msg.command)),
+        ("prediction_sync", j_opt(&msg.prediction_sync, |v| ji(*v))),
+    ])
+}
+
+fn set_convar_json(name: &str, msg: &CnetMsgSetConVar) -> J {
+    let bytes = msg.encode_to_vec();
+    J::Obj(vec![
+        ("name", js(name)),
+        ("bytes_hex", js(&hex(&bytes))),
+        ("convars", j_opt(&msg.convars, |v| J::Obj(cvars_fields(v)))),
+    ])
+}
+
+fn signon_state_json(name: &str, msg: &CnetMsgSignonState) -> J {
+    let bytes = msg.encode_to_vec();
+    J::Obj(vec![
+        ("name", js(name)),
+        ("bytes_hex", js(&hex(&bytes))),
+        ("signon_state", j_opt(&msg.signon_state, |v| ji(*v))),
+        ("spawn_count", j_opt(&msg.spawn_count, |v| ji(*v))),
+        ("num_server_players", j_opt(&msg.num_server_players, |v| ji(*v))),
+        ("players_networkids", j_str_vec(&msg.players_networkids)),
+        ("map_name", j_str(&msg.map_name)),
+        ("addons", j_str(&msg.addons)),
+    ])
+}
+
+fn packet_entities_full() -> CsvcMsgPacketEntities {
+    CsvcMsgPacketEntities {
+        max_entries: Some(-3),
+        updated_entries: Some(42),
+        legacy_is_delta: Some(true),
+        update_baseline: Some(false),
+        baseline: Some(-1),
+        delta_from: Some(-17),
+        entity_data: Some(Bytes::from_static(b"\x00\x01\xfe\xff")),
+        pending_full_frame: Some(true),
+        active_spawngroup_handle: Some(0xdead_beefu32),
+        max_spawngroup_creationsequence: Some(0x0102_0304u32),
+        last_cmd_number_executed: Some(u32::MAX),
+        last_cmd_number_recv_delta: Some(-12_345),
+        server_tick: Some(987_654),
+        serialized_entities: Some(Bytes::from_static(&[1, 2, 3, 4, 5])),
+        alternate_baselines: vec![
+            csvc_msg_packet_entities::AlternateBaselineT {
+                entity_index: Some(7),
+                baseline_index: Some(-2),
+            },
+            csvc_msg_packet_entities::AlternateBaselineT {
+                entity_index: Some(0),
+                baseline_index: Some(0),
+            },
+        ],
+        has_pvs_vis_bits_deprecated: Some(0x8000_0000u32),
+        cmd_recv_status: vec![-1, 0, 1, 300, -300, i32::MAX, i32::MIN],
+        non_transmitted_entities: Some(csvc_msg_packet_entities::NonTransmittedEntitiesT {
+            header_count: Some(-5),
+            data: Some(Bytes::from_static(b"nt")),
+        }),
+        cq_starved_command_ticks: Some(11),
+        cq_discarded_command_ticks: Some(12),
+        outofpvs_entity_updates: Some(csvc_msg_packet_entities::OutofpvsEntityUpdatesT {
+            count: Some(3),
+            data: Some(Bytes::from_static(&[9, 8, 7])),
+        }),
+        dev_padding: Some(Bytes::from_static(&[0xaa, 0xbb, 0xcc])),
+    }
+}
+
+fn packet_entities_edge() -> CsvcMsgPacketEntities {
+    CsvcMsgPacketEntities {
+        max_entries: Some(0),
+        updated_entries: Some(0),
+        legacy_is_delta: Some(false),
+        update_baseline: Some(false),
+        baseline: Some(0),
+        delta_from: Some(0),
+        entity_data: Some(Bytes::new()),
+        pending_full_frame: Some(false),
+        active_spawngroup_handle: Some(0),
+        max_spawngroup_creationsequence: Some(0),
+        last_cmd_number_executed: Some(0),
+        last_cmd_number_recv_delta: Some(0),
+        server_tick: Some(0),
+        serialized_entities: Some(Bytes::new()),
+        alternate_baselines: vec![csvc_msg_packet_entities::AlternateBaselineT {
+            entity_index: None,
+            baseline_index: None,
+        }],
+        has_pvs_vis_bits_deprecated: Some(0),
+        cmd_recv_status: vec![],
+        non_transmitted_entities: Some(csvc_msg_packet_entities::NonTransmittedEntitiesT {
+            header_count: None,
+            data: None,
+        }),
+        cq_starved_command_ticks: Some(0),
+        cq_discarded_command_ticks: Some(0),
+        outofpvs_entity_updates: Some(csvc_msg_packet_entities::OutofpvsEntityUpdatesT {
+            count: None,
+            data: None,
+        }),
+        dev_padding: Some(Bytes::new()),
+    }
+}
+
+fn game_session_config_full() -> CsvcMsgGameSessionConfiguration {
+    CsvcMsgGameSessionConfiguration {
+        is_multiplayer: Some(true),
+        is_loadsavegame: Some(false),
+        is_background_map: Some(true),
+        is_headless: Some(false),
+        min_client_limit: Some(1),
+        max_client_limit: Some(16),
+        max_clients: Some(24),
+        tick_interval: Some(0x0000_0040u32),
+        hostname: Some("cs2-test-server".to_string()),
+        savegamename: Some("save-7".to_string()),
+        s1_mapname: Some("de_mirage".to_string()),
+        gamemode: Some("competitive".to_string()),
+        server_ip_address: Some("127.0.0.1:27015".to_string()),
+        data: Some(Bytes::from_static(&[0xde, 0xad, 0xbe, 0xef])),
+        is_localonly: Some(true),
+        no_steam_server: Some(false),
+        is_transition: Some(true),
+        previouslevel: Some("de_inferno".to_string()),
+        landmarkname: Some("A".to_string()),
+        quantized_float_encoder_aliases: vec![
+            QuantizedFloatEncoderAliasT {
+                name: Some("coord".to_string()),
+                bit_count: Some(14),
+                encode_flags: Some(3),
+                min_value: Some(-16384.0),
+                max_value: Some(16384.0),
+                validate: Some(true),
+            },
+            QuantizedFloatEncoderAliasT {
+                name: Some("scale".to_string()),
+                bit_count: Some(0),
+                encode_flags: Some(0),
+                min_value: Some(0.0),
+                max_value: Some(1.5),
+                validate: Some(false),
+            },
+        ],
+        max_coord: Some(16384.0),
+    }
+}
+
+fn build_proto_fixtures(demo_path: Option<&str>) -> J {
+    let mut packet_entities: Vec<J> = Vec::new();
+    let mut create_string_table: Vec<J> = Vec::new();
+    let mut update_string_table: Vec<J> = Vec::new();
+    let mut clear_all_string_tables: Vec<J> = Vec::new();
+    let mut game_event_list: Vec<J> = Vec::new();
+    let mut server_info: Vec<J> = Vec::new();
+    let mut user_commands: Vec<J> = Vec::new();
+    let mut player_info: Vec<J> = Vec::new();
+    let mut entity_msg: Vec<J> = Vec::new();
+    let mut vector: Vec<J> = Vec::new();
+    let mut qangle: Vec<J> = Vec::new();
+    let mut quaternion: Vec<J> = Vec::new();
+    let mut transform: Vec<J> = Vec::new();
+    let mut rgba: Vec<J> = Vec::new();
+    let mut cvars: Vec<J> = Vec::new();
+    let mut game_event: Vec<J> = Vec::new();
+    let mut list_game_events: Vec<J> = Vec::new();
+    let mut listen_events: Vec<J> = Vec::new();
+    let mut net_tick: Vec<J> = Vec::new();
+    let mut net_string_cmd: Vec<J> = Vec::new();
+    let mut net_set_convar: Vec<J> = Vec::new();
+    let mut net_signon_state: Vec<J> = Vec::new();
+    let mut game_session_config: Vec<J> = Vec::new();
+
+    packet_entities.push(packet_entities_json("full", &packet_entities_full()));
+    packet_entities.push(packet_entities_json("edge", &packet_entities_edge()));
+    packet_entities.push(packet_entities_json("empty", &CsvcMsgPacketEntities::default()));
+
+    let create_full = CsvcMsgCreateStringTable {
+        name: Some("instancebaseline".to_string()),
+        num_entries: Some(-7),
+        user_data_fixed_size: Some(true),
+        user_data_size: Some(16),
+        user_data_size_bits: Some(128),
+        flags: Some(1),
+        string_data: Some(Bytes::from_static(&[0x00, 0x80, 0x01, 0xff])),
+        data_compressed: Some(true),
+        using_varint_bitcounts: Some(true),
+    };
+    let create_edge = CsvcMsgCreateStringTable {
+        name: Some(String::new()),
+        num_entries: Some(0),
+        user_data_fixed_size: Some(false),
+        user_data_size: Some(0),
+        user_data_size_bits: Some(0),
+        flags: Some(0),
+        string_data: Some(Bytes::new()),
+        data_compressed: Some(false),
+        using_varint_bitcounts: Some(false),
+    };
+    create_string_table.push(create_string_table_json("full", &create_full));
+    create_string_table.push(create_string_table_json("edge", &create_edge));
+    create_string_table.push(create_string_table_json("empty", &CsvcMsgCreateStringTable::default()));
+
+    let update_full = CsvcMsgUpdateStringTable {
+        table_id: Some(3),
+        num_changed_entries: Some(-2),
+        string_data: Some(Bytes::from_static(&[0xaa, 0xbb, 0x00, 0x7f])),
+    };
+    let update_edge = CsvcMsgUpdateStringTable {
+        table_id: Some(0),
+        num_changed_entries: Some(0),
+        string_data: Some(Bytes::new()),
+    };
+    update_string_table.push(update_string_table_json("full", &update_full));
+    update_string_table.push(update_string_table_json("edge", &update_edge));
+    update_string_table.push(update_string_table_json("empty", &CsvcMsgUpdateStringTable::default()));
+
+    clear_all_string_tables.push(empty_message_json("empty", &CsvcMsgClearAllStringTables::default().encode_to_vec()));
+
+    let event_list_full = CsvcMsgGameEventList {
+        descriptors: vec![
+            csvc_msg_game_event_list::DescriptorT {
+                eventid: Some(0),
+                name: Some("player_death".to_string()),
+                keys: vec![
+                    csvc_msg_game_event_list::KeyT { r#type: Some(1), name: Some("userid".to_string()) },
+                    csvc_msg_game_event_list::KeyT { r#type: Some(4), name: Some("attacker".to_string()) },
+                ],
+            },
+            csvc_msg_game_event_list::DescriptorT {
+                eventid: Some(31),
+                name: Some("round_end".to_string()),
+                keys: vec![csvc_msg_game_event_list::KeyT { r#type: Some(2), name: Some("winner".to_string()) }],
+            },
+        ],
+    };
+    game_event_list.push(game_event_list_json("full", &event_list_full));
+    game_event_list.push(game_event_list_json("empty", &CsvcMsgGameEventList::default()));
+
+    let server_full = CsvcMsgServerInfo {
+        protocol: Some(13984),
+        server_count: Some(2),
+        is_dedicated: Some(true),
+        is_hltv: Some(false),
+        c_os: Some(-1),
+        max_clients: Some(64),
+        max_classes: Some(218),
+        player_slot: Some(-1),
+        tick_interval: Some(0.03125),
+        game_dir: Some("csgo".to_string()),
+        map_name: Some("de_mirage".to_string()),
+        sky_name: Some("sky_dust".to_string()),
+        host_name: Some("test host".to_string()),
+        addon_name: Some("addon_x".to_string()),
+        game_session_config: Some(game_session_config_full()),
+        game_session_manifest: Some(Bytes::from_static(&[0x10, 0x20, 0x30])),
+    };
+    server_info.push(server_info_json("full", &server_full));
+    server_info.push(server_info_json("empty", &CsvcMsgServerInfo::default()));
+
+    let commands_full = CsvcMsgUserCommands {
+        commands: vec![
+            CMsgServerUserCmd {
+                data: None,
+                cmd_number: Some(-1),
+                player_slot: Some(3),
+                server_tick_executed: Some(120),
+                client_tick: Some(119),
+                delta_data: Some(Bytes::from_static(&[0x08, 0x96, 0x01])),
+                delta_processed: Some(true),
+            },
+            CMsgServerUserCmd {
+                data: Some(Bytes::from_static(&[0x0a, 0x02, 0x01, 0x02])),
+                cmd_number: Some(0),
+                player_slot: Some(0),
+                server_tick_executed: Some(0),
+                client_tick: Some(0),
+                delta_data: None,
+                delta_processed: Some(false),
+            },
+        ],
+    };
+    let commands_edge = CsvcMsgUserCommands {
+        commands: vec![CMsgServerUserCmd {
+            data: Some(Bytes::new()),
+            cmd_number: Some(0),
+            player_slot: Some(0),
+            server_tick_executed: Some(0),
+            client_tick: Some(0),
+            delta_data: Some(Bytes::new()),
+            delta_processed: Some(false),
+        }],
+    };
+    user_commands.push(user_commands_json("full", &commands_full));
+    user_commands.push(user_commands_json("edge", &commands_edge));
+    user_commands.push(user_commands_json("empty", &CsvcMsgUserCommands::default()));
+
+    let player_full = CMsgPlayerInfo {
+        name: Some("Player One".to_string()),
+        xuid: Some(76561198000000001),
+        userid: Some(7),
+        steamid: Some(76561198000000002),
+        fakeplayer: Some(false),
+        ishltv: Some(true),
+        clan_member: Some(true),
+        clan_officer: Some(false),
+    };
+    player_info.push(player_info_json("full", &player_full));
+    player_info.push(player_info_json("empty", &CMsgPlayerInfo::default()));
+
+    entity_msg.push(entity_msg_json("full", &CEntityMsg { target_entity: Some(16_777_215) }));
+    entity_msg.push(entity_msg_json("zero", &CEntityMsg { target_entity: Some(0) }));
+    entity_msg.push(entity_msg_json("empty", &CEntityMsg::default()));
+
+    let vector_full = CMsgVector { x: Some(1.5), y: Some(-2.25), z: Some(0.125), w: Some(3.0) };
+    vector.push(vector_json("full", &vector_full));
+    vector.push(vector_json("empty", &CMsgVector::default()));
+
+    let qangle_full = CMsgQAngle { x: Some(-0.5), y: Some(45.0), z: Some(180.0) };
+    qangle.push(qangle_json("full", &qangle_full));
+    qangle.push(qangle_json("empty", &CMsgQAngle::default()));
+
+    let quaternion_full = CMsgQuaternion { x: Some(0.5), y: Some(-0.5), z: Some(0.25), w: Some(0.75) };
+    quaternion.push(quaternion_json("full", &quaternion_full));
+    quaternion.push(quaternion_json("empty", &CMsgQuaternion::default()));
+
+    let transform_full = CMsgTransform {
+        position: Some(CMsgVector { x: Some(-1.0), y: Some(2.0), z: Some(3.5), w: Some(0.25) }),
+        scale: Some(1.25),
+        orientation: Some(CMsgQuaternion { x: Some(0.125), y: Some(0.25), z: Some(0.5), w: Some(1.0) }),
+    };
+    transform.push(transform_json("full", &transform_full));
+    transform.push(transform_json("empty", &CMsgTransform::default()));
+
+    let rgba_full = CMsgRgba { r: Some(1), g: Some(-2), b: Some(255), a: Some(0) };
+    rgba.push(rgba_json("full", &rgba_full));
+    rgba.push(rgba_json("empty", &CMsgRgba::default()));
+
+    let cvars_full = CMsgCVars {
+        cvars: vec![
+            c_msg_c_vars::CVar { name: Some("sv_cheats".to_string()), value: Some("1".to_string()) },
+            c_msg_c_vars::CVar { name: Some("mp_roundtime".to_string()), value: Some("1.92".to_string()) },
+        ],
+    };
+    let cvars_edge = CMsgCVars {
+        cvars: vec![c_msg_c_vars::CVar { name: Some(String::new()), value: Some(String::new()) }],
+    };
+    cvars.push(cvars_json("full", &cvars_full));
+    cvars.push(cvars_json("edge", &cvars_edge));
+    cvars.push(cvars_json("empty", &CMsgCVars::default()));
+
+    let game_event_full = CsvcMsgGameEvent {
+        event_name: Some("player_hurt".to_string()),
+        eventid: Some(6),
+        keys: vec![
+            csvc_msg_game_event::KeyT {
+                r#type: Some(1),
+                val_string: Some("ok".to_string()),
+                val_float: Some(1.5),
+                val_long: Some(-123456),
+                val_short: Some(-7),
+                val_byte: Some(255),
+                val_bool: Some(true),
+                val_uint64: Some(18_446_744_073_709_551_615),
+            },
+            csvc_msg_game_event::KeyT {
+                r#type: Some(2),
+                val_string: Some(String::new()),
+                val_float: Some(0.0),
+                val_long: Some(0),
+                val_short: Some(0),
+                val_byte: Some(0),
+                val_bool: Some(false),
+                val_uint64: Some(0),
+            },
+        ],
+    };
+    game_event.push(game_event_json("full", &game_event_full));
+    game_event.push(game_event_json("empty", &CsvcMsgGameEvent::default()));
+
+    let list_events_full = CsvcMsgListGameEvents {
+        events: vec![
+            csvc_msg_list_game_events::EventT { tick: Some(100), event: Some(game_event_full) },
+            csvc_msg_list_game_events::EventT { tick: Some(0), event: None },
+        ],
+    };
+    list_game_events.push(list_game_events_json("full", &list_events_full));
+    list_game_events.push(list_game_events_json("empty", &CsvcMsgListGameEvents::default()));
+
+    let net_tick_full = CnetMsgTick {
+        tick: Some(101),
+        host_computationtime: Some(202),
+        host_computationtime_std_deviation: Some(303),
+        legacy_host_loss: Some(404),
+        host_unfiltered_frametime: Some(505),
+        hltv_replay_flags: Some(606),
+        expected_long_tick: Some(707),
+        expected_long_tick_reason: Some("slow frame".to_string()),
+        host_frame_dropped_pct_x10: Some(808),
+        host_frame_irregular_arrival_pct_x10: Some(909),
+    };
+    net_tick.push(net_tick_json("full", &net_tick_full));
+    net_tick.push(net_tick_json("empty", &CnetMsgTick::default()));
+
+    let listen_full = CclcMsgListenEvents { event_mask: vec![1, 0x0102_0304, 0xdead_beef] };
+    listen_events.push(listen_events_json("full", &listen_full));
+    listen_events.push(listen_events_json("empty", &CclcMsgListenEvents::default()));
+
+    let string_cmd_full = CnetMsgStringCmd { command: Some("say hi".to_string()), prediction_sync: Some(42) };
+    net_string_cmd.push(string_cmd_json("full", &string_cmd_full));
+    net_string_cmd.push(string_cmd_json("empty", &CnetMsgStringCmd::default()));
+
+    let set_convar_full = CnetMsgSetConVar { convars: Some(cvars_full) };
+    net_set_convar.push(set_convar_json("full", &set_convar_full));
+    net_set_convar.push(set_convar_json("empty", &CnetMsgSetConVar::default()));
+
+    let signon_full = CnetMsgSignonState {
+        signon_state: Some(6),
+        spawn_count: Some(1),
+        num_server_players: Some(24),
+        players_networkids: vec!["[A:1:2:3]".to_string(), "[A:4:5:6]".to_string()],
+        map_name: Some("de_mirage".to_string()),
+        addons: Some("addon".to_string()),
+    };
+    let signon_edge = CnetMsgSignonState {
+        signon_state: Some(0),
+        spawn_count: Some(0),
+        num_server_players: Some(0),
+        players_networkids: vec![],
+        map_name: Some(String::new()),
+        addons: Some(String::new()),
+    };
+    net_signon_state.push(signon_state_json("full", &signon_full));
+    net_signon_state.push(signon_state_json("edge", &signon_edge));
+    net_signon_state.push(signon_state_json("empty", &CnetMsgSignonState::default()));
+
+    game_session_config.push(game_session_config_json("full", &game_session_config_full()));
+    game_session_config.push(game_session_config_json("empty", &CsvcMsgGameSessionConfiguration::default()));
+
+    if let Some(path) = demo_path {
+        let mut real_counts: [usize; 256] = [0; 256];
+        let mut real_total: usize = 0;
+        let messages = collect_demo_net_messages(path);
+        for (msg_type, bytes) in messages {
+            let idx = msg_type as usize;
+            if real_counts[idx] >= 3 {
+                continue;
+            }
+            if msg_type == 44 {
+                if let Ok(msg) = CsvcMsgCreateStringTable::decode(bytes.as_slice()) {
+                    let name = format!("real_{}", real_counts[idx]);
+                    create_string_table.push(create_string_table_json(&name, &msg));
+                    real_counts[idx] += 1;
+                    real_total += 1;
+                }
+            } else if msg_type == 45 {
+                if let Ok(msg) = CsvcMsgUpdateStringTable::decode(bytes.as_slice()) {
+                    let name = format!("real_{}", real_counts[idx]);
+                    update_string_table.push(update_string_table_json(&name, &msg));
+                    real_counts[idx] += 1;
+                    real_total += 1;
+                }
+            } else if msg_type == 55 {
+                if let Ok(msg) = CsvcMsgPacketEntities::decode(bytes.as_slice()) {
+                    let name = format!("real_{}", real_counts[idx]);
+                    packet_entities.push(packet_entities_json(&name, &msg));
+                    real_counts[idx] += 1;
+                    real_total += 1;
+                }
+            }
+        }
+        if real_total == 0 {
+            eprintln!(
+                "spike_golden_dump: warning: no real protobuf captures collected from demo '{}' (missing/unreadable file or no matching svc_CreateStringTable/svc_UpdateStringTable/svc_PacketEntities messages); real_* fixtures omitted from golden JSON",
+                path
+            );
+        }
+    }
+
+    J::Obj(vec![
+        ("version", ji(1)),
+        ("packet_entities", J::Arr(packet_entities)),
+        ("create_string_table", J::Arr(create_string_table)),
+        ("update_string_table", J::Arr(update_string_table)),
+        ("clear_all_string_tables", J::Arr(clear_all_string_tables)),
+        ("game_event_list", J::Arr(game_event_list)),
+        ("server_info", J::Arr(server_info)),
+        ("user_commands", J::Arr(user_commands)),
+        ("player_info", J::Arr(player_info)),
+        ("entity_msg", J::Arr(entity_msg)),
+        ("vector", J::Arr(vector)),
+        ("qangle", J::Arr(qangle)),
+        ("quaternion", J::Arr(quaternion)),
+        ("transform", J::Arr(transform)),
+        ("rgba", J::Arr(rgba)),
+        ("cvars", J::Arr(cvars)),
+        ("game_event", J::Arr(game_event)),
+        ("list_game_events", J::Arr(list_game_events)),
+        ("listen_events", J::Arr(listen_events)),
+        ("net_tick", J::Arr(net_tick)),
+        ("net_string_cmd", J::Arr(net_string_cmd)),
+        ("net_set_convar", J::Arr(net_set_convar)),
+        ("net_signon_state", J::Arr(net_signon_state)),
+        ("game_session_config", J::Arr(game_session_config)),
+    ])
+}
+
+fn collect_demo_net_messages(path: &str) -> Vec<(u32, Vec<u8>)> {
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(_) => return Vec::new(),
+    };
+    if bytes.len() < 16 || &bytes[..8] != b"PBDEMS2\x00" {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut counts: [usize; 256] = [0; 256];
+    let mut ptr = 16usize;
+    while ptr + 3 <= bytes.len() {
+        let mut p = ptr;
+        let cmd = match read_bits::read_varint(&bytes, &mut p) {
+            Ok(v) => v,
+            Err(_) => break,
+        };
+        if read_bits::read_varint(&bytes, &mut p).is_err() {
+            break;
+        }
+        let size = match read_bits::read_varint(&bytes, &mut p) {
+            Ok(v) => v,
+            Err(_) => break,
+        };
+        ptr = p;
+        let msg_type = cmd & !64;
+        let compressed = (cmd & 64) == 64;
+        if size as usize > bytes.len() - ptr {
+            break;
+        }
+        let payload = &bytes[ptr..ptr + size as usize];
+        ptr += size as usize;
+        if msg_type == 0 {
+            break;
+        }
+        if msg_type != 7 && msg_type != 8 {
+            continue;
+        }
+        let decompressed;
+        let frame_bytes: &[u8] = if compressed {
+            match snap::raw::Decoder::new().decompress_vec(payload) {
+                Ok(v) => {
+                    decompressed = v;
+                    &decompressed
+                }
+                Err(_) => continue,
+            }
+        } else {
+            payload
+        };
+        let packet = match CDemoPacket::decode(frame_bytes) {
+            Ok(p) => p,
+            Err(_) => continue,
+        };
+        let Some(data) = packet.data else { continue };
+        let mut r = Bitreader::new(data.as_ref());
+        while r.bits_remaining().unwrap_or(0) > 8 {
+            let mt = match r.read_u_bit_var() {
+                Ok(v) => v,
+                Err(_) => break,
+            };
+            let sz = match r.read_varint() {
+                Ok(v) => v,
+                Err(_) => break,
+            };
+            let msg_bytes = match r.read_n_bytes(sz as usize) {
+                Ok(v) => v,
+                Err(_) => break,
+            };
+            if mt != 44 && mt != 45 && mt != 55 {
+                continue;
+            }
+            if counts[mt as usize] >= 3 || msg_bytes.len() > 8192 {
+                continue;
+            }
+            let decoded_ok = match mt {
+                44 => CsvcMsgCreateStringTable::decode(msg_bytes.as_slice()).is_ok(),
+                45 => CsvcMsgUpdateStringTable::decode(msg_bytes.as_slice()).is_ok(),
+                _ => CsvcMsgPacketEntities::decode(msg_bytes.as_slice()).is_ok(),
+            };
+            if decoded_ok {
+                counts[mt as usize] += 1;
+                out.push((mt, msg_bytes));
+            }
+        }
+        if counts[44] >= 3 && counts[45] >= 3 && counts[55] >= 3 {
+            break;
+        }
+    }
+    out
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() > 1 && args[1] == "protos" {
+        let path = args
+            .get(2)
+            .cloned()
+            .unwrap_or_else(|| "spike/golden/protos/protos.json".to_string());
+        let demo = args.get(3).map(|s| s.as_str());
+        let json = build_proto_fixtures(demo);
+        let mut out = String::new();
+        write_j(&json, &mut out);
+        out.push('\n');
+        if let Some(parent) = std::path::Path::new(&path).parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).expect("create golden dir");
+            }
+        }
+        fs::write(&path, out).expect("write proto golden json");
+        eprintln!("wrote proto goldens to {}", path);
+        return;
+    }
+    main_read_bits();
 }
