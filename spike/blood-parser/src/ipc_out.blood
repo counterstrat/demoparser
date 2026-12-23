@@ -1,0 +1,40 @@
+namespace blood_parser
+
+pub struct IpcSink {
+    priv writer: arrow.StreamWriter
+    priv rows: u64
+}
+
+pub fn IpcSink.new(move schema: arrow.Schema, options: arrow.IpcWriteOptions) -> IpcSink fails { arrow.Error } {
+    IpcSink {
+        writer: arrow.StreamWriter.with_options(move schema, options)?
+        rows: 0u64
+    }
+}
+
+pub fn IpcSink.rows(s: IpcSink) -> u64 {
+    s.rows
+}
+
+pub fn IpcSink.write_batch(mut s: IpcSink, batch: arrow.RecordBatch) fails { arrow.Error } {
+    s.writer.write_batch(batch)?
+    s.rows += batch.num_rows()
+}
+
+pub fn IpcSink.finish(move s: IpcSink) -> std.bytes.Bytes {
+    s.writer.finish()
+}
+
+pub fn ipc_options(compression: arrow.IpcCompression) -> arrow.IpcWriteOptions {
+    arrow.IpcWriteOptions { alignment: 8u64, compression }
+}
+
+pub fn encode_sparse_ipc(
+    batch: arrow.RecordBatch,
+    options: arrow.IpcWriteOptions
+) -> std.bytes.Bytes fails { arrow.Error } {
+    let schema: arrow.Schema = batch.schema().to_owned()
+    let sink: IpcSink = IpcSink.new(move schema, options)?
+    sink.write_batch(batch)?
+    sink.finish()
+}
