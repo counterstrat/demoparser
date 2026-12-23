@@ -1,0 +1,560 @@
+namespace blood_parser
+
+@derive(std.Json)
+struct PacketFixture {
+    name: str
+    kind: str
+    frame_index: u64
+    cmd: u64
+    tick: u64
+    table_name: str
+    compressed_file: str
+    decompressed_file: str
+    compressed_len: u64
+    decompressed_len: u64
+}
+
+@derive(std.Json)
+struct PacketGolden {
+    version: u64
+    outer_header_file: str
+    outer_header_hex: str
+    fixtures: Vec<PacketFixture>
+}
+
+@derive(std.Json)
+struct FrameGolden {
+    version: u64
+    test_demo: WalkStats
+    large_mirage: WalkStats
+}
+
+@derive(Show)
+enum TestAssetError {
+    MissingAsset { msg: str }
+}
+
+fn read_candidate_bytes(candidates: Vec<str>, missing_msg: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, TestAssetError } {
+    let found: Option<str> = .None
+    for p in candidates {
+        let exists = try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
+        if exists && found.is_none() {
+            found = .Some(p.clone())
+        }
+    }
+    if found is .Some(path) {
+        let bytes = std.sys.Fs.read(path)?
+        bytes
+    } else {
+        let first = candidates[0]
+        let msg = "${missing_msg} (tried $first)"
+        fail .MissingAsset { msg }
+    }
+}
+
+fn read_golden_file(rel: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, TestAssetError } {
+    let a = "../golden/packets/${rel}"
+    let b = "spike/golden/packets/${rel}"
+    let candidates: Vec<str> = [a, b]
+    let missing = "missing golden file; regenerate with: cargo run -p counterstrat-demoparser --release --bin spike_frame_dump -- golden <test_demo> <large_demo> spike/golden/packets"
+    read_candidate_bytes(candidates, missing)?
+}
+
+fn read_test_demo() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, TestAssetError } {
+    let candidates: Vec<str> = [
+        "../../src/parser/test_demo.dem",
+        "src/parser/test_demo.dem",
+        "../src/parser/test_demo.dem",
+    ]
+    let missing = "missing src/parser/test_demo.dem; this repository fixture is required for frame-count parity"
+    read_candidate_bytes(candidates, missing)?
+}
+
+fn load_packet_golden() -> PacketGolden needs { std.sys.Fs } fails { std.sys.IoError, TestAssetError, std.Malformed, std.json.Bad } {
+    let bytes = read_golden_file("manifest.json")?
+    let text = std.text.from_utf8(bytes)?
+    let golden = std.json.decode<PacketGolden>(text)?
+    golden
+}
+
+fn load_frame_golden() -> FrameGolden needs { std.sys.Fs } fails { std.sys.IoError, TestAssetError, std.Malformed, std.json.Bad } {
+    let bytes = read_golden_file("frame_counts.json")?
+    let text = std.text.from_utf8(bytes)?
+    let golden = std.json.decode<FrameGolden>(text)?
+    golden
+}
+
+fn assert_frames_match(got: FrameCounts, want: FrameCounts) {
+    assert got.dem_stop == want.dem_stop
+    assert got.dem_file_header == want.dem_file_header
+    assert got.dem_file_info == want.dem_file_info
+    assert got.dem_sync_tick == want.dem_sync_tick
+    assert got.dem_send_tables == want.dem_send_tables
+    assert got.dem_class_info == want.dem_class_info
+    assert got.dem_string_tables == want.dem_string_tables
+    assert got.dem_packet == want.dem_packet
+    assert got.dem_signon_packet == want.dem_signon_packet
+    assert got.dem_console_cmd == want.dem_console_cmd
+    assert got.dem_custom_data == want.dem_custom_data
+    assert got.dem_custom_data_callbacks == want.dem_custom_data_callbacks
+    assert got.dem_user_cmd == want.dem_user_cmd
+    assert got.dem_full_packet == want.dem_full_packet
+    assert got.dem_save_game == want.dem_save_game
+    assert got.dem_spawn_groups == want.dem_spawn_groups
+    assert got.dem_animation_data == want.dem_animation_data
+    assert got.dem_animation_header == want.dem_animation_header
+    assert got.dem_recovery == want.dem_recovery
+}
+
+fn assert_header_match(got: HeaderFields, want: HeaderFields) {
+    assert got.demo_file_stamp == want.demo_file_stamp
+    assert got.patch_version == want.patch_version
+    assert got.server_name == want.server_name
+    assert got.client_name == want.client_name
+    assert got.map_name == want.map_name
+    assert got.game_directory == want.game_directory
+    assert got.fullpackets_version == want.fullpackets_version
+    assert got.addons == want.addons
+    assert got.demo_version_name == want.demo_version_name
+    assert got.demo_version_guid == want.demo_version_guid
+    assert got.build_num == want.build_num
+    assert got.game == want.game
+    assert got.server_start_tick == want.server_start_tick
+}
+
+fn assert_net_match(got: NetMessageCounts, want: NetMessageCounts) {
+    assert got.total == want.total
+    assert got.total_bytes == want.total_bytes
+    assert got.create_string_table == want.create_string_table
+    assert got.update_string_table == want.update_string_table
+    assert got.clear_all_string_tables == want.clear_all_string_tables
+    assert got.packet_entities == want.packet_entities
+    assert got.game_event_list == want.game_event_list
+    assert got.other == want.other
+}
+
+fn assert_stringtables_match(got: StringTableCounts, want: StringTableCounts) {
+    assert got.create_tables == want.create_tables
+    assert got.update_tables == want.update_tables
+    assert got.create_entries == want.create_entries
+    assert got.update_entries == want.update_entries
+    assert got.create_key_bytes == want.create_key_bytes
+    assert got.create_value_bytes == want.create_value_bytes
+    assert got.update_key_bytes == want.update_key_bytes
+    assert got.update_value_bytes == want.update_value_bytes
+    assert got.compressed_values == want.compressed_values
+    assert got.compressed_value_raw_bytes == want.compressed_value_raw_bytes
+    assert got.compressed_value_decompressed_bytes == want.compressed_value_decompressed_bytes
+    assert got.compressed_create_string_data == want.compressed_create_string_data
+    assert got.compressed_create_string_data_raw_bytes == want.compressed_create_string_data_raw_bytes
+    assert got.compressed_create_string_data_decompressed_bytes == want.compressed_create_string_data_decompressed_bytes
+    assert got.updates_unknown_table == want.updates_unknown_table
+    assert got.clears == want.clears
+}
+
+fn assert_demo_string_tables_match(got: DemoStringTablesCounts, want: DemoStringTablesCounts) {
+    assert got.tables == want.tables
+    assert got.items == want.items
+    assert got.clientside_items == want.clientside_items
+    assert got.item_str_bytes == want.item_str_bytes
+    assert got.item_data_bytes == want.item_data_bytes
+    assert got.clientside_str_bytes == want.clientside_str_bytes
+    assert got.clientside_data_bytes == want.clientside_data_bytes
+}
+
+fn assert_stats_equal(got: WalkStats, want: WalkStats) {
+    assert got.file_len == want.file_len
+    assert got.header_u32_at_8 == want.header_u32_at_8
+    assert got.header_u32_at_12 == want.header_u32_at_12
+    assert got.end_ptr == want.end_ptr
+    assert got.total_frames == want.total_frames
+    assert got.stopped_by_dem_stop == want.stopped_by_dem_stop
+    assert_frames_match(got.frames, want.frames)
+    assert_header_match(got.header, want.header)
+    assert got.file_info.playback_ticks == want.file_info.playback_ticks
+    assert got.file_info.playback_frames == want.file_info.playback_frames
+    assert got.sendtables_data_len == want.sendtables_data_len
+    assert got.class_count == want.class_count
+    assert_net_match(got.net, want.net)
+    assert_stringtables_match(got.stringtables, want.stringtables)
+    assert_demo_string_tables_match(got.dem_string_tables, want.dem_string_tables)
+    assert_demo_string_tables_match(got.fullpacket_string_table, want.fullpacket_string_table)
+    assert got.fullpacket_packet_data_bytes == want.fullpacket_packet_data_bytes
+}
+
+
+fn push_varint_bytes(mut out: Vec<u8>, value: u64) {
+    loop (v: u64 = value) {
+        if v < 0x80u64 {
+            out.push(v.to_u8())
+            break
+        }
+        out.push(((v & 0x7fu64) | 0x80u64).to_u8())
+        continue(v >> 7u64)
+    }
+}
+
+fn push_bytes(mut out: Vec<u8>, data: [u8]) {
+    for i in 0..data.len() {
+        out.push(data[i])
+    }
+}
+
+fn push_proto_bytes_field(mut out: Vec<u8>, field: u64, data: [u8]) {
+    push_varint_bytes(mut out, (field << 3u64) | 2u64)
+    push_varint_bytes(mut out, data.len())
+    push_bytes(mut out, data)
+}
+
+fn push_proto_varint_field(mut out: Vec<u8>, field: u64, value: u64) {
+    push_varint_bytes(mut out, field << 3u64)
+    push_varint_bytes(mut out, value)
+}
+
+fn demo_header() -> Vec<u8> {
+    let out: Vec<u8> = []
+    push_bytes(mut out, b"PBDEMS2\x00")
+    for _ in 0..8 {
+        out.push(0u8)
+    }
+    out
+}
+
+fn build_demo_frame(cmd: u32, payload: [u8]) -> Vec<u8> {
+    let out = demo_header()
+    push_varint_bytes(mut out, cmd.to_u64())
+    push_varint_bytes(mut out, 0u64)
+    push_varint_bytes(mut out, payload.len())
+    push_bytes(mut out, payload)
+    out
+}
+
+fn build_demo_packet_from_stream(stream: [u8]) -> Vec<u8> {
+    let packet: Vec<u8> = []
+    push_proto_bytes_field(mut packet, 3u64, stream)
+    build_demo_frame(7u32, packet.view_of())
+}
+
+struct TestBitWriter {
+    bytes: Vec<u8>
+    bit_len: u64
+}
+
+fn bit_writer_new() -> TestBitWriter {
+    TestBitWriter { bytes: Vec.new<u8>(), bit_len: 0 }
+}
+
+fn bit_writer_write(mut w: TestBitWriter, value: u64, nbits: u32) {
+    for i in 0..nbits.to_u64() {
+        let bit = (value >> i) & 1u64
+        let pos = w.bit_len + i
+        let byte_index = pos / 8
+        let bit_index = (pos % 8).to_u8()
+        if byte_index >= w.bytes.len() {
+            w.bytes.push(0u8)
+        }
+        if bit != 0 {
+            w.bytes[byte_index] = w.bytes[byte_index] | (1u8 << bit_index)
+        }
+    }
+    w.bit_len += nbits.to_u64()
+}
+
+fn bit_writer_write_u_bit_var(mut w: TestBitWriter, v: u32) {
+    if v < 16u32 {
+        bit_writer_write(mut w, v.to_u64(), 6u32)
+    } else if v <= 255u32 {
+        bit_writer_write(mut w, (16u32 | (v & 15u32)).to_u64(), 6u32)
+        bit_writer_write(mut w, (v >> 4u32).to_u64(), 4u32)
+    } else if v <= 4095u32 {
+        bit_writer_write(mut w, (32u32 | (v & 15u32)).to_u64(), 6u32)
+        bit_writer_write(mut w, (v >> 4u32).to_u64(), 8u32)
+    } else {
+        bit_writer_write(mut w, (48u32 | (v & 15u32)).to_u64(), 6u32)
+        bit_writer_write(mut w, (v >> 4u32).to_u64(), 28u32)
+    }
+}
+
+fn bit_writer_write_varint(mut w: TestBitWriter, value: u64) {
+    loop (v: u64 = value) {
+        if v < 0x80u64 {
+            bit_writer_write(mut w, v, 8u32)
+            break
+        }
+        bit_writer_write(mut w, (v & 0x7fu64) | 0x80u64, 8u32)
+        continue(v >> 7u64)
+    }
+}
+
+fn bit_writer_write_bytes(mut w: TestBitWriter, data: [u8]) {
+    for i in 0..data.len() {
+        bit_writer_write(mut w, data[i].to_u64(), 8u32)
+    }
+}
+
+fn bit_writer_add_msg(mut w: TestBitWriter, msg_type: u32, msg_bytes: [u8]) {
+    bit_writer_write_u_bit_var(mut w, msg_type)
+    bit_writer_write_varint(mut w, msg_bytes.len())
+    bit_writer_write_bytes(mut w, msg_bytes)
+}
+
+fn bit_writer_finish(w: TestBitWriter) -> Vec<u8> {
+    w.bytes.clone()
+}
+
+fn create_stringtable_msg(name: [u8], num_entries: u64, string_data: [u8]) -> Vec<u8> {
+    let msg: Vec<u8> = []
+    push_proto_bytes_field(mut msg, 1u64, name)
+    push_proto_varint_field(mut msg, 2u64, num_entries)
+    push_proto_bytes_field(mut msg, 7u64, string_data)
+    msg
+}
+
+fn update_stringtable_msg(table_id: u64, num_changed_entries: u64, string_data: [u8]) -> Vec<u8> {
+    let msg: Vec<u8> = []
+    push_proto_varint_field(mut msg, 1u64, table_id)
+    push_proto_varint_field(mut msg, 2u64, num_changed_entries)
+    push_proto_bytes_field(mut msg, 3u64, string_data)
+    msg
+}
+
+test "golden: outer header matches captured 16 bytes and rejects invalid magics" {
+    provide { std.sys.Host } {
+        let golden = load_packet_golden()?
+        assert golden.version == 1
+        let header = read_golden_file(golden.outer_header_file)?
+        assert header.len() == 16
+        assert header[0] == 80u8
+        assert header[1] == 66u8
+        assert outer_header_len(header.view_of())? == 16
+        let hl2: [u8] = b"HL2DEMO\x00rest-of-header"
+        let code: u64 = try {
+            let _ = outer_header_len(hl2)?
+            0
+        } catch {
+            FrameError.Source1DemoError => 1
+            FrameError.UnknownFile => 2
+            e => fail e
+        }
+        assert code == 1
+        let unknown: [u8] = b"NOTADEMO12345678"
+        let code2: u64 = try {
+            let _ = outer_header_len(unknown)?
+            0
+        } catch {
+            FrameError.UnknownFile => 2
+            e => fail e
+        }
+        assert code2 == 2
+        let short: [u8] = b"PBDEMS2\x00"
+        let code3: u64 = try {
+            let _ = outer_header_len(short)?
+            0
+        } catch {
+            FrameError.ShortHeader => 4
+            e => fail e
+        }
+        assert code3 == 4
+    }
+}
+
+test "golden: snappy pairs decompress byte-exact via pkg/snappy" {
+    provide { std.sys.Host } {
+        let golden = load_packet_golden()?
+        assert golden.version == 1
+        assert golden.fixtures.len() > 0
+        for fx in golden.fixtures {
+            let comp = read_golden_file(fx.compressed_file)?
+            let want = read_golden_file(fx.decompressed_file)?
+            assert comp.len() == fx.compressed_len
+            assert want.len() == fx.decompressed_len
+            assert snappy.uncompressed_length(comp.view_of())? == want.len()
+            let got = snappy.decompress(comp.view_of(), snappy.DEFAULT_MAX_OUT)?
+            assert std.bytes.eq(got.view_of(), want.view_of())
+            let into: Vec<u8> = Vec.new<u8>()
+            let written = snappy.decompress_into(comp.view_of(), snappy.DEFAULT_MAX_OUT, mut into)?
+            assert written == want.len()
+            assert std.bytes.eq(into.view_of(), want.view_of())
+        }
+    }
+}
+
+test "eof without DEM_Stop terminates cleanly" {
+    let data: Vec<u8> = []
+    let magic: [u8] = b"PBDEMS2\x00"
+    for i in 0..magic.len() {
+        data.push(magic[i])
+    }
+    for _ in 0..8 {
+        data.push(0u8)
+    }
+    data.push(3u8)
+    data.push(0u8)
+    data.push(0u8)
+    let stats = walk_demo_bytes(data.view_of())?
+    assert stats.total_frames == 1
+    assert stats.frames.dem_sync_tick == 1
+    assert !stats.stopped_by_dem_stop
+    assert stats.end_ptr == 19
+}
+
+
+test "truncated outer header varint at EOF ends cleanly" {
+    let d1 = demo_header()
+    push_bytes(mut d1, b"\x03\x80\x80")
+    let s1 = walk_demo_bytes(d1.view_of())?
+    assert s1.total_frames == 0
+    assert !s1.stopped_by_dem_stop
+    assert s1.end_ptr == d1.len()
+
+    let d2 = demo_header()
+    push_bytes(mut d2, b"\x03\x01\x80\x80")
+    let s2 = walk_demo_bytes(d2.view_of())?
+    assert s2.total_frames == 0
+    assert !s2.stopped_by_dem_stop
+    assert s2.end_ptr == d2.len()
+
+    let d3 = demo_header()
+    push_bytes(mut d3, b"\x80\x80\x80")
+    let s3 = walk_demo_bytes(d3.view_of())?
+    assert s3.total_frames == 0
+    assert !s3.stopped_by_dem_stop
+    assert s3.end_ptr == d3.len()
+}
+
+test "corrupt input: unknown cmd, payload past EOF, short header" {
+    let unknown_demo = build_demo_frame(19u32, b"")
+    let unknown_code = try {
+        let _ = walk_demo_bytes(unknown_demo.view_of())?
+        0u64
+    } catch {
+        FrameError.UnknownDemoCmd { cmd } => cmd.to_u64()
+        e => fail e
+    }
+    assert unknown_code == 19
+
+    let past = demo_header()
+    push_varint_bytes(mut past, 7u64)
+    push_varint_bytes(mut past, 0u64)
+    push_varint_bytes(mut past, 100u64)
+    let past_code = try {
+        let _ = walk_demo_bytes(past.view_of())?
+        0u64
+    } catch {
+        FrameError.FramePayloadPastEof => 1u64
+        e => fail e
+    }
+    assert past_code == 1
+
+    let short: [u8] = b"PBDEMS2\x00"
+    let short_code = try {
+        let _ = walk_demo_bytes(short)?
+        0u64
+    } catch {
+        FrameError.ShortHeader => 1u64
+        e => fail e
+    }
+    assert short_code == 1
+}
+
+test "corrupt input: snappy and protobuf failures surface cleanly" {
+    let bad_snappy = build_demo_frame(3u32 | 64u32, b"\xff\xff")
+    let snappy_code = try {
+        let _ = walk_demo_bytes(bad_snappy.view_of())?
+        0u64
+    } catch {
+        FrameError.BadSnappy => 1u64
+        e => fail e
+    }
+    assert snappy_code == 1
+
+    let wire3 = build_demo_frame(1u32, b"\x0b")
+    let wire3_code = try {
+        let _ = walk_demo_bytes(wire3.view_of())?
+        0u64
+    } catch {
+        FrameError.BadProtobuf => 1u64
+        e => fail e
+    }
+    assert wire3_code == 1
+
+    let wire4 = build_demo_frame(1u32, b"\x0c")
+    let wire4_code = try {
+        let _ = walk_demo_bytes(wire4.view_of())?
+        0u64
+    } catch {
+        FrameError.BadProtobuf => 1u64
+        e => fail e
+    }
+    assert wire4_code == 1
+
+    let oversized = build_demo_frame(1u32, b"\x0a\x7f")
+    let oversized_code = try {
+        let _ = walk_demo_bytes(oversized.view_of())?
+        0u64
+    } catch {
+        FrameError.BadProtobuf => 1u64
+        e => fail e
+    }
+    assert oversized_code == 1
+}
+
+test "stringtable n_updates guard rejects forged huge entry count" {
+    let create = create_stringtable_msg(b"x", 2147483647u64, b"\x00")
+    let w = bit_writer_new()
+    bit_writer_add_msg(mut w, 44u32, create.view_of())
+    let stream = bit_writer_finish(w)
+    let demo = build_demo_packet_from_stream(stream.view_of())
+    let code = try {
+        let _ = walk_demo_bytes(demo.view_of())?
+        0u64
+    } catch {
+        FrameError.BadNetMessage { .. } => 1u64
+        e => fail e
+    }
+    assert code == 1
+}
+
+test "stringtable registry resets on ClearAllStringTables and update of old id is unknown" {
+    let create = create_stringtable_msg(b"t", 0u64, b"")
+    let update = update_stringtable_msg(0u64, 0u64, b"")
+    let w = bit_writer_new()
+    bit_writer_add_msg(mut w, 44u32, create.view_of())
+    bit_writer_add_msg(mut w, 51u32, b"")
+    bit_writer_add_msg(mut w, 45u32, update.view_of())
+    let stream = bit_writer_finish(w)
+    let demo = build_demo_packet_from_stream(stream.view_of())
+    let stats = walk_demo_bytes(demo.view_of())?
+    assert stats.net.create_string_table == 1
+    assert stats.net.clear_all_string_tables == 1
+    assert stats.net.update_string_table == 1
+    assert stats.stringtables.create_tables == 1
+    assert stats.stringtables.update_tables == 1
+    assert stats.stringtables.clears == 1
+    assert stats.stringtables.updates_unknown_table == 1
+    assert stats.stringtables.create_entries == 0
+    assert stats.stringtables.update_entries == 0
+}
+
+test "golden: test_demo frame and structural counts match Rust reference" {
+    provide { std.sys.Host } {
+        let golden = load_frame_golden()?
+        assert golden.version == 1
+        let bytes = read_test_demo()?
+        let got = walk_demo_bytes(bytes.view_of())?
+        assert_stats_equal(got, golden.test_demo)
+    }
+}
+
+test "golden: large demo walk matches Rust reference when SPIKE_LARGE_DEMO is set" {
+    provide { std.sys.Host } {
+        let golden = load_frame_golden()?
+        assert golden.version == 1
+        let path = std.sys.Env.var("SPIKE_LARGE_DEMO")
+        if path is .Some(p) {
+            let bytes = std.sys.Fs.read(p)?
+            let got = walk_demo_bytes(bytes.view_of())?
+            assert_stats_equal(got, golden.large_mirage)
+        }
+    }
+}
