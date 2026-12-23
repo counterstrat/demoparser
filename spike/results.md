@@ -544,3 +544,110 @@ In `spike/blood-parser/`:
 - Golden regeneration (`spike_golden_dump entities`) writes the tracked fixtures deterministically (`dense.bin.snappy`/sample checksums unchanged; new `replay_context.bin` tracked; raw dense/full packet buffers gitignored).
 
 Caveat: Blood remains pre-alpha with no back-compat before 1.0 and no published native speed comparison vs Rust; these numbers are one-session host measurements for this restricted path, not a shipping recommendation. Full throughput comparison remains task #53.
+
+## Task #50: sink spike (`arrow-ipc`, dense forward-fill view, columnar JSON)
+
+Date: 2026-12-23. Blood `0.0.20` (`#46d1449e`), same host as #49; Rust additions: none (reused #49's dev-only `spike_golden_dump.rs` fixtures).
+
+**Bot keying limitation (prominent):** #50 keeps #49's sparse schema and steamid-only keying unchanged. Concurrent players with `steamid == 0` (bots / missing `m_steamID`) share one last-state slot in `EntitySparseStream.emit_row`, so their change records can merge or be suppressed, and `DenseFrame.from_sparse` gives them one forward-filled player slot (also dropping a second distinct `steamid == 0` stream entry). Follow-up **#57** (blocked by #50; blocks #51 and #52) implements stable player-identity keying for bots. Dense player ordering is first-appearance order in the tick-sorted sparse stream; on `test_demo.dem` that equals Rust's ascending-entity-id `players` (`BTreeMap`) order row-for-row, but the sparse schema has no entity id if a lower-id player first appears later.
+
+### Files and layout
+
+- `spike/blood-parser/src/ipc_out.blood` — `IpcSink` (`new`, `rows`, `write_batch`, `finish`) wrapping `pkg/arrow` `StreamWriter` plus `ipc_options(compression)` and `encode_sparse_ipc(batch, options)`. The writer emits the Arrow IPC stream (schema, dictionary batch from the `name` dictionary, record batch, EOS) for the unchanged sparse schema `tick:u32, steamid:u64, name:Dictionary(UInt32,Utf8), X:f32, Y:f32, Z:f32, health:i32`.
+- `spike/blood-parser/src/dense.blood` — `DenseFrame` (`ticks`, `steamids`, `flags`, `name_codes`, `xs`, `ys`, `zs`, `healths`, `names`) and `DenseFrame.from_sparse(batch, ticks)`. Vectorized forward-fill over the sparse change list: one pass validates sparse ticks against the collected tick list, assigns first-appearance player slots, and records per-row `(slot, tick_index)`; per-tick active counts use the non-decreasing activation prefix; then one pass per prop column (name, X, Y, Z, health) merges the sparse change list with the tick list and writes every dense cell sequentially into preallocated column vectors. State lives in per-player arrays (`states[slot]`, `present[slot]`), not a per-cell hashmap.
+  - **Flags and non-uniform per-prop rows:** each sparse row is a full state snapshot for one player: a valid prop sets its value and flag bit from that tick until the player's next change row; a null prop clears that flag bit and resets the stored dense value to 0 (numeric) or `0xffffffff` `NAME_NONE` (`name_code`, matching the Rust golden frame's null name code). Flags bits are the golden layout: bit0 name, bit1 X, bit2 Y, bit3 Z, bit4 health. A change row may update only some props while leaving others null or unchanged; every prop column applies the same rule independently, then writes its ranges in dense row order. Dense rows are tick-major; a player's rows start at its first-appearance tick (late activation is handled by active-prefix counts).
+  - `from_sparse` fails `arrow.Error.InvalidBatch` on unsorted ticks or sparse row ticks not present in `ticks`, and `arrow.Error.TypeMismatch` on a non-primitive/non-dictionary column.
+- `spike/blood-parser/src/json_out.blood` — columnar batch JSON writers using `std.bytes.Bytes` runs (`push_str` literals, `push_bytes` runs, `push_u64`/`push_i64`), with dictionary names pre-escaped once via `std.json.push_str`, a reusable stack `[u8; 32]` + `std.json.put_f32` for shortest round-trip f32 text (`NaN`/infinity write `null` per `std.json`), and a `rows * 128` initial capacity.
+  - **JSON layout (both modes):** compact JSON array (`[` ... `]`), one object per row, no whitespace, keys in fixed order `tick`, `steamid`, `name`, `X`, `Y`, `Z`, `health`. `steamid` is always a JSON string holding the decimal u64 (matching `src/node/src/lib.rs:126`, including values above 2^53). `name` is a quoted JSON string or `null`; `X`/`Y`/`Z` are numbers or `null`; `health` is an integer or `null`. Exact one-row sample: `[{"tick":7,"steamid":"9007199254740993","name":"p","X":1.5,"Y":null,"Z":-0.25,"health":-3}]`.
+  - **Sparse mode** (`json_write_sparse(batch)`) emits one object per sparse change record (249,023 rows on `test_demo.dem`), null wherever the Arrow value is null. **Dense mode** (`json_write_dense(frame)`) emits one object per filled dense row (579,700 rows), resolving `name_code` through `frame.names` and emitting `null` for every prop whose flag bit is clear.
+- `spike/blood-parser/src/sinks_tests.blood` — 7 new tests plus public `bench_*` functions (`bench_ipc_encode`, `bench_ipc_encode_lz4`, `bench_ipc_encode_zstd`, `bench_dense_fill`, `bench_json_sparse`, `bench_json_dense`) and an env-gated canonical measurement test (`SPIKE_SINKS_BENCH=1`). Tests cover synthetic dense null/clear/late-activation/flags semantics; synthetic exact JSON layout/escaping/u64-string round trips; canonical IPC round-trips across `.None`/`.Lz4Frame`/`.Zstd` cell-for-cell against the sparse batch; canonical dense cell-for-cell parity against the Rust golden frame (579,700 rows, including `flags`, tick, steamid, name code, f32 bits, health); canonical JSON sparse decode round-trip against the sparse batch (249,023 rows) and dense decode parity against the Rust golden frame (579,700 rows, including steamid string spelling and nulls from flags).
+- `spike/blood-parser/package.blood` / `package.lock` unchanged (`arrow`, `lz4`, `snappy`, `proto` remain pinned at `0.0.20` / `aca318dd...`).
+
+### Verification (in `spike/blood-parser/`, blood 0.0.20)
+
+- `blood test` -> `ok listed=0 picked=49 executed=26 passed=49 failed=0 skipped=0 refused=0 cached=23` (~6.1 s wall incl. build; all 7 new sink tests pass)
+- `BLOOD_NO_VERDICT_CACHE=1 blood test` -> `ok listed=0 picked=49 executed=49 passed=49 failed=0 skipped=0 refused=0`
+- `blood test --release` -> `listed=0 picked=49 executed=44 passed=44 failed=0 skipped=0 refused=5` (the same five pre-existing `std.Tape` property tests refused under release; new sink tests all pass)
+- `blood check` -> `ok: check`
+- `blood lint` -> exit 0; only the two pre-existing external advice findings (`proto.Reader` `large_copy_struct`, `arrow.SchemaBudget` `unmarked_copy`), no `blood_parser` findings
+- `cargo check -q -p counterstrat-demoparser --bin spike_golden_dump --bin spike_frame_dump` (unchanged Rust dev binaries; run from repo root) -> clean
+
+### `blood bench --save` results (synthetic canonical-shape fixture)
+
+`blood bench` functions cannot hold host services (`service_wiring`: `std.sys.Host` is roots-only), so the public benches cannot read `src/parser/test_demo.dem`; they build an in-memory `EntitySparseStream` fixture in setup mirroring the canonical sparse shape: 57,970 ticks, 10 players (same 10 names/steamids as the golden frame), 249,023 sparse change rows, all 10 players active from tick 1, 579,700 dense rows, all props populated, canonical-change distribution (4 changes per tick plus 5 on 17,137 ticks). Timed iterations exclude fixture/setup work.
+
+Commands (from `spike/blood-parser/`):
+
+```sh
+blood bench --save bench_ipc_encode -k bench_ipc
+blood bench --save bench_dense_fill -k bench_dense_fill
+blood bench --save bench_json_sparse -k bench_json_sparse
+blood bench --save bench_json_dense -k bench_json_dense
+```
+
+Saved baseline files (gitignored): `.blood/bench/bench_ipc_encode.jsonl` (three IPC rows), `.blood/bench/bench_dense_fill.jsonl`, `.blood/bench/bench_json_sparse.jsonl`, `.blood/bench/bench_json_dense.jsonl`. `min`/`max` below are per-iteration sibling sample values (`batch_ns / ips`) across the 15 saved Bencher samples; p95 and median are the saved report fields.
+
+| saved tag / benchmark | median ns/iter | p95 ns/iter | sample min ns | sample max ns | MB/s | allocs/iter |
+|---|---:|---:|---:|---:|---:|---:|
+| `bench_ipc_encode` (`bench_ipc_encode.jsonl`) — `.None` | 579,878.25 (0.580 ms) | 712,937.4 | 479,479.4 | 712,937.4 | 13,744.6 | 32 |
+| `bench_ipc_encode_lz4` (`bench_ipc_encode.jsonl`) — `.Lz4Frame` | 6,515,073 (6.515 ms) | 6,646,796 | 6,337,114 | 6,646,796 | 294.3 | 46 |
+| `bench_ipc_encode_zstd` (`bench_ipc_encode.jsonl`) — `.Zstd` | 12,345,127 (12.345 ms) | 20,266,484 | 12,021,896 | 20,266,484 | 59.33 | 70 |
+| `bench_dense_fill` (`bench_dense_fill.jsonl`) | 10,267,305 (10.267 ms) | 10,442,890 | 10,115,117 | 10,442,890 | 1,863.2 | 42 |
+| `bench_json_sparse` (`bench_json_sparse.jsonl`) | 24,219,093 (24.219 ms) | 24,356,195 | 24,032,543 | 24,356,195 | 1,194.0 | 23 |
+| `bench_json_dense` (`bench_json_dense.jsonl`) | 82,558,392 (82.558 ms) | 83,613,368 | 81,332,513 | 83,613,368 | 816.6 | 12 |
+
+- The synthetic dense-fill and both JSON fixture timings track the canonical measurements below closely (within ~2–9%). The synthetic fixture's smooth synthetic coordinates compress better than the real canonical values; its compressed IPC MB/s/encode times are therefore optimistic-pattern-dependent, and **the canonical IPC byte sizes and encode times below are authoritative**.
+
+### Canonical measurements (real `test_demo.dem` restricted sparse batch)
+
+Command:
+
+```sh
+cd spike/blood-parser
+SPIKE_SINKS_BENCH=1 blood test --release -k 'sinks benchmark' --show-output
+```
+
+Batch: 249,023 sparse rows, 57,970 collected ticks, 10 players, 579,700 dense rows. Five runs per measurement after parsing/batch/frame warmup (ns samples in sorted order; median is sorted index 2).
+
+| Sink / codec | canonical bytes | runs (ns) | median | min | max |
+|---|---:|---|---:|---:|---:|
+| IPC `.None` | 8,094,696 | 653,938 / 700,803 / 707,088 / 3,832,062 / 4,102,772 | 707,088 ns (0.707 ms) | 653,938 ns | 4,102,772 ns |
+| IPC `.Lz4Frame` | 2,843,280 | 3,353,150 / 3,378,573 / 3,471,114 / 3,515,045 / 3,957,779 | 3,471,114 ns (3.471 ms) | 3,353,150 ns | 3,957,779 ns |
+| IPC `.Zstd` | 2,512,320 | 6,736,332 / 6,767,273 / 6,856,462 / 6,992,446 / 7,047,342 | 6,856,462 ns (6.856 ms) | 6,736,332 ns | 7,047,342 ns |
+| Dense forward-fill (`DenseFrame.from_sparse`) | 579,700 rows × 33 B equivalent | 10,994,086 / 11,172,604 / 11,254,739 / 13,593,144 / 18,575,027 | 11,254,739 ns (11.255 ms) | 10,994,086 ns | 18,575,027 ns |
+| #49 helper rehydrate (`ent_rehydrate_dense`) | 579,700 rows | 6,099,437 / 6,312,807 / 6,349,963 / 8,484,637 / 16,181,726 | 6,349,963 ns (6.350 ms) | 6,099,437 ns | 16,181,726 ns |
+| JSON sparse | 30,294,984 | median 26,417,600 ns; min 26,275,819; max 40,063,964 | 26,417,600 ns (26.418 ms), 1,146.8 MB/s | 26,275,819 ns | 40,063,964 ns |
+| JSON dense | 69,605,984 | median 84,970,124 ns; min 80,630,445; max 86,109,608 | 84,970,124 ns (84.970 ms), 819.2 MB/s | 80,630,445 ns | 86,109,608 ns |
+
+- The IPC `.None` five-run sample is bimodal on this host (first three ~0.65–0.71 ms, last two ~3.8–4.1 ms); the saved `bench_ipc_encode` median (0.580 ms) tracks the fast mode, so report both. LZ4/ZSTD canonical medians are stable (~3.5/6.9 ms) and are the authoritative encode times.
+- JSON throughput uses decimal MB/s = bytes / median seconds; min/max sample throughputs: sparse 756.2–1,153.0 MB/s, dense 808.3–863.3 MB/s. JSON outputs are deterministic exact sizes above and fully round-trip-decoded in tests.
+- Dense forward-fill canonical median is 1.77× the #49 `ent_rehydrate_dense` helper median (6.350 ms) — the helper materializes a single `Vec<DenseRow>` row struct, while `DenseFrame` materializes 8 separate columnar vectors (including `flags` and dense `ticks`/`steamids`, ~19 MB) via per-prop column passes; the outlier max 18.575 ms is host noise (same pattern as #49's helper outlier 16.182 ms).
+
+### Gate 7 input (same-session Rust comparison)
+
+Rust command (same host/session, immediately after Blood canonical run; existing dev-only binary):
+
+```sh
+target/release/spike_golden_dump entities_bench src/parser/test_demo.dem
+```
+
+Rust restricted dense collection (`ForceSingleThreaded`, 579,700 rows asserted): warmup 362,189,029 ns; runs 302,648,300 / 302,343,574 / 303,310,686 / 291,799,764 / 289,078,760 ns; **min 289,078,760 ns, median 302,343,574 ns (302.344 ms), max 303,310,686 ns**.
+
+| Metric | ns | ms | Ratio to Rust median dense collection (302.344 ms) |
+|---|---:|---:|---:|
+| Rust restricted dense collection, median (same session) | 302,343,574 | 302.344 | 1.000 |
+| Blood canonical dense forward-fill, median | 11,254,739 | 11.255 | **3.72%** |
+| Blood canonical dense forward-fill, min | 10,994,086 | 10.994 | 3.64% |
+| Blood canonical dense forward-fill, max (host outlier) | 18,575,027 | 18.575 | 6.14% |
+| `blood bench --save bench_dense_fill`, median (fixture) | 10,267,305 | 10.267 | **3.40%** |
+| `blood bench --save bench_dense_fill`, sample min/max | 10,115,117 / 10,442,890 | 10.115 / 10.443 | 3.35% / 3.45% |
+| #49 helper `ent_rehydrate_dense`, median (same session) | 6,349,963 | 6.350 | 2.10% |
+
+Gate 7 asks whether the dense derived view is cheap enough at ~10–15% of native dense collection (~30.2–45.4 ms on this Rust median): measured dense forward-fill is 11.25 ms canonical median (3.72%) and 10.27 ms `bench_dense_fill` median (3.40%), with max 18.58 ms (6.14%) — no gate verdict is made here; the benchmark task computes it from these numbers.
+
+### Caveats / residual notes
+
+- Blood remains pre-alpha with no back-compat before 1.0 and no published native speed comparison vs Rust; all numbers are one-session host measurements with ~5–7% run-to-run variance (and occasional scheduling outliers above).
+- `blood bench` fixture caveat above: `bench_*` cannot access `Fs`; canonical numbers come from the env-gated test on real `test_demo.dem`, and the fixture's shape is chosen to mirror canonical row/tick/player/change counts.
+- JSON non-finite f32 values serialize as `null` via `std.json.put_f32` (canonical restricted coordinates are finite); names are escaped once per dictionary entry using RFC 8259 escaping.
+- The dense order caveat and sparse-schema `steamid == 0` bot keying limitation (follow-up #57) are documented at the top and in code.

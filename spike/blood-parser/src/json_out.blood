@@ -1,0 +1,177 @@
+namespace blood_parser
+
+fn json_prim_col(batch: arrow.RecordBatch, idx: u64) -> view arrow.PrimitiveArray from { batch } fails { arrow.Error } {
+    match batch.column(idx) {
+        .Primitive(p) => p
+        _ => fail arrow.Error.TypeMismatch
+    }
+}
+
+fn json_dict_col(batch: arrow.RecordBatch, idx: u64) -> view arrow.DictionaryArray from { batch } fails { arrow.Error } {
+    match batch.column(idx) {
+        .Dictionary(d) => d
+        _ => fail arrow.Error.TypeMismatch
+    }
+}
+
+fn json_read_names(batch: arrow.RecordBatch) -> Vec<str> from { batch } fails { arrow.Error } {
+    let d: view arrow.DictionaryArray = json_dict_col(batch, 2u64)?
+    let vals: view arrow.Array = d.values()
+    if vals is .Binary(bv) {
+        let out: Vec<str> = Vec.with_capacity(bv.len())
+        for i in 0u64..bv.len() {
+            if bv.get_str(i)? is .Some(s) {
+                out.push(s)
+            } else {
+                fail arrow.Error.InvalidUtf8
+            }
+        }
+        return out
+    }
+    fail arrow.Error.TypeMismatch
+}
+
+fn json_encode_names(names: Vec<str>) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = Vec.with_capacity(names.len())
+    for i in 0u64..names.len() {
+        let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(32u64)
+        std.json.push_str(mut b, names[i])
+        out.push(b.into_vec())
+    }
+    out
+}
+
+fn json_push_f32(mut out: std.bytes.Bytes, v: f32) {
+    let buf: [u8; 32] = [0u8; 32]
+    let at: u64 = 0u64
+    std.json.put_f32(mut buf, mut at, v)
+    out.push_bytes(buf[0u64..at])
+}
+
+fn json_push_row_part(
+    mut out: std.bytes.Bytes,
+    tick: u32,
+    steamid: u64,
+    name_present: bool,
+    name_index: u64,
+    encoded_names: Vec<Vec<u8>>,
+    x: Option<f32>,
+    y: Option<f32>,
+    z: Option<f32>,
+    health: Option<i32>
+) {
+    out.push_str("{\"tick\":")
+    out.push_u64(tick.to_u64())
+    out.push_str(",\"steamid\":\"")
+    out.push_u64(steamid)
+    out.push_str("\",\"name\":")
+    if name_present {
+        out.push_bytes(encoded_names[name_index].view_of())
+    } else {
+        out.push_str("null")
+    }
+    out.push_str(",\"X\":")
+    if x is .Some(v) {
+        json_push_f32(mut out, v)
+    } else {
+        out.push_str("null")
+    }
+    out.push_str(",\"Y\":")
+    if y is .Some(v) {
+        json_push_f32(mut out, v)
+    } else {
+        out.push_str("null")
+    }
+    out.push_str(",\"Z\":")
+    if z is .Some(v) {
+        json_push_f32(mut out, v)
+    } else {
+        out.push_str("null")
+    }
+    out.push_str(",\"health\":")
+    if health is .Some(v) {
+        out.push_i64(v.to_i64())
+    } else {
+        out.push_str("null")
+    }
+    out.push_str("}")
+}
+
+pub fn json_write_sparse(batch: arrow.RecordBatch) -> std.bytes.Bytes fails { arrow.Error } {
+    let tick_col: view arrow.PrimitiveArray = json_prim_col(batch, 0u64)?
+    let steam_col: view arrow.PrimitiveArray = json_prim_col(batch, 1u64)?
+    let name_col: view arrow.DictionaryArray = json_dict_col(batch, 2u64)?
+    let x_col: view arrow.PrimitiveArray = json_prim_col(batch, 3u64)?
+    let y_col: view arrow.PrimitiveArray = json_prim_col(batch, 4u64)?
+    let z_col: view arrow.PrimitiveArray = json_prim_col(batch, 5u64)?
+    let h_col: view arrow.PrimitiveArray = json_prim_col(batch, 6u64)?
+    let names: Vec<str> = json_read_names(batch)?
+    let encoded_names: Vec<Vec<u8>> = json_encode_names(names)
+    let rows: u64 = batch.num_rows()
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(rows * 128u64)
+    out.push_str("[")
+    for r in 0u64..rows {
+        if r > 0u64 {
+            out.push_str(",")
+        }
+        let name_present: bool = name_col.is_valid(r)
+        let name_index: u64 = if name_present { name_col.key_index(r) } else { 0u64 }
+        if name_present && name_index >= encoded_names.len() {
+            fail arrow.Error.InvalidBatch
+        }
+        let x: Option<f32> = if x_col.is_valid(r) { .Some(x_col.f32_at(r)) } else { .None }
+        let y: Option<f32> = if y_col.is_valid(r) { .Some(y_col.f32_at(r)) } else { .None }
+        let z: Option<f32> = if z_col.is_valid(r) { .Some(z_col.f32_at(r)) } else { .None }
+        let health: Option<i32> = if h_col.is_valid(r) { .Some(h_col.i32_at(r)) } else { .None }
+        json_push_row_part(
+            mut out,
+            tick_col.u32_at(r),
+            steam_col.u64_at(r),
+            name_present,
+            name_index,
+            encoded_names,
+            x,
+            y,
+            z,
+            health,
+        )
+    }
+    out.push_str("]")
+    out
+}
+
+pub fn json_write_dense(frame: DenseFrame) -> std.bytes.Bytes fails { arrow.Error } {
+    let rows: u64 = frame.flags.len()
+    let encoded_names: Vec<Vec<u8>> = json_encode_names(frame.names)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(rows * 128u64)
+    out.push_str("[")
+    for r in 0u64..rows {
+        if r > 0u64 {
+            out.push_str(",")
+        }
+        let flags: u8 = frame.flags[r]
+        let name_present: bool = (flags & 1u8) != 0u8
+        let name_index: u64 = frame.name_codes[r].to_u64()
+        if name_present && name_index >= encoded_names.len() {
+            fail arrow.Error.InvalidBatch
+        }
+        let x: Option<f32> = if (flags & 2u8) != 0u8 { .Some(frame.xs[r]) } else { .None }
+        let y: Option<f32> = if (flags & 4u8) != 0u8 { .Some(frame.ys[r]) } else { .None }
+        let z: Option<f32> = if (flags & 8u8) != 0u8 { .Some(frame.zs[r]) } else { .None }
+        let health: Option<i32> = if (flags & 16u8) != 0u8 { .Some(frame.healths[r]) } else { .None }
+        json_push_row_part(
+            mut out,
+            frame.ticks[r],
+            frame.steamids[r],
+            name_present,
+            name_index,
+            encoded_names,
+            x,
+            y,
+            z,
+            health,
+        )
+    }
+    out.push_str("]")
+    out
+}
