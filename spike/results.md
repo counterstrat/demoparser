@@ -105,3 +105,130 @@ Same-session comparison (fresh `blood bench` run, then Rust release bin immediat
 - Warm-host repeats across the session: Rust bitreader medians 15575–16343 ns, varint medians 228874–236486 ns; Blood bitreader fresh medians 13508–13947 ns, varint 229828–239115 ns. A cold first Rust run before host warm-up measured 17112 ns / 254227 ns, and a run overlapped with another benchmark measured 22978 ns / 383017 ns, so timing order matters; the canonical pair above ran Blood first then Rust with no overlap. Host variance is ~5–7% (and larger on cold frequency ramp-ups).
 - Harness timing differences (documented): Rust times each single kernel pass with `Instant::now()` around `kernel(black_box(fixture))` plus the wrapping accumulator add, 1 warm-up + 5 timed iterations; Blood's `blood bench` uses `std.perf.Bencher` batched samples (15 samples, `b.step()` loop overhead; saved jsonl shows ~512 iters/sample for bitreader and ~32 for varint) and reports median/p95. Per-iteration kernel body, fixtures, loop bounds, and byte-count convention are otherwise identical (`65536` bytes/iter bitreader; `131072` bytes/iter varint = two passes over the 65536-byte fixture). MB/s uses decimal MB (1e6 bytes).
 - Scope caveat: this is a microbenchmark of the `read_bits.rs` leaf kernels only; full restricted-parser throughput comparison is task #53. Blood is pre-alpha with no back-compat before 1.0 and no published native speed numbers vs Rust; these single-session numbers are directional and carry the host variance above.
+
+## Task #47: frame-level walker (`src/parser/src/first_pass/parser.rs`, `frameparser.rs`; Blood `pkg/snappy`)
+
+### Files and golden data
+
+- `spike/blood-parser/src/frame.blood` — outer header check, `(cmd, tick, size)` varint loop, command dispatch, generic outer snappy decompression, minimal hand-written protobuf wire reader, `DEM_Packet`/`DEM_SignonPacket` net-message walk via #46 `Bitreader`, structural `svc_CreateStringTable`/`svc_UpdateStringTable` entry walker (bit-for-bit key history/lengths + compressed values), `DEM_StringTables` and `DEM_FileHeader`/`DEM_FileInfo`/`DEM_SendTables`/`DEM_ClassInfo`/`DEM_FullPacket.string_table` field walkers, and `WalkStats` structs. `DEM_UserCmd` and `DEM_AnimationData` payloads are skipped; `DEM_Stop` is counted then ends the loop; EOF without `DEM_Stop` ends cleanly (covered by an explicit test). `DEM_FullPacket.packet` is wire-validated and its data length is recorded, but its net messages are not walked (per confirmed clarification: only `DEM_Packet`/`DEM_SignonPacket` net messages, plus `DEM_StringTables`/`DEM_FullPacket.string_table` items).
+- `spike/blood-parser/src/frame_tests.blood` — outer-header/error tests, snappy golden byte-exactness via `pkg/snappy` (`decompress` + `decompress_into` + `uncompressed_length`), full `WalkStats` parity against the Rust reference on `src/parser/test_demo.dem`, EOF-without-`DEM_Stop` test, and optional large-demo parity when `SPIKE_LARGE_DEMO` is set.
+- `src/parser/src/bin/spike_frame_dump.rs` — dev-only sibling Rust dumper (`#[path = "../first_pass/read_bits.rs"]`, existing `snap` crate, std-only JSON writer; no shipping parser/Cargo changes):
+  - `golden <test_demo> <large_demo> <out_dir>` writes 14 compressed/decompressed fixture pairs, `outer_header.bin`, `manifest.json`, `frame_counts.json`, and `rust_default_first_pass.json`.
+  - `walk <demo>` prints one demo's reference `WalkStats` JSON.
+  - `first-pass <demo>` runs the real `FirstPassParser` and prints its summary JSON (context only).
+- `spike/golden/packets/` — 564 KiB total: 12 outer compressed frame pairs (signon, send_tables, class_info, string_tables, packet, full_packet, animation_data, plus varied-size packets), 1 `stringtable_data` compressed `CsvcMsgCreateStringTable.string_data` pair (`decalprecache`), 1 `stringtable_value` compressed entry value pair (`instancebaseline`), `outer_header.bin` (`504244454d5332001ab69c0315b69c03`), `manifest.json`, `frame_counts.json` (both demos), `rust_default_first_pass.json`.
+- `spike/blood-parser/package.blood` + `package.lock` — added `Dep { name: "snappy", source: .Blood }` via `blood pkg add snappy`; locks `pkg/snappy` `0.1.0` at commit `2d107f137191b2c89b36998034017627a48fbf34` (toolchain `0.0.19`). API used directly through the `snappy` namespace (`decompress`, `decompress_into`, `uncompressed_length`, `DEFAULT_MAX_OUT`); no import quirks.
+- Rust source facts verified: `HEADER_ENDS_AT_BYTE = 16`; `handle_short_header` checks `bytes[..8]` for `PBDEMS2\0` (and `HL2DEMO\0` -> `Source1DemoError`) and reads `bytes[8..12]` as `u32` LE (+18 unused); the 16-byte header has a second u32 at `12..16` (both recorded as `header_u32_at_8`/`header_u32_at_12`). Blood's exact magic compare returns `UnknownFile` for invalid UTF-8 magic whereas Rust's `from_utf8` match falls through for invalid UTF-8; valid demos are unaffected.
+- Walk rules match Rust `read_frame`: `msg_type = cmd & !64`, `is_compressed = (cmd & 64) == 64`; frame payloads are bounds-checked (`ptr + size <= len`) and `ptr` advances by `size`; compressed parsed frames (except skipped `DEM_UserCmd`/`DEM_AnimationData`) are decompressed generically before dispatch; counts include `DEM_Packet` and `DEM_AnimationData` (no first-pass skip). Net-message loop condition matches Rust `bits_remaining > 8`; non-stringtable messages are skipped with the same cursor/bounds check instead of allocating their bytes.
+- Clean EOF on truncated outer-frame header varints: mirroring shipping `parser.rs:95-99`, if `read_varint` returns `DemoParserError.OutOfBytesError` while reading `(cmd, tick, size)` (including the 5-byte continuation quirk), the Blood walker and Rust reference walker break the outer loop cleanly; `ptr` keeps the bytes consumed by the failed varint read and `end_ptr` records it (equal to file length for truncated-header inputs with >=3 bytes left at loop entry). Tests cover exact EOF, truncated `cmd`/`tick`/`size` continuation runs, and Rust and Blood synthetic walker parity was spot-checked.
+- Documented corrupt-input guard divergence from shipping `stringtables.rs`: before walking entries, both the Blood `parse_stringtable_entries` and the Rust reference stringtable walker fail with a clean error (`FrameError.BadNetMessage` in Blood; `Err("stringtable n_updates ... exceeds payload bits ...")` in Rust) when `n_updates > 0 && n_updates.to_u64() > r.bits_remaining()`. This bounds forged huge `num_entries`/`num_changed_entries` on tiny `string_data` to payload-bit work instead of up to ~2.1B zero-padded phantom iterations (CPU DoS guard). It triggers only on corrupt inputs (valid demos and all golden fixtures are unchanged; `golden/packets` byte-identical after rebuild/regeneration).
+- `frame_tests.blood` `read_candidate_bytes` now fails with `TestAssetError.MissingAsset` including the tried path and the exact golden regeneration command (`cargo run -p counterstrat-demoparser --release --bin spike_frame_dump -- golden <test_demo> <large_demo> spike/golden/packets`) when none of the candidate golden paths exist.
+- Additional self-contained synthetic in-memory tests cover: unknown demo command (cmd 19, the first invalid value outside the 0..=18 enum), frame payload extending past EOF (`FramePayloadPastEof`), short outer header (`ShortHeader`), truncated header varints, corrupted/truncated snappy payload (`BadSnappy`), malformed protobuf wire types 3/4 and oversized length-delimited header (`BadProtobuf`), huge `n_updates` guard, and `svc_ClearAllStringTables` resetting the table registry so a later update of the old `table_id` increments `updates_unknown_table` (with `tables.clear()` exercised, unlike both real demos).
+
+### Per-command-type frame counts (Blood vs Rust reference walker, identical on every field)
+
+| Demo | total_frames | end_ptr | file_len | stopped_by_dem_stop |
+|---|---:|---:|---:|---|
+| `test_demo.dem` (60,601,900 B) | 60,443 | 60,601,877 | 60,601,900 | true |
+| `spirit-vs-falcons-m2-mirage.dem` (453,977,283 B) | 196,465 | 453,975,433 | 453,977,283 | true |
+
+| Command | test_demo Blood | test_demo Rust ref | large_mirage Blood | large_mirage Rust ref |
+|---|---:|---:|---:|---:|
+| `dem_stop` | 1 | 1 | 1 | 1 |
+| `dem_file_header` | 1 | 1 | 1 | 1 |
+| `dem_file_info` | 0 | 0 | 0 | 0 |
+| `dem_sync_tick` | 1 | 1 | 1 | 1 |
+| `dem_send_tables` | 1 | 1 | 1 | 1 |
+| `dem_class_info` | 1 | 1 | 1 | 1 |
+| `dem_string_tables` | 1 | 1 | 1 | 1 |
+| `dem_packet` | 57,970 | 57,970 | 196,381 | 196,381 |
+| `dem_signon_packet` | 10 | 10 | 10 | 10 |
+| `dem_console_cmd` | 0 | 0 | 0 | 0 |
+| `dem_custom_data` | 0 | 0 | 0 | 0 |
+| `dem_custom_data_callbacks` | 0 | 0 | 0 | 0 |
+| `dem_user_cmd` | 0 | 0 | 0 | 0 |
+| `dem_full_packet` | 16 | 16 | 52 | 52 |
+| `dem_save_game` | 0 | 0 | 0 | 0 |
+| `dem_spawn_groups` | 0 | 0 | 0 | 0 |
+| `dem_animation_data` | 2,441 | 2,441 | 0 | 0 |
+| `dem_animation_header` | 0 | 0 | 0 | 0 |
+| `dem_recovery` | 0 | 0 | 16 | 16 |
+
+### Structural and net-message parity (Blood == Rust reference on all fields)
+
+| Field | test_demo | large_mirage |
+|---|---:|---:|
+| `header.map_name` | de_mirage | de_mirage |
+| `header.server_name` | Valve Counter-Strike 2 helsinki Server (srcds1029-hel1.380.15) | ESL Match Server #1 |
+| `header.patch_version` / `build_num` | 13984 / 9842 | 14165 / 10772 |
+| `sendtables_data_len` | 97,278 | 98,357 |
+| `class_count` | 218 | 211 |
+| `net.total` / `net.total_bytes` | 195,264 / 32,071,731 | 2,618,658 / 604,835,011 |
+| `net.create_string_table` / `update_string_table` / `clear_all_string_tables` | 12 / 25 / 1 | 13 / 26 / 1 |
+| `net.packet_entities` / `game_event_list` / `other` | 57,970 / 1 / 137,255 | 196,381 / 1 / 2,422,236 |
+| `stringtables.create_tables` / `update_tables` | 12 / 25 | 13 / 26 |
+| `stringtables.create_entries` / `update_entries` | 421 / 38 | 268 / 27 |
+| `stringtables.create_key_bytes` / `create_value_bytes` | 4,462 / 27,868 | 2,170 / 110,508 |
+| `stringtables.update_key_bytes` / `update_value_bytes` | 103 / 15,276 | 583 / 7,941 |
+| `stringtables.compressed_values` (raw -> decompressed bytes) | 77 (20,547 -> 41,684) | 52 (14,624 -> 26,487) |
+| `stringtables.compressed_create_string_data` (raw -> decompressed) | 4 (14,832 -> 17,531) | 6 (40,908 -> 101,889) |
+| `stringtables.updates_unknown_table` / `clears` | 0 / 1 | 0 / 1 |
+| `dem_string_tables` tables/items (str/data bytes) | 12 / 421 (7,596 / 28,051) | 13 / 268 (2,170 / 110,509) |
+| `fullpacket_string_table` tables/items (str/data bytes) | 9 / 672 (1,836 / 227,010) | 15 / 599 (8,180 / 678,007) |
+| `fullpacket_packet_data_bytes` (not net-walked) | 1,038,952 | 2,232,768 |
+
+- `DEM_StringTables` items are counted structurally but not used to seed the table-metadata registry; `CsvcMsgCreateStringTable` pushes metadata in order (reset on `svc_ClearAllStringTables`) and `CsvcMsgUpdateStringTable` looks it up by `table_id` without pushing. Both demos had `updates_unknown_table = 0`.
+- Snappy golden verification: all 14 pairs pass `uncompressed_length`, `snappy.decompress`, and `snappy.decompress_into` byte-exact against the Rust-decompressed files.
+
+### Rust default first-pass context (`FirstPassParser::parse_demo`, actual parser)
+
+`DEM_Packet` header counts are unchanged, but the default first pass skips their payloads (and `DEM_AnimationData` payloads) rather than walking them; the `rust_default_first_pass.json` context records both skip counts and the actual `SharedFirstPass` summary:
+
+| Field | test_demo | large_mirage |
+|---|---:|---:|
+| skipped `DEM_Packet` / `DEM_AnimationData` frames | 57,970 / 2,441 | 196,381 / 0 |
+| dispatched frames (other commands) | 32 | 84 |
+| `fullpacket_offsets_len` / `fullpacket_ticks_len` (incl. head sentinel) | 17 / 17 | 53 / 53 |
+| `string_tables_len` (first-pass registry: instancebaseline/userinfo only) | 2 | 2 |
+| `baselines_len` / `stringtable_players_len` | 60 / 10 | 61 / 11 |
+| `cls_by_id_len` (incl. `None` placeholder) / `ge_list_len` | 219 / 277 | 212 / 271 |
+| `header_map_name` / `header_fields` | de_mirage / 12 | de_mirage / 12 |
+
+### Verification (in `spike/blood-parser/`, bare unless noted; date 2026-12-23)
+
+- `blood test` -> `ok listed=0 picked=24 executed=7 passed=24 failed=0 skipped=0 refused=0 cached=17`
+- `BLOOD_NO_VERDICT_CACHE=1 blood test` -> `ok listed=0 picked=24 executed=24 passed=24 failed=0 skipped=0 refused=0` (~2.3 s wall including compiler/test harness on this host)
+- `blood check` -> `ok: check`
+- `blood lint` -> `ok: 0 lint findings`
+- `blood test --release -k golden` -> `ok listed=0 picked=6 executed=6 passed=6 failed=0 skipped=0 refused=0`
+- Golden fixture stability after the review changes: rebuilding `spike_frame_dump` (release), regenerating `spike/golden/packets/`, and diffing `sha256sum` of all files before/after produced zero changes (`goldens-identical`); both real-demo frame counts and structural stats are unchanged; Rust `walk` on synthetic truncated header gave `total_frames=0`, `end_ptr=19`, `stopped_by_dem_stop=false` matching Blood, and Rust `walk` on the forged `n_updates=2147483647` packet exited with `error: stringtable n_updates 2147483647 exceeds payload bits 8`.
+- Large-demo walk (blood pre-alpha 0.0.19, host variance applies):
+  - `SPIKE_LARGE_DEMO=/home/mitchwadair/Downloads/iem-cologne-major-2026-spirit-vs-falcons-bo3-wEPPcZigNVs8eZdF9kjqcz/spirit-vs-falcons-m2-mirage.dem blood test -k large` -> `ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0`; `/usr/bin/time`: elapsed 3.56 s, user 9.90 s, sys 1.49 s, maxrss 521,648 KiB (dev/default test invocation).
+  - `blood test --release -k large` -> same pass; elapsed 2.20 s, maxrss 445,012 KiB (includes Blood CLI/test harness startup and 454 MB file read).
+- `cargo check -q -p counterstrat-demoparser --bin spike_frame_dump` -> clean; `cargo build -q -p counterstrat-demoparser --release --bin spike_frame_dump` -> clean.
+- Rust reference walker release timing for the large demo: `spike_frame_dump walk` 0.526 s wall (user 0.194 s, sys 0.332 s); golden regeneration (both demos + fixtures) completes similarly quickly.
+- Demo substitution recorded: NaVi-vs-TheMongolz nuke was absent on this machine; human authorized `spirit-vs-falcons-m2-mirage.dem` (~454 MB, IEM Cologne Major 2026 Spirit vs Falcons map 2 mirage) as the large real demo. Large demo bytes are not committed.
+- Blood caveat: Blood 0.0.19 is pre-alpha with no back-compat before 1.0 and no published native speed comparison vs Rust; this is a functional frame-level port/parity check, not a performance conclusion (earlier task #46/next perf tasks cover that).
+
+### Repeatable commands
+
+```sh
+# Regenerate golden packet pairs + frame counts + Rust default-first-pass context (from repo root)
+cargo run -p counterstrat-demoparser --release --bin spike_frame_dump -- golden \
+  src/parser/test_demo.dem \
+  /home/mitchwadair/Downloads/iem-cologne-major-2026-spirit-vs-falcons-bo3-wEPPcZigNVs8eZdF9kjqcz/spirit-vs-falcons-m2-mirage.dem \
+  spike/golden/packets
+
+# Rust reference stats for any demo, and real FirstPassParser context
+cargo run -p counterstrat-demoparser --release --bin spike_frame_dump -- walk <demo.dem>
+cargo run -p counterstrat-demoparser --release --bin spike_frame_dump -- first-pass <demo.dem>
+
+# Blood verification
+cd spike/blood-parser
+blood test
+blood check
+blood lint
+
+# Blood walker on the large real demo (compares against golden large_mirage counts)
+SPIKE_LARGE_DEMO=/home/mitchwadair/Downloads/iem-cologne-major-2026-spirit-vs-falcons-bo3-wEPPcZigNVs8eZdF9kjqcz/spirit-vs-falcons-m2-mirage.dem blood test -k large
+```

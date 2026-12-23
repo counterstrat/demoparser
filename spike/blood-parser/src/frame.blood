@@ -1,0 +1,853 @@
+namespace blood_parser
+
+@derive(Show)
+pub enum FrameError {
+    ShortHeader
+    UnknownFile
+    Source1DemoError
+    UnknownDemoCmd { cmd: u32 }
+    BadProtobuf
+    BadSnappy
+    BadNetMessage { msg: str }
+    FramePayloadPastEof
+}
+
+@derive(std.Json)
+pub struct FrameCounts {
+    pub dem_stop: u64
+    pub dem_file_header: u64
+    pub dem_file_info: u64
+    pub dem_sync_tick: u64
+    pub dem_send_tables: u64
+    pub dem_class_info: u64
+    pub dem_string_tables: u64
+    pub dem_packet: u64
+    pub dem_signon_packet: u64
+    pub dem_console_cmd: u64
+    pub dem_custom_data: u64
+    pub dem_custom_data_callbacks: u64
+    pub dem_user_cmd: u64
+    pub dem_full_packet: u64
+    pub dem_save_game: u64
+    pub dem_spawn_groups: u64
+    pub dem_animation_data: u64
+    pub dem_animation_header: u64
+    pub dem_recovery: u64
+}
+
+@derive(std.Json)
+pub struct HeaderFields {
+    pub demo_file_stamp: str
+    pub patch_version: i64
+    pub server_name: str
+    pub client_name: str
+    pub map_name: str
+    pub game_directory: str
+    pub fullpackets_version: i64
+    pub addons: str
+    pub demo_version_name: str
+    pub demo_version_guid: str
+    pub build_num: i64
+    pub game: str
+    pub server_start_tick: i64
+}
+
+@derive(Copy, std.Json)
+pub struct FileInfoFields {
+    pub playback_ticks: i64
+    pub playback_frames: i64
+}
+
+@derive(Copy, std.Json)
+pub struct NetMessageCounts {
+    pub total: u64
+    pub total_bytes: u64
+    pub create_string_table: u64
+    pub update_string_table: u64
+    pub clear_all_string_tables: u64
+    pub packet_entities: u64
+    pub game_event_list: u64
+    pub other: u64
+}
+
+@derive(std.Json)
+pub struct StringTableCounts {
+    pub create_tables: u64
+    pub update_tables: u64
+    pub create_entries: u64
+    pub update_entries: u64
+    pub create_key_bytes: u64
+    pub create_value_bytes: u64
+    pub update_key_bytes: u64
+    pub update_value_bytes: u64
+    pub compressed_values: u64
+    pub compressed_value_raw_bytes: u64
+    pub compressed_value_decompressed_bytes: u64
+    pub compressed_create_string_data: u64
+    pub compressed_create_string_data_raw_bytes: u64
+    pub compressed_create_string_data_decompressed_bytes: u64
+    pub updates_unknown_table: u64
+    pub clears: u64
+}
+
+@derive(Copy, std.Json)
+pub struct DemoStringTablesCounts {
+    pub tables: u64
+    pub items: u64
+    pub clientside_items: u64
+    pub item_str_bytes: u64
+    pub item_data_bytes: u64
+    pub clientside_str_bytes: u64
+    pub clientside_data_bytes: u64
+}
+
+@derive(std.Json)
+pub struct WalkStats {
+    pub file_len: u64
+    pub header_u32_at_8: u64
+    pub header_u32_at_12: u64
+    pub end_ptr: u64
+    pub total_frames: u64
+    pub stopped_by_dem_stop: bool
+    pub frames: FrameCounts
+    pub header: HeaderFields
+    pub file_info: FileInfoFields
+    pub sendtables_data_len: u64
+    pub class_count: u64
+    pub net: NetMessageCounts
+    pub stringtables: StringTableCounts
+    pub dem_string_tables: DemoStringTablesCounts
+    pub fullpacket_string_table: DemoStringTablesCounts
+    pub fullpacket_packet_data_bytes: u64
+}
+
+fn empty_frames() -> FrameCounts {
+    FrameCounts {
+        dem_stop: 0, dem_file_header: 0, dem_file_info: 0, dem_sync_tick: 0,
+        dem_send_tables: 0, dem_class_info: 0, dem_string_tables: 0,
+        dem_packet: 0, dem_signon_packet: 0, dem_console_cmd: 0,
+        dem_custom_data: 0, dem_custom_data_callbacks: 0, dem_user_cmd: 0,
+        dem_full_packet: 0, dem_save_game: 0, dem_spawn_groups: 0,
+        dem_animation_data: 0, dem_animation_header: 0, dem_recovery: 0,
+    }
+}
+
+fn empty_header() -> HeaderFields {
+    HeaderFields {
+        demo_file_stamp: ""
+        patch_version: 0
+        server_name: ""
+        client_name: ""
+        map_name: ""
+        game_directory: ""
+        fullpackets_version: 0
+        addons: ""
+        demo_version_name: ""
+        demo_version_guid: ""
+        build_num: 0
+        game: ""
+        server_start_tick: 0
+    }
+}
+
+fn empty_file_info() -> FileInfoFields {
+    FileInfoFields { playback_ticks: 0, playback_frames: 0 }
+}
+
+fn empty_net() -> NetMessageCounts {
+    NetMessageCounts {
+        total: 0, total_bytes: 0, create_string_table: 0, update_string_table: 0,
+        clear_all_string_tables: 0, packet_entities: 0, game_event_list: 0, other: 0,
+    }
+}
+
+fn empty_stringtables() -> StringTableCounts {
+    StringTableCounts {
+        create_tables: 0, update_tables: 0, create_entries: 0, update_entries: 0,
+        create_key_bytes: 0, create_value_bytes: 0, update_key_bytes: 0, update_value_bytes: 0,
+        compressed_values: 0, compressed_value_raw_bytes: 0,
+        compressed_value_decompressed_bytes: 0, compressed_create_string_data: 0,
+        compressed_create_string_data_raw_bytes: 0,
+        compressed_create_string_data_decompressed_bytes: 0,
+        updates_unknown_table: 0, clears: 0,
+    }
+}
+
+fn empty_demo_string_tables() -> DemoStringTablesCounts {
+    DemoStringTablesCounts {
+        tables: 0, items: 0, clientside_items: 0, item_str_bytes: 0,
+        item_data_bytes: 0, clientside_str_bytes: 0, clientside_data_bytes: 0,
+    }
+}
+
+fn empty_walk_stats() -> WalkStats {
+    WalkStats {
+        file_len: 0, header_u32_at_8: 0, header_u32_at_12: 0, end_ptr: 0,
+        total_frames: 0, stopped_by_dem_stop: false, frames: empty_frames(),
+        header: empty_header(), file_info: empty_file_info(), sendtables_data_len: 0,
+        class_count: 0, net: empty_net(), stringtables: empty_stringtables(),
+        dem_string_tables: empty_demo_string_tables(),
+        fullpacket_string_table: empty_demo_string_tables(),
+        fullpacket_packet_data_bytes: 0,
+    }
+}
+
+@derive(Copy)
+struct TableMeta {
+    user_data_fixed: bool
+    user_data_size_bits: u32
+    flags: i32
+    var_bit_counts: bool
+}
+
+@derive(Copy)
+struct ByteRange {
+    start: u64
+    len: u64
+}
+
+@derive(Copy)
+struct ProtoField {
+    field: u32
+    wire: u32
+    varint: u64
+    start: u64
+    len: u64
+}
+
+fn bytes_equal_range(d: [u8], at: u64, magic: [u8]) -> bool {
+    if at + magic.len() > d.len() {
+        return false
+    }
+    for i in 0..magic.len() {
+        if d[at + i] != magic[i] {
+            return false
+        }
+    }
+    true
+}
+
+pub fn outer_header_len(bytes: [u8]) -> u64 fails { FrameError } {
+    if bytes.len() < 16 {
+        fail .ShortHeader
+    }
+    if bytes_equal_range(bytes, 0, b"PBDEMS2\0") {
+        return 16
+    }
+    if bytes_equal_range(bytes, 0, b"HL2DEMO\0") {
+        fail .Source1DemoError
+    }
+    fail .UnknownFile
+}
+
+fn read_u32_le(d: [u8], at: u64) -> u32 {
+    let b0 = d[at].to_u32()
+    let b1 = d[at + 1].to_u32()
+    let b2 = d[at + 2].to_u32()
+    let b3 = d[at + 3].to_u32()
+    b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+}
+
+fn decompress_snappy(src: [u8], max_out: u64) -> Vec<u8> fails { FrameError } {
+    try { snappy.decompress(src, max_out)? } catch { _e => fail .BadSnappy }
+}
+
+fn decompress_snappy_into(src: [u8], mut out: Vec<u8>) -> u64 fails { FrameError } {
+    try { snappy.decompress_into(src, snappy.DEFAULT_MAX_OUT, mut out)? } catch { _e => fail .BadSnappy }
+}
+
+fn mul8_u32(v: u32) -> u32 {
+    v.wrapping_mul(8)
+}
+
+fn pb_read_varint(bytes: [u8], mut pos: u64) -> u64 fails { FrameError } {
+    loop (result: u64 = 0, i: u64 = 0) {
+        if i >= 10 {
+            fail .BadProtobuf
+        }
+        if pos >= bytes.len() {
+            fail .BadProtobuf
+        }
+        let b = bytes[pos].to_u64()
+        pos += 1
+        let next = result | ((b & 0x7f) << (7 * i))
+        if b & 0x80 == 0 {
+            break next
+        }
+        continue(next, i + 1)
+    }
+}
+
+fn pb_next(bytes: [u8], mut pos: u64) -> ProtoField fails { FrameError } {
+    let tag = pb_read_varint(bytes, mut pos)?
+    let field = (tag >> 3).to_u32()
+    let wire = (tag & 7).to_u32()
+    if wire == 0 {
+        let v = pb_read_varint(bytes, mut pos)?
+        ProtoField { field, wire, varint: v, start: 0, len: 0 }
+    } else if wire == 1 {
+        if pos > bytes.len() || bytes.len() - pos < 8 {
+            fail .BadProtobuf
+        }
+        let start = pos
+        pos += 8
+        ProtoField { field, wire, varint: 0, start, len: 8 }
+    } else if wire == 2 {
+        let len = pb_read_varint(bytes, mut pos)?
+        if pos > bytes.len() || len > bytes.len() - pos {
+            fail .BadProtobuf
+        }
+        let start = pos
+        pos += len
+        ProtoField { field, wire, varint: 0, start, len }
+    } else if wire == 5 {
+        if pos > bytes.len() || bytes.len() - pos < 4 {
+            fail .BadProtobuf
+        }
+        let start = pos
+        pos += 4
+        ProtoField { field, wire, varint: 0, start, len: 4 }
+    } else {
+        fail .BadProtobuf
+    }
+}
+
+fn require_wire(f: ProtoField, wire: u32) fails { FrameError } {
+    if f.wire != wire {
+        fail .BadProtobuf
+    }
+}
+
+fn parse_file_header(bytes: [u8], mut out: HeaderFields) fails { FrameError } {
+    let pos: u64 = 0
+    while pos < bytes.len() {
+        let f = pb_next(bytes, mut pos)?
+        if f.field == 1 {
+            require_wire(f, 2)?
+            out.demo_file_stamp = std.text.from_utf8_lossy(bytes[f.start..f.start + f.len])
+        } else if f.field == 2 {
+            require_wire(f, 0)?
+            out.patch_version = f.varint.to_u32().to_i32().to_i64()
+        } else if f.field == 3 {
+            require_wire(f, 2)?
+            out.server_name = std.text.from_utf8_lossy(bytes[f.start..f.start + f.len])
+        } else if f.field == 4 {
+            require_wire(f, 2)?
+            out.client_name = std.text.from_utf8_lossy(bytes[f.start..f.start + f.len])
+        } else if f.field == 5 {
+            require_wire(f, 2)?
+            out.map_name = std.text.from_utf8_lossy(bytes[f.start..f.start + f.len])
+        } else if f.field == 6 {
+            require_wire(f, 2)?
+            out.game_directory = std.text.from_utf8_lossy(bytes[f.start..f.start + f.len])
+        } else if f.field == 7 {
+            require_wire(f, 0)?
+            out.fullpackets_version = f.varint.to_u32().to_i32().to_i64()
+        } else if f.field == 8 || f.field == 9 {
+            require_wire(f, 0)?
+        } else if f.field == 10 {
+            require_wire(f, 2)?
+            out.addons = std.text.from_utf8_lossy(bytes[f.start..f.start + f.len])
+        } else if f.field == 11 {
+            require_wire(f, 2)?
+            out.demo_version_name = std.text.from_utf8_lossy(bytes[f.start..f.start + f.len])
+        } else if f.field == 12 {
+            require_wire(f, 2)?
+            out.demo_version_guid = std.text.from_utf8_lossy(bytes[f.start..f.start + f.len])
+        } else if f.field == 13 {
+            require_wire(f, 0)?
+            out.build_num = f.varint.to_u32().to_i32().to_i64()
+        } else if f.field == 14 {
+            require_wire(f, 2)?
+            out.game = std.text.from_utf8_lossy(bytes[f.start..f.start + f.len])
+        } else if f.field == 15 {
+            require_wire(f, 0)?
+            out.server_start_tick = f.varint.to_u32().to_i32().to_i64()
+        }
+    }
+}
+
+fn parse_file_info(bytes: [u8], mut out: FileInfoFields) fails { FrameError } {
+    let pos: u64 = 0
+    while pos < bytes.len() {
+        let f = pb_next(bytes, mut pos)?
+        if f.field == 1 {
+            require_wire(f, 5)?
+        } else if f.field == 2 {
+            require_wire(f, 0)?
+            out.playback_ticks = f.varint.to_u32().to_i32().to_i64()
+        } else if f.field == 3 {
+            require_wire(f, 0)?
+            out.playback_frames = f.varint.to_u32().to_i32().to_i64()
+        }
+    }
+}
+
+fn parse_sendtables(bytes: [u8]) -> u64 fails { FrameError } {
+    let pos: u64 = 0
+    let total: u64 = 0
+    while pos < bytes.len() {
+        let f = pb_next(bytes, mut pos)?
+        if f.field == 1 {
+            require_wire(f, 2)?
+            total += f.len
+        }
+    }
+    total
+}
+
+fn parse_class_info(bytes: [u8]) -> u64 fails { FrameError } {
+    let pos: u64 = 0
+    let count: u64 = 0
+    while pos < bytes.len() {
+        let f = pb_next(bytes, mut pos)?
+        if f.field == 1 {
+            require_wire(f, 2)?
+            let inner = bytes[f.start..f.start + f.len]
+            let ipos: u64 = 0
+            while ipos < inner.len() {
+                let inf = pb_next(inner, mut ipos)?
+                if inf.field == 1 {
+                    require_wire(inf, 0)?
+                } else if inf.field == 2 || inf.field == 3 {
+                    require_wire(inf, 2)?
+                }
+            }
+            count += 1
+        }
+    }
+    count
+}
+
+fn parse_items_t(bytes: [u8], mut out: DemoStringTablesCounts, clientside: bool) fails { FrameError } {
+    let pos: u64 = 0
+    while pos < bytes.len() {
+        let f = pb_next(bytes, mut pos)?
+        if f.field == 1 {
+            require_wire(f, 2)?
+            if clientside {
+                out.clientside_str_bytes += f.len
+            } else {
+                out.item_str_bytes += f.len
+            }
+        } else if f.field == 2 {
+            require_wire(f, 2)?
+            if clientside {
+                out.clientside_data_bytes += f.len
+            } else {
+                out.item_data_bytes += f.len
+            }
+        }
+    }
+}
+
+fn parse_table_t(bytes: [u8], mut out: DemoStringTablesCounts) fails { FrameError } {
+    out.tables += 1
+    let pos: u64 = 0
+    while pos < bytes.len() {
+        let f = pb_next(bytes, mut pos)?
+        if f.field == 1 {
+            require_wire(f, 2)?
+        } else if f.field == 2 {
+            require_wire(f, 2)?
+            parse_items_t(bytes[f.start..f.start + f.len], mut out, false)?
+            out.items += 1
+        } else if f.field == 3 {
+            require_wire(f, 2)?
+            parse_items_t(bytes[f.start..f.start + f.len], mut out, true)?
+            out.clientside_items += 1
+        } else if f.field == 4 {
+            require_wire(f, 0)?
+        }
+    }
+}
+
+fn parse_demo_string_tables(bytes: [u8], mut out: DemoStringTablesCounts) fails { FrameError } {
+    let pos: u64 = 0
+    while pos < bytes.len() {
+        let f = pb_next(bytes, mut pos)?
+        if f.field == 1 {
+            require_wire(f, 2)?
+            parse_table_t(bytes[f.start..f.start + f.len], mut out)?
+        }
+    }
+}
+
+fn parse_packet_data_range(bytes: [u8]) -> ByteRange fails { FrameError } {
+    let pos: u64 = 0
+    let range = ByteRange { start: 0, len: 0 }
+    while pos < bytes.len() {
+        let f = pb_next(bytes, mut pos)?
+        if f.field == 3 {
+            require_wire(f, 2)?
+            range.start = f.start
+            range.len = f.len
+        }
+    }
+    range
+}
+
+fn parse_full_packet(bytes: [u8], mut stats: WalkStats) fails { FrameError } {
+    let pos: u64 = 0
+    while pos < bytes.len() {
+        let f = pb_next(bytes, mut pos)?
+        if f.field == 1 {
+            require_wire(f, 2)?
+            parse_demo_string_tables(bytes[f.start..f.start + f.len], mut stats.fullpacket_string_table)?
+        } else if f.field == 2 {
+            require_wire(f, 2)?
+            let inner = bytes[f.start..f.start + f.len]
+            let range = parse_packet_data_range(inner)?
+            stats.fullpacket_packet_data_bytes += range.len
+        }
+    }
+}
+
+fn read_string_len(mut r: Bitreader) -> u64 {
+    loop (len: u64 = 0) {
+        let c = r.read_nbits(8)
+        if c == 0 {
+            break len
+        }
+        continue(len + 1)
+    }
+}
+
+fn parse_stringtable_entries(
+    data: [u8],
+    n_updates: i32,
+    meta: TableMeta,
+    is_create: bool,
+    mut stats: WalkStats,
+) fails { FrameError, DemoParserError } {
+    let r = Bitreader.new(data)
+    let keys: Vec<u64> = Vec.new<u64>()
+    if n_updates > 0 {
+        if n_updates.to_u64() > r.bits_remaining() {
+            let n = n_updates.to_u64()
+            let bits = r.bits_remaining()
+            let msg = "stringtable n_updates $n exceeds payload bits $bits"
+            fail .BadNetMessage { msg }
+        }
+        for _ in 0..n_updates.to_u64() {
+            let value_len: u64 = 0
+            if !r.read_boolean() {
+                let _ = r.read_varint()
+            }
+            if r.read_boolean() {
+                let history = r.read_boolean()
+                let key_len: u64 = if history {
+                    let position = r.read_nbits(5).to_u64()
+                    let length = r.read_nbits(5).to_u64()
+                    if position >= keys.len() {
+                        read_string_len(mut r)
+                    } else {
+                        let s_len = keys[position]
+                        let prefix_len = if length > s_len { s_len } else { length }
+                        prefix_len + read_string_len(mut r)
+                    }
+                } else {
+                    read_string_len(mut r)
+                }
+                if keys.len() >= 32 {
+                    keys.drop_front(1)
+                }
+                keys.push(key_len)
+                if r.read_boolean() {
+                    let is_compressed = false
+                    let bits: u32 = if meta.user_data_fixed {
+                        meta.user_data_size_bits
+                    } else {
+                        if (meta.flags & 1) != 0 {
+                            is_compressed = r.read_boolean()
+                        }
+                        if meta.var_bit_counts {
+                            mul8_u32(r.read_u_bit_var())
+                        } else {
+                            mul8_u32(r.read_nbits(17))
+                        }
+                    }
+                    let value = r.read_n_bytes((bits / 8).to_u64())?
+                    if is_compressed {
+                        let decompressed = decompress_snappy(value.view_of(), snappy.DEFAULT_MAX_OUT)?
+                        stats.stringtables.compressed_values += 1
+                        stats.stringtables.compressed_value_raw_bytes += value.len()
+                        stats.stringtables.compressed_value_decompressed_bytes += decompressed.len()
+                        value_len = decompressed.len()
+                    } else {
+                        value_len = value.len()
+                    }
+                }
+                if is_create {
+                    stats.stringtables.create_key_bytes += key_len
+                    stats.stringtables.create_value_bytes += value_len
+                } else {
+                    stats.stringtables.update_key_bytes += key_len
+                    stats.stringtables.update_value_bytes += value_len
+                }
+            }
+            if is_create {
+                stats.stringtables.create_entries += 1
+            } else {
+                stats.stringtables.update_entries += 1
+            }
+        }
+    }
+}
+
+fn parse_create_stringtable(
+    bytes: [u8],
+    mut stats: WalkStats,
+    mut tables: Vec<TableMeta>,
+) fails { FrameError, DemoParserError } {
+    let pos: u64 = 0
+    let num_entries: i32 = 0
+    let user_data_fixed = false
+    let user_data_size: i32 = 0
+    let flags: i32 = 0
+    let string_data = ByteRange { start: 0, len: 0 }
+    let data_compressed = false
+    let varint_bitcounts = false
+    while pos < bytes.len() {
+        let f = pb_next(bytes, mut pos)?
+        if f.field == 1 {
+            require_wire(f, 2)?
+        } else if f.field == 2 {
+            require_wire(f, 0)?
+            num_entries = f.varint.to_u32().to_i32()
+        } else if f.field == 3 {
+            require_wire(f, 0)?
+            user_data_fixed = f.varint != 0
+        } else if f.field == 4 {
+            require_wire(f, 0)?
+            user_data_size = f.varint.to_u32().to_i32()
+        } else if f.field == 5 {
+            require_wire(f, 0)?
+        } else if f.field == 6 {
+            require_wire(f, 0)?
+            flags = f.varint.to_u32().to_i32()
+        } else if f.field == 7 {
+            require_wire(f, 2)?
+            string_data.start = f.start
+            string_data.len = f.len
+        } else if f.field == 9 {
+            require_wire(f, 0)?
+            data_compressed = f.varint != 0
+        } else if f.field == 10 {
+            require_wire(f, 0)?
+            varint_bitcounts = f.varint != 0
+        }
+    }
+    stats.stringtables.create_tables += 1
+    let meta = TableMeta {
+        user_data_fixed
+        user_data_size_bits: user_data_size.to_u32()
+        flags
+        var_bit_counts: varint_bitcounts
+    }
+    let raw = bytes[string_data.start..string_data.start + string_data.len]
+    if data_compressed {
+        let decompressed = decompress_snappy(raw, snappy.DEFAULT_MAX_OUT)?
+        stats.stringtables.compressed_create_string_data += 1
+        stats.stringtables.compressed_create_string_data_raw_bytes += raw.len()
+        stats.stringtables.compressed_create_string_data_decompressed_bytes += decompressed.len()
+        parse_stringtable_entries(decompressed.view_of(), num_entries, meta, true, mut stats)?
+    } else {
+        parse_stringtable_entries(raw, num_entries, meta, true, mut stats)?
+    }
+    tables.push(meta)
+}
+
+fn parse_update_stringtable(
+    bytes: [u8],
+    mut stats: WalkStats,
+    tables: Vec<TableMeta>,
+) fails { FrameError, DemoParserError } {
+    let pos: u64 = 0
+    let table_id: i32 = 0
+    let num_changed_entries: i32 = 0
+    let string_data = ByteRange { start: 0, len: 0 }
+    while pos < bytes.len() {
+        let f = pb_next(bytes, mut pos)?
+        if f.field == 1 {
+            require_wire(f, 0)?
+            table_id = f.varint.to_u32().to_i32()
+        } else if f.field == 2 {
+            require_wire(f, 0)?
+            num_changed_entries = f.varint.to_u32().to_i32()
+        } else if f.field == 3 {
+            require_wire(f, 2)?
+            string_data.start = f.start
+            string_data.len = f.len
+        }
+    }
+    stats.stringtables.update_tables += 1
+    if table_id < 0 || table_id.to_u64() >= tables.len() {
+        stats.stringtables.updates_unknown_table += 1
+        return
+    }
+    let meta = tables[table_id.to_u64()]
+    let raw = bytes[string_data.start..string_data.start + string_data.len]
+    parse_stringtable_entries(raw, num_changed_entries, meta, false, mut stats)?
+}
+
+fn skip_n_bytes(mut r: Bitreader, n: u64) fails { FrameError } {
+    let remaining = r.bits_remaining()
+    if n > std.u64.MAX / 8 {
+        fail .BadNetMessage { msg: "net message size overflow" }
+    }
+    let bits = n * 8
+    if bits > remaining {
+        let left = remaining / 8
+        let msg = "net message skip past end: bytes left ${left}, requested $n"
+        fail .BadNetMessage { msg }
+    }
+    if bits > std.u32.MAX.to_u64() {
+        fail .BadNetMessage { msg: "net message too large to skip" }
+    }
+    r.skip(bits.to_u32())
+}
+
+fn walk_packet(
+    payload: [u8],
+    mut stats: WalkStats,
+    mut tables: Vec<TableMeta>,
+) fails { FrameError, DemoParserError } {
+    let range = parse_packet_data_range(payload)?
+    let data = payload[range.start..range.start + range.len]
+    let r = Bitreader.new(data)
+    while r.bits_remaining() > 8 {
+        let msg_type = r.read_u_bit_var()
+        let size = r.read_varint()
+        stats.net.total += 1
+        stats.net.total_bytes += size.to_u64()
+        if msg_type == 44 {
+            let msg_bytes = r.read_n_bytes(size.to_u64())?
+            stats.net.create_string_table += 1
+            parse_create_stringtable(msg_bytes.view_of(), mut stats, mut tables)?
+        } else if msg_type == 45 {
+            let msg_bytes = r.read_n_bytes(size.to_u64())?
+            stats.net.update_string_table += 1
+            parse_update_stringtable(msg_bytes.view_of(), mut stats, tables)?
+        } else {
+            skip_n_bytes(mut r, size.to_u64())?
+            if msg_type == 51 {
+                stats.net.clear_all_string_tables += 1
+                stats.stringtables.clears += 1
+                tables.clear()
+            } else if msg_type == 55 {
+                stats.net.packet_entities += 1
+            } else if msg_type == 205 {
+                stats.net.game_event_list += 1
+            } else {
+                stats.net.other += 1
+            }
+        }
+    }
+}
+
+fn read_outer_header_varint(bytes: [u8], mut ptr: u64) -> Option<u32> fails { DemoParserError } {
+    let out: Option<u32> = try {
+        .Some(read_varint(bytes, mut ptr)?)
+    } catch {
+        DemoParserError.OutOfBytesError => .None
+        e => fail e
+    }
+    out
+}
+
+pub fn walk_demo_bytes(bytes: [u8]) -> WalkStats fails { FrameError, DemoParserError } {
+    let header_len = outer_header_len(bytes)?
+    let stats = empty_walk_stats()
+    stats.file_len = bytes.len()
+    stats.header_u32_at_8 = read_u32_le(bytes, 8).to_u64()
+    stats.header_u32_at_12 = read_u32_le(bytes, 12).to_u64()
+    let ptr: u64 = header_len
+    let tables: Vec<TableMeta> = Vec.new<TableMeta>()
+    let decomp_buf: Vec<u8> = Vec.new<u8>()
+    while ptr + 3 <= bytes.len() {
+        let cmd_opt = read_outer_header_varint(bytes, mut ptr)?
+        let .Some(cmd) = cmd_opt else { break }
+        let tick_opt = read_outer_header_varint(bytes, mut ptr)?
+        if tick_opt is .None { break }
+        let size_opt = read_outer_header_varint(bytes, mut ptr)?
+        let .Some(size) = size_opt else { break }
+        let msg_type = cmd & 0xffff_ffbfu32
+        let is_compressed = (cmd & 64u32) == 64u32
+        if msg_type > 18u32 {
+            fail .UnknownDemoCmd { cmd: msg_type }
+        }
+        stats.total_frames += 1
+        if msg_type == 0 { stats.frames.dem_stop += 1 }
+        else if msg_type == 1 { stats.frames.dem_file_header += 1 }
+        else if msg_type == 2 { stats.frames.dem_file_info += 1 }
+        else if msg_type == 3 { stats.frames.dem_sync_tick += 1 }
+        else if msg_type == 4 { stats.frames.dem_send_tables += 1 }
+        else if msg_type == 5 { stats.frames.dem_class_info += 1 }
+        else if msg_type == 6 { stats.frames.dem_string_tables += 1 }
+        else if msg_type == 7 { stats.frames.dem_packet += 1 }
+        else if msg_type == 8 { stats.frames.dem_signon_packet += 1 }
+        else if msg_type == 9 { stats.frames.dem_console_cmd += 1 }
+        else if msg_type == 10 { stats.frames.dem_custom_data += 1 }
+        else if msg_type == 11 { stats.frames.dem_custom_data_callbacks += 1 }
+        else if msg_type == 12 { stats.frames.dem_user_cmd += 1 }
+        else if msg_type == 13 { stats.frames.dem_full_packet += 1 }
+        else if msg_type == 14 { stats.frames.dem_save_game += 1 }
+        else if msg_type == 15 { stats.frames.dem_spawn_groups += 1 }
+        else if msg_type == 16 { stats.frames.dem_animation_data += 1 }
+        else if msg_type == 17 { stats.frames.dem_animation_header += 1 }
+        else if msg_type == 18 { stats.frames.dem_recovery += 1 }
+        let size64 = size.to_u64()
+        if size64 > bytes.len() - ptr {
+            fail .FramePayloadPastEof
+        }
+        let payload_start = ptr
+        let payload_end = ptr + size64
+        ptr = payload_end
+        if msg_type == 0 {
+            stats.stopped_by_dem_stop = true
+            break
+        }
+        if msg_type != 12 && msg_type != 16 {
+            let raw = bytes[payload_start..payload_end]
+            if is_compressed {
+                decomp_buf.clear()
+                let written = decompress_snappy_into(raw, mut decomp_buf)?
+                let payload = decomp_buf.view_of()[0..written]
+                if msg_type == 1 {
+                    parse_file_header(payload, mut stats.header)?
+                } else if msg_type == 2 {
+                    parse_file_info(payload, mut stats.file_info)?
+                } else if msg_type == 4 {
+                    stats.sendtables_data_len += parse_sendtables(payload)?
+                } else if msg_type == 5 {
+                    stats.class_count += parse_class_info(payload)?
+                } else if msg_type == 6 {
+                    parse_demo_string_tables(payload, mut stats.dem_string_tables)?
+                } else if msg_type == 7 || msg_type == 8 {
+                    walk_packet(payload, mut stats, mut tables)?
+                } else if msg_type == 13 {
+                    parse_full_packet(payload, mut stats)?
+                }
+            } else {
+                if msg_type == 1 {
+                    parse_file_header(raw, mut stats.header)?
+                } else if msg_type == 2 {
+                    parse_file_info(raw, mut stats.file_info)?
+                } else if msg_type == 4 {
+                    stats.sendtables_data_len += parse_sendtables(raw)?
+                } else if msg_type == 5 {
+                    stats.class_count += parse_class_info(raw)?
+                } else if msg_type == 6 {
+                    parse_demo_string_tables(raw, mut stats.dem_string_tables)?
+                } else if msg_type == 7 || msg_type == 8 {
+                    walk_packet(raw, mut stats, mut tables)?
+                } else if msg_type == 13 {
+                    parse_full_packet(raw, mut stats)?
+                }
+            }
+        }
+    }
+    stats.end_ptr = ptr
+    stats
+}
