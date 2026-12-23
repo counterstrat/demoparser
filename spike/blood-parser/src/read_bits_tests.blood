@@ -57,6 +57,7 @@ fn error_name(e: DemoParserError) -> str {
         .OutOfBytesError => "OutOfBytesError"
         .MalformedMessage => "MalformedMessage"
         .FailedByteRead { .. } => "FailedByteRead"
+        _ => "Other"
     }
 }
 
@@ -364,4 +365,63 @@ test "property: truncated varint inputs fail, five-byte continuation quirk succe
         assert !out.1
         assert ptr == k
     }
+}
+
+test "read_fixed64_le matches byte reader at all alignments" {
+    let bytes: [u8; 12] = [0x53u8, 0xc8u8, 0x91u8, 0xf2u8, 0x77u8, 0x04u8, 0xa5u8, 0x32u8, 0xe9u8, 0x88u8, 0x20u8, 0x3au8]
+    for len in 0u64..=12u64 {
+        for offset in 0u32..8u32 {
+            if len == 0u64 && offset != 0u32 {
+                continue
+            }
+            let data: [u8] = bytes[0u64..len]
+            let decoded = Bitreader.new(data)
+            let reference = Bitreader.new(data)
+            let _ = decoded.read_nbits(offset)
+            let _ = reference.read_nbits(offset)
+            let got: Option<u64> = try { Option.Some(decoded.read_fixed64_le()?) } catch { DemoParserError.MalformedMessage => Option.None, e => fail e }
+            let want: Option<Vec<u8>> = try { Option.Some(reference.read_n_bytes(8u64)?) } catch { DemoParserError.FailedByteRead { .. } => Option.None, e => fail e }
+            if got is .Some(v) && want is .Some(expected_bytes) {
+                assert v == std.bytes.load_u64_le(expected_bytes.view_of(), 0u64)
+            } else if got is .None && want is .None {
+                assert true
+            } else {
+                assert false
+            }
+            assert decoded.bits_remaining() == reference.bits_remaining()
+            if reference.bits_remaining() > 0u64 {
+                assert decoded.read_nbits(1u32) == reference.read_nbits(1u32)
+            }
+        }
+    }
+}
+
+test "read_n_bytes_into fails FailedByteRead without mutating buffer or cursor" {
+    let data: [u8; 2] = [1u8, 2u8]
+    let r = Bitreader.new(data)
+    let out: Vec<u8> = Vec.with_capacity(8u64)
+    out.push(9u8)
+    let pos0: u64 = r.bit_pos()
+    let rem0: u64 = r.bits_remaining()
+    let code: u64 = try {
+        r.read_n_bytes_into(mut out, 3u64)?
+        0u64
+    } catch {
+        DemoParserError.FailedByteRead { .. } => 1u64
+        e => fail e
+    }
+    assert code == 1u64
+    assert out.len() == 1u64 && out[0] == 9u8
+    assert r.bit_pos() == pos0
+    assert r.bits_remaining() == rem0
+    let ok: bool = try {
+        r.read_n_bytes_into(mut out, 2u64)?
+        true
+    } catch {
+        DemoParserError.FailedByteRead { .. } => false
+        e => fail e
+    }
+    assert ok
+    assert out.len() == 2u64 && out[0] == 1u8 && out[1] == 2u8
+    assert r.bits_remaining() == 0u64
 }

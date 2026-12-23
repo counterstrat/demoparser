@@ -1,0 +1,213 @@
+namespace blood_parser
+
+const NAME_NONE: u32 = 0xffff_ffffu32
+
+@derive(Copy)
+struct PlayerLastState {
+    present: bool
+    steamid: u64
+    flags: u8
+    name_code: u32
+    x_bits: u32
+    y_bits: u32
+    z_bits: u32
+    health: i32
+}
+
+pub struct EntitySparseStream {
+    ticks: arrow.UInt32Builder
+    steamids: arrow.UInt64Builder
+    name_codes: arrow.UInt32Builder
+    xs: arrow.Float32Builder
+    ys: arrow.Float32Builder
+    zs: arrow.Float32Builder
+    healths: arrow.Int32Builder
+    names: Vec<str>
+    last: Vec<PlayerLastState>
+    rows: u64
+    skipped: u64
+}
+
+pub fn EntitySparseStream.new() -> EntitySparseStream {
+    EntitySparseStream {
+        ticks: arrow.UInt32Builder.with_capacity(0u64)
+        steamids: arrow.UInt64Builder.with_capacity(0u64)
+        name_codes: arrow.UInt32Builder.with_capacity(0u64)
+        xs: arrow.Float32Builder.with_capacity(0u64)
+        ys: arrow.Float32Builder.with_capacity(0u64)
+        zs: arrow.Float32Builder.with_capacity(0u64)
+        healths: arrow.Int32Builder.new()
+        names: []
+        last: []
+        rows: 0u64
+        skipped: 0u64
+    }
+}
+
+pub fn EntitySparseStream.len(s: EntitySparseStream) -> u64 {
+    s.rows
+}
+
+pub fn EntitySparseStream.skipped(s: EntitySparseStream) -> u64 {
+    s.skipped
+}
+
+pub fn EntitySparseStream.name_count(s: EntitySparseStream) -> u64 {
+    s.names.len()
+}
+
+priv fn intern_name(mut names: Vec<str>, name: str) -> u32 {
+    for i in 0u64..names.len() {
+        if names[i] == name {
+            return i.to_u32()
+        }
+    }
+    let code: u32 = names.len().to_u32()
+    names.push(name.clone())
+    code
+}
+
+pub fn EntitySparseStream.emit_row(
+    mut s: EntitySparseStream,
+    tick: u32,
+    steamid: u64,
+    name: Option<str>,
+    x: Option<f32>,
+    y: Option<f32>,
+    z: Option<f32>,
+    health: Option<i32>
+) {
+    let name_code: u32 = if name is .Some(nm) { intern_name(mut s.names, nm) } else { NAME_NONE }
+    let flags: u8 = 0u8
+    if name is .Some(_) {
+        flags |= 1u8
+    }
+    let x_bits: u32 = if x is .Some(v) {
+        flags |= 2u8
+        v.to_bits()
+    } else {
+        0u32
+    }
+    let y_bits: u32 = if y is .Some(v) {
+        flags |= 4u8
+        v.to_bits()
+    } else {
+        0u32
+    }
+    let z_bits: u32 = if z is .Some(v) {
+        flags |= 8u8
+        v.to_bits()
+    } else {
+        0u32
+    }
+    let h_val: i32 = if health is .Some(v) {
+        flags |= 16u8
+        v
+    } else {
+        0i32
+    }
+    let found: i64 = -1i64
+    // Dedupe keys on steamid only: concurrent steamid-0 players share one state; use (steamid, pawn entity id) in sinks (see results.md).
+    for i in 0u64..s.last.len() {
+        let st = s.last[i]
+        if st.steamid == steamid {
+            found = i.to_i64()
+            if st.flags == flags && st.name_code == name_code && st.x_bits == x_bits && st.y_bits == y_bits && st.z_bits == z_bits && st.health == h_val {
+                s.skipped += 1u64
+                return
+            }
+        }
+    }
+    s.ticks.append(tick)
+    s.steamids.append(steamid)
+    if name is .Some(_) {
+        s.name_codes.append(name_code)
+    } else {
+        s.name_codes.append_null()
+    }
+    if x is .Some(v) {
+        s.xs.append(v)
+    } else {
+        s.xs.append_null()
+    }
+    if y is .Some(v) {
+        s.ys.append(v)
+    } else {
+        s.ys.append_null()
+    }
+    if z is .Some(v) {
+        s.zs.append(v)
+    } else {
+        s.zs.append_null()
+    }
+    if health is .Some(v) {
+        s.healths.append(v)
+    } else {
+        s.healths.append_null()
+    }
+    s.rows += 1u64
+    if found >= 0i64 {
+        let idx: u64 = found.to_u64()
+        s.last[idx].flags = flags
+        s.last[idx].name_code = name_code
+        s.last[idx].x_bits = x_bits
+        s.last[idx].y_bits = y_bits
+        s.last[idx].z_bits = z_bits
+        s.last[idx].health = h_val
+    } else {
+        s.last.push(PlayerLastState {
+            present: true
+            steamid
+            flags
+            name_code
+            x_bits
+            y_bits
+            z_bits
+            health: h_val
+        })
+    }
+}
+
+pub fn EntitySparseStream.into_batch(move s: EntitySparseStream) -> arrow.RecordBatch fails { arrow.Error } {
+    let name_values: arrow.Array = arrow.Array.from_strs(s.names.view_of())?
+    let codes_arr: arrow.Array = s.name_codes.finish()
+    let keys: arrow.PrimitiveArray = match codes_arr {
+        .Primitive(p) => move p
+        _ => fail arrow.Error.TypeMismatch
+    }
+    let dict_arr: arrow.Array = arrow.Array.Dictionary(arrow.DictionaryArray.from_parts(
+        arrow.DictKeyType.UInt32,
+        false,
+        move keys,
+        move name_values,
+    )?)
+    let ticks_arr: arrow.Array = s.ticks.finish()
+    let steamids_arr: arrow.Array = s.steamids.finish()
+    let x_arr: arrow.Array = s.xs.finish()
+    let y_arr: arrow.Array = s.ys.finish()
+    let z_arr: arrow.Array = s.zs.finish()
+    let h_arr: arrow.Array = s.healths.finish()
+    let dict_type: arrow.DataType = arrow.DataType.Dictionary {
+        key_type: arrow.DictKeyType.UInt32
+        value_type: Box.new(arrow.DataType.Utf8)
+        ordered: false
+    }
+    let schema: arrow.Schema = arrow.Schema.new([
+        arrow.Field.new("tick", arrow.DataType.UInt32, false),
+        arrow.Field.new("steamid", arrow.DataType.UInt64, false),
+        arrow.Field.new_dict("name", move dict_type, true, 1i64),
+        arrow.Field.new("X", arrow.DataType.Float32, true),
+        arrow.Field.new("Y", arrow.DataType.Float32, true),
+        arrow.Field.new("Z", arrow.DataType.Float32, true),
+        arrow.Field.new("health", arrow.DataType.Int32, true),
+    ])
+    arrow.RecordBatch.new(move schema, [
+        move ticks_arr,
+        move steamids_arr,
+        move dict_arr,
+        move x_arr,
+        move y_arr,
+        move z_arr,
+        move h_arr,
+    ])?
+}

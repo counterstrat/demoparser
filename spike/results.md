@@ -428,3 +428,119 @@ Other:
 ### Gate 4 call
 
 **Raw `proto.gen` on untouched Valve protos still fails** (verbatim failures above: proto3-only, `extend`, `extensions` ranges, nonzero-first enums, `required`), so raw generator replacement of prost is not possible without normalization. **With the committed Blood normalization pipeline**, `bproto` generates the spike's protos from the normalized descriptor set with `bproto check` clean, and all 61 differential fixtures (including real `test_demo.dem` captures, edge/presence cases, and the unpacked repeated-scalar re-encode fixture) pass field-for-field against prost using the generated codecs. The full `PROTO_NAMES` set + transitive imports also normalizes, generates 16 files, and passes `blood check` in a scratch package. Gate 4 is therefore **pass via normalization pipeline**, with the limitations above: external `protoc` is still needed to parse proto2, descriptor `proto3_optional` is emitted without synthetic oneofs, extension/custom-option/default metadata is dropped, `ZzDummyZero` is an extra enum variant / enum default for nonzero-first enums, `service`/`edition` descriptor fields pass through untested, and only spike messages have differential decode fixtures.
+
+## Task #49: restricted entity delta decode (`sendtables`, `baselines`, `entities`, `arrow_out`)
+
+Date: 2026-12-23 (initial pass + review follow-up revision). Blood is pre-alpha with no back-compat before 1.0 and no published native speed numbers vs Rust; timings below are one-session host measurements with the same caveat as earlier tasks.
+
+### Files and layout
+
+- `spike/blood-parser/src/sendtables.blood` — flattened sendtable model for the restricted path: `DecoderKind`, `QuantizedFloat` (exact `new`/flags/multipliers/`decode`/`skip` port), field type/category parsing, decoder selection/overrides (`fixed8`, `qangle_precise`, `m_Pred*`/`m_GameModeRules` overrides), serializer arena (`Serializers.from_flattened`), and needed-path metadata (`NeededClass`, `PathBound`, `NeededEntry` for `X/Y/Z/health` + player metadata). Only the four props and the metadata fields needed for player rows are marked needed; other classes have no needed paths and jump by the serialized offset.
+- `spike/blood-parser/src/entities.blood` — second-pass `svc_PacketEntities` delta decode: entity create/delete/update commands, serialized-entity offsets, baseline application on create, bounded path parsing + Huffman path ops, per-field decode/skip styles (varint, bitfield, coord, quantized float, fixed8/fixed64, string), prior-value carry in entity slots, `gather_extra_info` player metadata (controller `teamnum`/`name`/`steamid`/`playerpawn`), frame walks for first-pass docs/stringtables and second-pass packets, and row collection into the sparse stream. Manual wire parsing for `svc_PacketEntities` avoids per-message proto-decode allocations and a reusable message buffer avoids per-message byte-vector allocations.
+  - **DEM_FullPacket entities:** during the continuous second pass, `svc_PacketEntities` inside `DEM_FullPacket` is consumed but not decoded (`parse_packet_scratch(..., is_fullpacket=true)` skips entity decode, mirroring Rust `parse_all_packets=true` -> `parse_full_packet(&bytes, false, buf)`). Full-packet stringtable reset/registry and baseline handling remain intact. This drops `decode_calls` from 969,145 to 968,475 on `test_demo.dem`.
+  - **Untrusted-input guards (intentional strictness vs Rust, corrupt inputs only):** `fp_pop` takes the full `u32` pop count from `read_ubit_var_fp()` and fails `IllegalPathOp` when `n > fp.last` (Rust's `pop_special` decrements `usize` and generally fails on the following lookup; no truncation). `parse_paths_bounded` fails `MalformedMessage` when `bits_remaining == 0` before a path symbol (prevents zero-padding infinite path scans) and when path count exceeds `PATH_SLOTS = 16,384` (Rust's `paths` Vec starts at 8,192, grows, and errors above 100,000 with `VectorResizeFailure`; our lower fixed cap is stricter). `parse_packet_ents` fails `MalformedMessage` when `updated_entries` exceeds `entity_data.len()` bytes (each entry consumes at least the 6-bit delta + 2-bit command = 8 entity-data bits; Rust has no such early guard). Delete of a never-created entity or an entity id past `entities.len()` is a no-op (matches Rust's `entities.get_mut` / set-to-`None` behavior). Path field-resolution errors (`negative`/out-of-range indices, `last > 5`) fail `IllegalPathOp`.
+  - **Other latent divergences documented:** `Serializers.from_flattened` validates every `fields_index` eagerly and fails `MalformedMessage` on negative/out-of-range indices (Rust's `generate_serializer` skips missing/out-of-range entries); duplicate class ids use first-match in Blood `load_class_info_payload` (Rust's loop overwrites, last valid match wins); quantized-float indices are stored as `u32` in Blood (Rust uses `Decoder::QuantalizedFloat(u8)` with `idx as u8`, which would wrap past 255).
+- `spike/blood-parser/src/baselines.blood` — `instancebaseline` / `userinfo` metadata handling, stringtable entry key-history/varint/compressed-value parsing into baselines, snappy value decompression, and `CDemoStringTables`/`CDemoFullPacket` stringtable extraction from the demo protobuf wire format. `BaselineStore` holds `u32 class_id -> bytes`.
+  - Baseline count note: Blood ends `test_demo.dem` with 59 baselines; Rust's `parse_demo` has 60 because Rust full-packet baseline extraction uses `key.parse::<u32>().unwrap_or(u32::MAX)` and inserts a non-numeric/empty key under `u32::MAX`, while Blood's `parse_ascii_u32` ignores non-numeric baseline keys. Class lookups only use real class ids; the parity frame is identical.
+- `spike/blood-parser/src/arrow_out.blood` — sparse output directly into `arrow` builders: `UInt32Builder` tick, `UInt64Builder` steamid, `UInt32Builder` dictionary keys + `Utf8` dictionary values for name, `Float32Builder` for X/Y/Z, `Int32Builder` for health. `EntitySparseStream.emit_row` compares each player's `(name, X, Y, Z, health)` presence/bits against the last emitted state keyed by steamid and emits a change record only on a real change; `into_batch` returns a typed `RecordBatch` with schema `tick:u32, steamid:u64, name:Dictionary(UInt32,Utf8), X:f32, Y:f32, Z:f32, health:i32`.
+  - **Steamid-0 keying limitation (prominent):** dedupe/rehydration keys on `steamid` only (existing #49 sparse schema). Concurrent players with `steamid == 0` (bots / missing `m_steamID`) share one last-state slot and can merge/suppress change records; the test-helper dense rehydrator has the same keying assumption. The #49 schema is unchanged; **recommend `(steamid, pawn entity id)` keying for the #50 sinks task** where schema impact can be decided. A brief comment at the dedupe site notes this.
+- `spike/blood-parser/src/entities_tests.blood` — smoke, full dense-frame parity, 100-cell random spot check, replay-context/sample replay test, `read_fixed64_le`/`read_n_bytes_into` tests live in `read_bits_tests.blood`, adversarial decoder tests (pop counts, OOB paths/path-count cap, forged `updated_entries`, delete of never-created/huge-id entities, full-packet skip), player-delete propagation tests, sample proto helper, budget/steady-state allocation test, and the `ent_rehydrate_dense` test helper.
+- `spike/blood-parser/src/entities_bench_tests.blood` — env-gated (`SPIKE_ENTITIES_BENCH=1`) timing/allocation benchmark; returns immediately when unset so bare `blood test` stays fast. Measures parse sparse-only, Arrow `into_batch` finish, and `ent_rehydrate_dense` separately.
+- `spike/blood-parser/src/read_bits.blood` — added `Bitreader.read_fixed64_le` (allocation-free fixed64 decode) and `Bitreader.read_n_bytes_into` (reusable message buffer); extended `DemoParserError` with the error variants needed by the entity port (`IllegalPathOp`, `FieldNoDecoder`, `EntityNotFound`, `ClassNotFound`, `UnknownPathOp`, `StringTableNotFound`) and updated the exhaustive match in `read_bits_tests.blood`.
+- `src/parser/src/bin/spike_golden_dump.rs` — additive dev-only modes:
+  - `entities <demo> <out_dir>`: runs the Rust restricted parse (`wanted_player_props = ["X","Y","Z","health"]`, `parse_ents = true`, no events, `ForceSingleThreaded` oracle) and writes dense frame, manifest, per-message `svc_PacketEntities` buffers, and replay context.
+  - `entities_bench <demo>`: runs the exact restricted inputs (`X,Y,Z,health`, `wanted_events=[]`, `collect_ticks=true`, `parse_ents=true`, `ForceSingleThreaded`) on preloaded demo bytes with a fresh `Parser` per timed run (like `parse_bench.rs`), times only `parse_demo`, 1 warm-up + 5 timed runs, asserts row count `579700`, reports min/median/max. (Optional Rust `GlobalAlloc` counter was not added to keep timing overhead out.)
+- `spike/blood-parser/package.blood` + `package.lock` — added `Dep { name: "arrow", source: .Blood }` pinned to `refs/tags/v0.0.20` / commit `aca318dd3399d2e5fd63f1c4ac201eb34419c615` (`arrow` hash `blake3:962575f70af69ce7758e2bca834bceb105ab2351bbe6a8a70d3758a7ec4a4ca1`, transitive `lz4` hash `blake3:7f35dfd9f5627164f3e2f8a648c4beb70a30255fc5fb9c0569a1540de7edbd2f`). Existing `snappy`/`proto` pins unchanged.
+
+### Golden fixtures
+
+`spike/golden/entities/`:
+
+- `dense.bin.snappy` (5,734,889 B; raw 19,130,268 B; sha256 `ae217a0b5d976c86ff23adeb75208b45441b20b3c18a49cb3eaa0ca4ee3ec370`) — full restricted Rust dense frame: 579,700 rows (57,970 collection calls × 10 players), 10 distinct names, `health` is `i32`. Format: magic `BDEMPD01`, `row_count:u64 LE`, `name_count:u32 LE`, repeated `len:u32 LE + utf8` names, then each row `flags:u8` (bit0 name, bit1 X, bit2 Y, bit3 Z, bit4 health presence), `tick:i32 LE`, `steamid:u64 LE`, `name_code:u32 LE` (`0xffffffff` null), `X/Y/Z:f32 bits u32 LE`, `health:i32 LE` (33 B/row). The raw `dense.bin` is local and gitignored.
+- `manifest.json` — counts, names, compression sizes, replay context metadata (sha256 `e8c407301ae528a0b0a71771fc858b1bfe51d03bf94a595f5ccfbd57034f5bc9`).
+- `packet_entities_sample.bin` (155 KiB; sha256 `5849466e8b1f9ab8e1467e48a9c3f5e90f33f89b7843a8ac6926d563458d286a`) — first 32 per-message `svc_PacketEntities` buffers in demo order (ticks 1..31, including the duplicate tick-1 full-packet message); format magic `BPEV0001`, `count:u32 LE`, repeated `(tick:i32 LE, frame_cmd:u8, is_fullpacket:u8, message_index:u32 LE, len:u32 LE, bytes)`.
+- `replay_context.bin` (124,029 B; sha256 `438418029a06e571b5f55e6878b66639bb4343b55c2053b6145de8496536ddbe`) — standalone prior context captured from Rust before the first `svc_PacketEntities` message: `BREP0001`, `sendtables_len:u32 + CDemoSendTables bytes`, `classinfo_len:u32 + CDemoClassInfo bytes`, `baseline_count:u32 + repeated (key:u32, len:u32, bytes)` (60 baselines incl. Rust's `u32::MAX` key). Generated by scanning frames from 16, processing `svc_CreateStringTable`/`UpdateStringTable`/clear through the Rust second pass up to frame 15's pre-PE stringtable update, and snapshotting `SecondPassParser.baselines`.
+- The full 57,986-message `packet_entities.bin` (30,656,628 bytes of buffers) and raw `dense.bin` are written locally by the dumper and gitignored.
+
+Regenerate from repo root:
+
+```sh
+cargo run -p counterstrat-demoparser --release --bin spike_golden_dump -- entities \
+  src/parser/test_demo.dem spike/golden/entities
+```
+
+The port intentionally mirrors Rust's first/second-pass stringtable registry behavior (first-pass `instancebaseline`/`userinfo` push, second-pass create-registry accumulation, `DEM_FullPacket` registry clear, first-pass `StringTableNotFound` on missing update ids) because the golden oracle was captured from that real parser. Restricted classes without needed paths are skipped via the serialized-entity offsets; only `CCSPlayerPawn` / `CCSPlayerController` paths are decoded.
+
+### Parity, replay, and delete-semantics tests
+
+- Rust restricted oracle frame: 579,700 dense rows, 10 names, 57,970 ticks (1..57,985, not contiguous), 57,986 `svc_PacketEntities` messages, 218 classes, 59 baselines at Blood parse end (60 in Rust incl. `u32::MAX` key).
+- Blood sparse stream: 249,023 emitted change records, 330,677 unchanged row candidates skipped, 10 name dictionary entries.
+- Full cell parity (`entities parity: sparse rehydrates to Rust dense frame on test_demo`): rehydrates dict + per-steamid last state across the parser's collected tick list and compares every one of the 579,700 rows cell-for-cell against `dense.bin.snappy`: tick, steamid, name dictionary order/contents, X/Y/Z bit patterns (`f32.to_bits`), health `i32`, and all presence flags — 0 mismatches; all rows and bytes consumed. Re-run after the full-packet skip change: still passes.
+- 100-cell random spot check (`entities parity: 100 random (tick, steamid) cells match Rust dense frame`): deterministic LCG seed `0x9e37_79b9_7f4a_7c15`, 100 random dense rows checked against sparse forward-filled state; 0 mismatches.
+- Replay test (`entities replay: sample svc_PacketEntities buffers decode through entity delta path`): loads sendtables/classinfo/baselines from `replay_context.bin`, feeds the 32 sample buffers through Blood's `parse_packet_ents` + `collect_rows` (skipping the full-packet buffer, asserting 31 collected ticks 1..31), rehydrates with `ent_rehydrate_dense`, and asserts all 310 dense rows match the Rust golden rows bit-for-bit. This decodes the real sample payloads standalone with prior context, not just proto field asserts.
+- Player-delete propagation (`entities player-delete propagation matches Rust restricted semantics`), pinned to Rust `entities.rs`/`collect_data.rs`: deleting a pawn only clears its entity slot (`players` map stays keyed by pawn entity id); the row still emits tick/steamid/name but X/Y/Z/health become null. Deleting a controller leaves `players` and the pawn's props intact; the row keeps emitting values and metadata. These match Rust's `collect_entities` reading from `self.players` and `get_prop_from_ent` returning None for a cleared slot.
+- Full-packet skip test (`entities fullpacket: svc_PacketEntities skipped in continuous second pass`): feeds the tick-1 huge 278-entry sample buffer as a synthetic `svc_PacketEntities` inside a full packet — message is counted but `packet_entity_entries` stays 0/state untouched; the same stream with `is_fullpacket=false` decodes (`entries=1`).
+- Adversarial tests: pop counts >255 and >depth fail cleanly; valid pop count == depth works; OOB/negative/`last>5` field paths and path-count overflow fail cleanly; forged `updated_entries=2,000,000,000` rejects cleanly; delete of never-created entity id 5 and id 5000 is a no-op; sample buffers decode from `packet_entities_sample.bin`.
+- `read_bits_tests.blood` additions: `read_fixed64_le` mirrors Rust `decoder.rs:500-520` over all lengths `0..=12` and bit offsets `0..8` (value, remaining bits, next bit); `read_n_bytes_into` direct `FailedByteRead` preserves buffer/cursor and succeeds with capacity reuse.
+
+### Decode-kernel budget and allocations
+
+- `decode_fields_budgeted` (path parse + bounded per-field decode/skip loop, `entities.blood`) is annotated `@budget(max_heap_allocs: 0)`; the full test suite including release parity executes without triggering the budget.
+- Steady-state test (`entities decode kernel: steady-state zero heap allocations and buffer copies`): warms a synthetic 1-path/1-varint decode, then runs 20,000 iterations reusing `FieldPath` storage and entity slots; `std.perf.heap_allocs()` and `std.perf.buffer_copies()` deltas are exactly 0.
+- Full restricted parse allocation behavior (`test_demo.dem`, release, after full-packet skip): **6,684 heap allocations and 475 buffer copies per parse**, 968,475 `decode_fields_budgeted` calls, 249,023 sparse rows. These allocations are outside the decode kernel: per-player-create `st.baselines.get_cloned(cls_id)` copies (baseline Vec clone on each baseline-bearing create), Arrow builder growth during sparse emission, stringtable/sendtables/fullpacket setup, metadata name conversions, and frame/message handling. The decode loop itself is zero-allocation/zero-copy under the budget annotation and synthetic loop.
+
+### Local Rust vs Blood benchmarks (same host/session, release)
+
+Rust command (exact restricted inputs, preloaded bytes, fresh `Parser` per run, only `parse_demo` timed, asserts 579700 rows):
+
+```sh
+cargo build -p counterstrat-demoparser --release --bin spike_golden_dump
+target/release/spike_golden_dump entities_bench src/parser/test_demo.dem
+# warmup ns=351207885 rows=579700
+# run=0..4 ns=298206217 287543737 296144680 296793934 287592835 rows=579700
+# rust_entities_bench: min_ns=287543737 median_ns=296144680 max_ns=298206217 rows=579700
+```
+
+Blood command (`--release`, immediately after Rust in the same session):
+
+```sh
+cd spike/blood-parser
+SPIKE_ENTITIES_BENCH=1 blood test --release -k 'entities benchmark' --show-output
+# parse_ns runs: 182341770 186405056 182417898 183072181 183452263
+# median_parse_ns=183072181 median_batch_ns=190810
+# rehydrate_ns runs: 6884917 15291699 6143610 6298172 6290280
+# median_rehydrate_ns=6298172 median_total_ns=189560673
+# allocs ~6684/run copies=475/run decode_calls=968475 sparse_rows=249023 dense_rows=579700
+# synthetic_decode iters=200000 total_ns=7552470 ns_per_call=37 allocs=0 copies=0
+```
+
+| Workload | median ms | min ms | max ms | Notes |
+|---|---:|---:|---:|---|
+| Rust restricted `parse_demo` (dense `df` output, `ForceSingleThreaded`) | 296.145 | 287.544 | 298.206 | fresh `Parser`/run; 6 samples incl. 1 warm-up; 579,700 rows asserted |
+| Blood restricted parse, sparse stream only (`parse_restricted_demo`) | 183.072 | 182.342 | 186.405 | in-memory; sparse Arrow builders, 249,023 change records, 968,475 decode calls |
+| Blood sparse + Arrow `into_batch` + test-helper dense rehydration (total) | 189.561 | 188.752 | 201.887 | total from parse start to rehydrated `Vec<DenseRow>`; 579,700 rows asserted |
+| — Arrow builder finish (`EntitySparseStream.into_batch`) | 0.191 | 0.190 | 0.257 | included in total above; separate median |
+| — test-helper dense rehydration (`ent_rehydrate_dense`) | 6.298 | 6.144 | 15.292 | one 15.3 ms outlier; unoptimized helper, not #50 vectorized forward-fill sink |
+| Blood synthetic decode floor (`decode_fields_budgeted`, 1 path/1 varint) | 0.000037 (37 ns/call) | — | — | 200,000 iterations, 0 heap allocs, 0 buffer copies; 1-path/varint floor only |
+
+Interpretation notes:
+- **Synthetic floor vs full parse:** 37 ns/call is the 1-path/1-varint synthetic `decode_fields_budgeted` floor. The full parse runs 968,475 decode calls in ~183 ms, i.e. ~189 ns/call averaged over all work (frame walks, stringtables, path parsing/skipping, metadata, sparse Arrow emission), not a direct per-call kernel comparison.
+- **Test-helper rehydration scope:** `ent_rehydrate_dense` reads Arrow columns, updates a small per-steamid state vector with linear lookup, and pushes every dense row into a `Vec<DenseRow>`; it is an unoptimized correctness/benchmark helper, not task #50's vectorized forward-fill sink. It also inherits the steamid-only keying limitation above.
+- **Output/workload caveat:** Rust emits dense `AHashMap<u32, PropColumn>` columns for the restricted props; Blood emits a sparse change stream (and the test helper materializes dense rows). Different output shapes; the comparison measures this restricted spike path on this host/session only. Blood is pre-alpha with no back-compat before 1.0 and no published native speed numbers vs Rust; full throughput comparison remains task #53. Host variance and the Rust/Blood timing differences above are one-session directional numbers.
+
+### Verification (final state, blood 0.0.20, bare unless noted)
+
+In `spike/blood-parser/`:
+
+- `blood test` -> `ok listed=0 picked=42 passed=42 failed=0 skipped=0 refused=0` (cached/executed split varies by cache state)
+- `BLOOD_NO_VERDICT_CACHE=1 blood test` -> `ok listed=0 picked=42 executed=42 passed=42 failed=0 skipped=0 refused=0`
+- `blood check` -> `ok: check`
+- `blood lint` -> exit 0; only two advice findings in external packages (`proto.Reader` 72 B `@derive(Copy)` `large_copy_struct`; `arrow.SchemaBudget` `unmarked_copy`), no `blood_parser` findings.
+- `blood test --release -k entities` -> `picked=13 passed=13 failed=0 skipped=0 refused=0`
+- `blood test --release` -> `passed=37 failed=0 refused=5` (the five pre-existing `std.Tape` property tests are refused under release as before).
+- `SPIKE_ENTITIES_BENCH=1 blood test --release -k 'entities benchmark' --show-output` -> pass with the timings above (when unset the benchmark test is a no-op).
+- `cargo check -q -p counterstrat-demoparser --bin spike_golden_dump --bin spike_frame_dump` -> clean.
+- `cargo build -q -p counterstrat-demoparser --release --bin spike_golden_dump && target/release/spike_golden_dump entities_bench src/parser/test_demo.dem` -> clean run, 579700 rows asserted.
+- Golden regeneration (`spike_golden_dump entities`) writes the tracked fixtures deterministically (`dense.bin.snappy`/sample checksums unchanged; new `replay_context.bin` tracked; raw dense/full packet buffers gitignored).
+
+Caveat: Blood remains pre-alpha with no back-compat before 1.0 and no published native speed comparison vs Rust; these numbers are one-session host measurements for this restricted path, not a shipping recommendation. Full throughput comparison remains task #53.

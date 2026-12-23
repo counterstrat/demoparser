@@ -5,6 +5,12 @@ pub enum DemoParserError {
     OutOfBytesError
     MalformedMessage
     FailedByteRead { msg: str }
+    IllegalPathOp
+    FieldNoDecoder
+    EntityNotFound
+    ClassNotFound
+    UnknownPathOp
+    StringTableNotFound
 }
 
 @derive(Copy)
@@ -275,4 +281,59 @@ pub fn Bitreader.read_bit_coord(mut r: Bitreader) -> f32 {
     let resol: f64 = 1.0 / 32.0
     let result: f32 = (int_val.to_f64() + (frac_val.to_f64() * resol)).to_f32()
     if sign { -result } else { result }
+}
+
+pub fn Bitreader.read_fixed64_le(mut r: Bitreader) -> u64 fails { DemoParserError } {
+    let remaining = r.bits_remaining()
+    if remaining < 64u64 {
+        fail .MalformedMessage
+    }
+    let byte: u64 = r.pos >> 3
+    let shift: u32 = (r.pos & 7u64).to_u32()
+    let result: u64 = if shift == 0u32 {
+        load_u64_le(r.data, byte)
+    } else {
+        loop (acc: u64 = 0u64, i: u64 = 0u64) {
+            if i >= 8u64 {
+                break acc
+            }
+            let lo: u64 = r.data[byte + i].to_u64() >> shift.to_u64()
+            let hi: u64 = r.data[byte + i + 1u64].to_u64() << (8u32 - shift).to_u64()
+            let b: u64 = (lo | hi) & 0xffu64
+            continue(acc | (b << (8u64 * i)), i + 1u64)
+        }
+    }
+    r.pos += 64u64
+    r.refill()
+    result
+}
+
+pub fn Bitreader.read_n_bytes_into(mut r: Bitreader, mut out: Vec<u8>, n: u64) fails { DemoParserError } {
+    let remaining = r.bits_remaining()
+    let overflow = n > std.u64.MAX / 8u64
+    let too_long = if overflow { true } else { n * 8u64 > remaining }
+    if too_long {
+        let left = remaining / 8u64
+        let msg = "Failed to read message/command. bytes left in stream: ${left}, requested bytes: $n"
+        fail .FailedByteRead { msg }
+    }
+    out.clear()
+    out.reserve(n)
+    let byte: u64 = r.pos >> 3
+    let shift: u32 = (r.pos & 7u64).to_u32()
+    if shift == 0u32 {
+        for i in 0u64..n {
+            out.push(byte_at(r.data, byte + i))
+        }
+    } else {
+        let shift8: u8 = shift.to_u8()
+        let inv8: u8 = (8u32 - shift).to_u8()
+        for i in 0u64..n {
+            let lo: u8 = byte_at(r.data, byte + i)
+            let hi: u8 = byte_at(r.data, byte + i + 1u64)
+            out.push((lo >> shift8) | (hi << inv8))
+        }
+    }
+    r.pos += n * 8u64
+    r.refill()
 }

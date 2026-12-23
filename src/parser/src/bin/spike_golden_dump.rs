@@ -8,9 +8,17 @@
 #[path = "../first_pass/read_bits.rs"]
 mod read_bits;
 
+use counterstrat_demoparser::first_pass::parser_settings::{rm_user_friendly_names, ParserInputs};
+use counterstrat_demoparser::first_pass::prop_controller::{
+    NAME_ID, PLAYER_X_ID, PLAYER_Y_ID, PLAYER_Z_ID, STEAMID_ID, TICK_ID, PropInfo,
+};
+use counterstrat_demoparser::parse_demo::{DemoOutput, Parser, ParsingMode};
+use counterstrat_demoparser::second_pass::parser_settings::{create_huffman_lookup_table, SecondPassParser};
+use counterstrat_demoparser::second_pass::variants::{PropColumn, VarVec};
 use read_bits::{Bitreader, DemoParserError};
 use std::fmt::Write as _;
 use std::fs;
+use std::io::Write as _;
 
 const EMPTY: &[u8] = &[];
 const ONE_01: &[u8] = &[0x01];
@@ -2199,8 +2207,552 @@ fn collect_demo_net_messages(path: &str) -> Vec<(u32, Vec<u8>)> {
     out
 }
 
+
+
+fn entity_key(out: &mut String, name: &str) {
+    out.push('"');
+    push_escaped(out, name);
+    out.push_str("\":");
+}
+
+fn entity_str_field(out: &mut String, name: &str, value: &str, comma: bool) {
+    entity_key(out, name);
+    out.push('"');
+    push_escaped(out, value);
+    out.push('"');
+    if comma { out.push(','); }
+}
+
+fn entity_u64_field(out: &mut String, name: &str, value: u64, comma: bool) {
+    entity_key(out, name);
+    write!(out, "{}", value).unwrap();
+    if comma { out.push(','); }
+}
+
+
+struct PacketEntCapture {
+    tick: i32,
+    frame_cmd: u8,
+    is_fullpacket: bool,
+    message_index: u32,
+    bytes: Vec<u8>,
+}
+
+fn restricted_inputs<'a>(huf: &'a Vec<(u8, u8)>, friendly: &[String]) -> ParserInputs<'a> {
+    let real = rm_user_friendly_names(&friendly.to_vec()).expect("friendly prop names");
+    let mut og = ahash::AHashMap::default();
+    for (r, f) in real.iter().zip(friendly.iter()) {
+        og.insert(r.clone(), f.clone());
+    }
+    ParserInputs {
+        wanted_players: vec![],
+        real_name_to_og_name: og,
+        wanted_player_props: real,
+        wanted_other_props: vec![],
+        wanted_events: vec![],
+        collect_ticks: true,
+        parse_voice: false,
+        parse_ents: true,
+        wanted_ticks: vec![],
+        parse_projectiles: false,
+        parse_grenades: false,
+        parse_weapons: false,
+        vector_props_as_lists: false,
+        grenade_classes: None,
+        list_props: false,
+        only_convars: false,
+        huffman_lookup_table: huf,
+        order_by_steamid: false,
+        wanted_prop_states: ahash::AHashMap::default(),
+        fallback_bytes: None,
+    }
+}
+
+fn find_prop_id(out: &DemoOutput, prop_name: &str, friendly: &str) -> Option<u32> {
+    out.prop_controller
+        .prop_infos
+        .iter()
+        .find(|p: &&PropInfo| p.prop_name == prop_name || p.prop_friendly_name == friendly)
+        .map(|p| p.id)
+}
+
+fn col_len(col: Option<&PropColumn>) -> usize {
+    match col {
+        Some(c) => c.len(),
+        None => 0,
+    }
+}
+
+fn col_f32(col: Option<&PropColumn>, rows: usize, name: &str) -> Vec<Option<f32>> {
+    match col.and_then(|c| c.data.as_ref()) {
+        Some(VarVec::F32(v)) => {
+            assert_eq!(v.len(), rows, "{name} row count");
+            v.clone()
+        }
+        None => vec![None; rows],
+        other => panic!("{name}: expected F32 column, got {:?}", other.map(std::mem::discriminant)),
+    }
+}
+
+fn col_u64(col: Option<&PropColumn>, rows: usize, name: &str) -> Vec<Option<u64>> {
+    match col.and_then(|c| c.data.as_ref()) {
+        Some(VarVec::U64(v)) => {
+            assert_eq!(v.len(), rows, "{name} row count");
+            v.clone()
+        }
+        None => vec![None; rows],
+        other => panic!("{name}: expected U64 column, got {:?}", other.map(std::mem::discriminant)),
+    }
+}
+
+fn col_i32(col: Option<&PropColumn>, rows: usize, name: &str) -> Vec<Option<i32>> {
+    match col.and_then(|c| c.data.as_ref()) {
+        Some(VarVec::I32(v)) => {
+            assert_eq!(v.len(), rows, "{name} row count");
+            v.clone()
+        }
+        None => vec![None; rows],
+        other => panic!("{name}: expected I32 column, got {:?}", other.map(std::mem::discriminant)),
+    }
+}
+
+fn col_health(col: Option<&PropColumn>, rows: usize) -> (Vec<Option<i32>>, &'static str) {
+    match col.and_then(|c| c.data.as_ref()) {
+        Some(VarVec::I32(v)) => {
+            assert_eq!(v.len(), rows, "health row count");
+            (v.clone(), "i32")
+        }
+        Some(VarVec::U32(v)) => {
+            assert_eq!(v.len(), rows, "health row count");
+            (v.iter().map(|x| x.map(|v| v as i32)).collect(), "u32")
+        }
+        None => (vec![None; rows], "none"),
+        other => panic!("health: unexpected column variant {:?}", other.map(std::mem::discriminant)),
+    }
+}
+
+fn col_name(col: Option<&PropColumn>, rows: usize) -> Vec<Option<String>> {
+    match col.and_then(|c| c.data.as_ref()) {
+        Some(VarVec::StrDict(d)) => {
+            assert_eq!(d.codes.len(), rows, "name row count");
+            d.iter().map(|s| s.map(|s| s.to_string())).collect()
+        }
+        Some(VarVec::String(v)) => {
+            assert_eq!(v.len(), rows, "name row count");
+            v.clone()
+        }
+        None => vec![None; rows],
+        other => panic!("name: unexpected column variant {:?}", other.map(std::mem::discriminant)),
+    }
+}
+
+
+
+fn run_entities_bench(demo_path: &str) -> Result<(), String> {
+    let bytes = fs::read(demo_path).map_err(|e| format!("read demo: {}", e))?;
+    let huf = create_huffman_lookup_table();
+    let friendly: Vec<String> = vec!["X", "Y", "Z", "health"]
+        .into_iter()
+        .map(|s| s.to_string())
+        .collect();
+    let run_once = || -> Result<(u64, u64), String> {
+        let settings = restricted_inputs(&huf, &friendly);
+        let mut parser = Parser::new(settings, ParsingMode::ForceSingleThreaded);
+        let t0 = std::time::Instant::now();
+        let out = parser
+            .parse_demo(&bytes)
+            .map_err(|e| format!("restricted parse failed: {:?}", e))?;
+        let elapsed = t0.elapsed().as_nanos() as u64;
+        let rows = col_len(out.df.get(&TICK_ID));
+        if rows != 579_700 {
+            return Err(format!("unexpected restricted row count {} (want 579700)", rows));
+        }
+        std::hint::black_box(&out.df);
+        Ok((elapsed, rows as u64))
+    };
+    let (warm_ns, rows) = run_once()?;
+    eprintln!("rust_entities_bench: warmup ns={} rows={}", warm_ns, rows);
+    let mut times: Vec<u64> = Vec::with_capacity(5);
+    for i in 0..5 {
+        let (ns, r) = run_once()?;
+        eprintln!("rust_entities_bench: run={} ns={} rows={}", i, ns, r);
+        times.push(ns);
+    }
+    times.sort_unstable();
+    eprintln!(
+        "rust_entities_bench: min_ns={} median_ns={} max_ns={} rows={}",
+        times[0], times[2], times[4], rows
+    );
+    Ok(())
+}
+
+fn capture_replay_context(demo: &[u8], huf: &Vec<(u8, u8)>) -> Result<(Vec<u8>, usize), String> {
+    let friendly: Vec<String> = vec!["X", "Y", "Z", "health"]
+        .into_iter()
+        .map(|s| s.to_string())
+        .collect();
+    let settings = restricted_inputs(huf, &friendly);
+    let parser = Parser::new(settings, ParsingMode::ForceSingleThreaded);
+    let shared = parser
+        .preparse(demo)
+        .map_err(|e| format!("replay preparse failed: {:?}", e))?;
+    let settings2 = restricted_inputs(huf, &friendly);
+    let mut sp = SecondPassParser::new(&shared, &settings2, 16, true, None)
+        .map_err(|e| format!("replay second pass init failed: {:?}", e))?;
+    let mut sendtables: Vec<u8> = Vec::new();
+    let mut classinfo: Vec<u8> = Vec::new();
+    let mut baselines_snapshot: Option<Vec<(u32, Vec<u8>)>> = None;
+    let mut ptr = 16usize;
+    while ptr + 3 <= demo.len() {
+        let mut p = ptr;
+        let cmd = match read_bits::read_varint(demo, &mut p) {
+            Ok(v) => v,
+            Err(read_bits::DemoParserError::OutOfBytesError) => break,
+            Err(e) => return Err(format!("replay frame cmd: {:?}", e)),
+        };
+        let _tick = match read_bits::read_varint(demo, &mut p) {
+            Ok(v) => v,
+            Err(read_bits::DemoParserError::OutOfBytesError) => break,
+            Err(e) => return Err(format!("replay frame tick: {:?}", e)),
+        };
+        let size = match read_bits::read_varint(demo, &mut p) {
+            Ok(v) => v as usize,
+            Err(read_bits::DemoParserError::OutOfBytesError) => break,
+            Err(e) => return Err(format!("replay frame size: {:?}", e)),
+        };
+        if p + size > demo.len() {
+            return Err("replay frame payload past EOF".to_string());
+        }
+        let raw = &demo[p..p + size];
+        ptr = p + size;
+        let msg_type = cmd & !64;
+        let compressed = (cmd & 64) == 64;
+        if msg_type == 0 {
+            break;
+        }
+        if msg_type != 4 && msg_type != 5 && msg_type != 7 && msg_type != 8 {
+            continue;
+        }
+        let decompressed;
+        let payload: &[u8] = if compressed {
+            decompressed = snap::raw::Decoder::new()
+                .decompress_vec(raw)
+                .map_err(|e| format!("replay frame snappy: {}", e))?;
+            &decompressed
+        } else {
+            raw
+        };
+        if msg_type == 4 {
+            sendtables = payload.to_vec();
+        } else if msg_type == 5 {
+            classinfo = payload.to_vec();
+        } else {
+            let packet = CDemoPacket::decode(payload)
+                .map_err(|e| format!("replay CDemoPacket: {}", e))?;
+            let Some(data) = packet.data else { continue };
+            let mut r = Bitreader::new(data.as_ref());
+            while r.bits_remaining().unwrap_or(0) > 8 {
+                let mt = r.read_u_bit_var().map_err(|e| format!("replay net type: {:?}", e))?;
+                let sz = r.read_varint().map_err(|e| format!("replay net size: {:?}", e))?;
+                let msg_bytes = r
+                    .read_n_bytes(sz as usize)
+                    .map_err(|e| format!("replay net bytes: {:?}", e))?;
+                if mt == 44 {
+                    sp.parse_create_stringtable(&msg_bytes)
+                        .map_err(|e| format!("replay create_stringtable: {:?}", e))?;
+                } else if mt == 45 {
+                    sp.update_string_table(&msg_bytes)
+                        .map_err(|e| format!("replay update_stringtable: {:?}", e))?;
+                } else if mt == 51 {
+                    sp.string_tables.clear();
+                } else if mt == 55 {
+                    let mut entries: Vec<(u32, Vec<u8>)> =
+                        sp.baselines.iter().map(|(k, v)| (*k, v.clone())).collect();
+                    entries.sort_by_key(|(k, _)| *k);
+                    baselines_snapshot = Some(entries);
+                    break;
+                }
+            }
+            if baselines_snapshot.is_some() {
+                break;
+            }
+        }
+    }
+    let entries = baselines_snapshot.ok_or_else(|| "replay: no svc_PacketEntities message found".to_string())?;
+    if sendtables.is_empty() || classinfo.is_empty() {
+        return Err("replay: missing sendtables/classinfo frame".to_string());
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(b"BREP0001");
+    out.extend_from_slice(&(sendtables.len() as u32).to_le_bytes());
+    out.extend_from_slice(&sendtables);
+    out.extend_from_slice(&(classinfo.len() as u32).to_le_bytes());
+    out.extend_from_slice(&classinfo);
+    out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    for (k, v) in &entries {
+        out.extend_from_slice(&k.to_le_bytes());
+        out.extend_from_slice(&(v.len() as u32).to_le_bytes());
+        out.extend_from_slice(v);
+    }
+    Ok((out, entries.len()))
+}
+
+fn write_entities_golden(out_dir: &std::path::Path, demo_path: &str) -> Result<(), String> {
+    let bytes = fs::read(demo_path).map_err(|e| format!("read demo: {}", e))?;
+    let huf = create_huffman_lookup_table();
+    let friendly: Vec<String> = vec!["X", "Y", "Z", "health"]
+        .into_iter()
+        .map(|s| s.to_string())
+        .collect();
+    let want_health_name = "CCSPlayerPawn.m_iHealth";
+    let settings = restricted_inputs(&huf, &friendly);
+    let mut parser = Parser::new(settings, ParsingMode::ForceSingleThreaded);
+    let out = parser
+        .parse_demo(&bytes)
+        .map_err(|e| format!("restricted parse failed: {:?}", e))?;
+
+    let health_id = find_prop_id(&out, want_health_name, "health")
+        .ok_or_else(|| "health prop id missing".to_string())?;
+    let tick_col = out.df.get(&TICK_ID);
+    let rows = col_len(tick_col);
+    let tick = col_i32(tick_col, rows, "tick");
+    let steamid_col = out.df.get(&STEAMID_ID);
+    let steamid = col_u64(steamid_col, rows, "steamid");
+    let x = col_f32(out.df.get(&PLAYER_X_ID), rows, "X");
+    let y = col_f32(out.df.get(&PLAYER_Y_ID), rows, "Y");
+    let z = col_f32(out.df.get(&PLAYER_Z_ID), rows, "Z");
+    let (health, health_variant) = col_health(out.df.get(&health_id), rows);
+    let name = col_name(out.df.get(&NAME_ID), rows);
+
+    let mut names: Vec<String> = Vec::new();
+    let mut name_index: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+    let mut name_codes: Vec<u32> = Vec::with_capacity(rows);
+    for n in &name {
+        match n {
+            Some(s) => {
+                let code = *name_index.entry(s.clone()).or_insert_with(|| {
+                    let c = names.len() as u32;
+                    names.push(s.clone());
+                    c
+                });
+                name_codes.push(code);
+            }
+            None => name_codes.push(u32::MAX),
+        }
+    }
+    assert_eq!(steamid.len(), rows);
+    assert_eq!(x.len(), rows);
+    assert_eq!(y.len(), rows);
+    assert_eq!(z.len(), rows);
+    assert_eq!(health.len(), rows);
+
+    let captures = capture_packet_entities(&bytes)?;
+    let (replay_context, replay_baseline_count) = capture_replay_context(&bytes, &huf)?;
+    fs::create_dir_all(out_dir).map_err(|e| format!("create out dir: {}", e))?;
+    fs::write(out_dir.join("replay_context.bin"), &replay_context)
+        .map_err(|e| format!("write replay_context.bin: {}", e))?;
+
+    let mut dense = Vec::with_capacity(8 + 8 + 4 + names.iter().map(|n| 4 + n.len()).sum::<usize>() + rows * 33);
+    dense.extend_from_slice(b"BDEMPD01");
+    dense.extend_from_slice(&(rows as u64).to_le_bytes());
+    dense.extend_from_slice(&(names.len() as u32).to_le_bytes());
+    for n in &names {
+        dense.extend_from_slice(&(n.len() as u32).to_le_bytes());
+        dense.extend_from_slice(n.as_bytes());
+    }
+    for i in 0..rows {
+        let mut flags: u8 = 0;
+        if name[i].is_some() { flags |= 1; }
+        if x[i].is_some() { flags |= 2; }
+        if y[i].is_some() { flags |= 4; }
+        if z[i].is_some() { flags |= 8; }
+        if health[i].is_some() { flags |= 16; }
+        dense.push(flags);
+        dense.extend_from_slice(&tick[i].unwrap_or(0).to_le_bytes());
+        dense.extend_from_slice(&steamid[i].unwrap_or(0).to_le_bytes());
+        dense.extend_from_slice(&name_codes[i].to_le_bytes());
+        dense.extend_from_slice(&x[i].unwrap_or(0.0f32).to_bits().to_le_bytes());
+        dense.extend_from_slice(&y[i].unwrap_or(0.0f32).to_bits().to_le_bytes());
+        dense.extend_from_slice(&z[i].unwrap_or(0.0f32).to_bits().to_le_bytes());
+        dense.extend_from_slice(&health[i].unwrap_or(0).to_le_bytes());
+    }
+    let dense_snappy = snap::raw::Encoder::new()
+        .compress_vec(&dense)
+        .map_err(|e| format!("compress dense golden: {}", e))?;
+    fs::write(out_dir.join("dense.bin.snappy"), &dense_snappy)
+        .map_err(|e| format!("write dense.bin.snappy: {}", e))?;
+    fs::write(out_dir.join("dense.bin"), &dense).map_err(|e| format!("write dense.bin: {}", e))?;
+
+    let write_packet_blobs = |path: &std::path::Path, caps: &[PacketEntCapture]| -> Result<(), String> {
+        let mut blobs = Vec::new();
+        blobs.extend_from_slice(b"BPEV0001");
+        blobs.extend_from_slice(&(caps.len() as u32).to_le_bytes());
+        for c in caps {
+            blobs.extend_from_slice(&c.tick.to_le_bytes());
+            blobs.push(c.frame_cmd);
+            blobs.push(if c.is_fullpacket { 1 } else { 0 });
+            blobs.extend_from_slice(&c.message_index.to_le_bytes());
+            blobs.extend_from_slice(&(c.bytes.len() as u32).to_le_bytes());
+            blobs.extend_from_slice(&c.bytes);
+        }
+        fs::write(path, &blobs).map_err(|e| format!("write {}: {}", path.display(), e))
+    };
+    write_packet_blobs(&out_dir.join("packet_entities.bin"), &captures)?;
+    let sample_n = captures.len().min(32);
+    write_packet_blobs(&out_dir.join("packet_entities_sample.bin"), &captures[..sample_n])?;
+
+    let mut meta = String::new();
+    meta.push_str("{\"version\":1,");
+    entity_str_field(&mut meta, "dense_file", "dense.bin.snappy", true);
+    entity_u64_field(&mut meta, "dense_compressed", 1, true);
+    entity_u64_field(&mut meta, "dense_raw_bytes", dense.len() as u64, true);
+    entity_u64_field(&mut meta, "dense_compressed_bytes", dense_snappy.len() as u64, true);
+    entity_str_field(&mut meta, "dense_raw_file", "dense.bin", true);
+    entity_str_field(&mut meta, "packet_entities_file", "packet_entities.bin", true);
+    entity_str_field(&mut meta, "packet_entities_sample_file", "packet_entities_sample.bin", true);
+    entity_u64_field(&mut meta, "packet_entities_sample_messages", sample_n as u64, true);
+    entity_str_field(&mut meta, "replay_context_file", "replay_context.bin", true);
+    entity_u64_field(&mut meta, "replay_context_bytes", replay_context.len() as u64, true);
+    entity_u64_field(&mut meta, "replay_baseline_count", replay_baseline_count as u64, true);
+    entity_u64_field(&mut meta, "row_count", rows as u64, true);
+    entity_str_field(&mut meta, "health_variant", health_variant, true);
+    entity_u64_field(&mut meta, "name_count", names.len() as u64, true);
+    entity_key(&mut meta, "names");
+    meta.push('[');
+    for (i, n) in names.iter().enumerate() {
+        if i > 0 { meta.push(','); }
+        meta.push('"');
+        push_escaped(&mut meta, n);
+        meta.push('"');
+    }
+    meta.push_str("],");
+    entity_u64_field(&mut meta, "packet_entity_messages", captures.len() as u64, true);
+    let total_pe_bytes: usize = captures.iter().map(|c| c.bytes.len()).sum();
+    entity_u64_field(&mut meta, "packet_entity_bytes", total_pe_bytes as u64, true);
+    entity_u64_field(&mut meta, "prop_infos_len", out.prop_controller.prop_infos.len() as u64, false);
+    meta.push_str("}\n");
+    fs::write(out_dir.join("manifest.json"), &meta).map_err(|e| format!("write manifest: {}", e))?;
+    eprintln!(
+        "wrote entities golden: {} rows, {} names, {} packet-entity messages ({} bytes), dense {} bytes -> {} (snappy {} bytes), sample {} messages -> {}",
+        rows,
+        names.len(),
+        captures.len(),
+        total_pe_bytes,
+        dense.len(),
+        out_dir.display(),
+        dense_snappy.len(),
+        sample_n,
+        out_dir.display()
+    );
+    Ok(())
+}
+
+fn capture_packet_entities(bytes: &[u8]) -> Result<Vec<PacketEntCapture>, String> {
+    if bytes.len() < 16 || &bytes[..8] != b"PBDEMS2\0" {
+        return Err("not a PBDEMS2 demo".to_string());
+    }
+    let mut out = Vec::new();
+    let mut ptr = 16usize;
+    let mut message_index = 0u32;
+    while ptr + 3 <= bytes.len() {
+        let mut p = ptr;
+        let cmd = match read_bits::read_varint(bytes, &mut p) {
+            Ok(v) => v,
+            Err(_) => break,
+        };
+        let tick = match read_bits::read_varint(bytes, &mut p) {
+            Ok(v) => v as i32,
+            Err(_) => break,
+        };
+        let size = match read_bits::read_varint(bytes, &mut p) {
+            Ok(v) => v as usize,
+            Err(_) => break,
+        };
+        if p + size > bytes.len() {
+            break;
+        }
+        let raw = &bytes[p..p + size];
+        ptr = p + size;
+        let msg_type = cmd & !64;
+        let compressed = (cmd & 64) == 64;
+        if msg_type == 0 {
+            break;
+        }
+        if msg_type != 7 && msg_type != 8 && msg_type != 13 {
+            continue;
+        }
+        let decompressed;
+        let payload: &[u8] = if compressed {
+            match snap::raw::Decoder::new().decompress_vec(raw) {
+                Ok(v) => {
+                    decompressed = v;
+                    &decompressed
+                }
+                Err(_) => continue,
+            }
+        } else {
+            raw
+        };
+        let packet_data: Option<Vec<u8>> = if msg_type == 13 {
+            match CDemoFullPacket::decode(payload) {
+                Ok(fp) => fp.packet.as_ref().and_then(|p| p.data.as_ref()).map(|b| b.to_vec()),
+                Err(_) => None,
+            }
+        } else {
+            match CDemoPacket::decode(payload) {
+                Ok(pk) => pk.data.as_ref().map(|b| b.to_vec()),
+                Err(_) => None,
+            }
+        };
+        let Some(data) = packet_data else { continue };
+        let mut r = Bitreader::new(&data);
+        while r.bits_remaining().unwrap_or(0) > 8 {
+            let mt = match r.read_u_bit_var() {
+                Ok(v) => v,
+                Err(_) => break,
+            };
+            let sz = match r.read_varint() {
+                Ok(v) => v,
+                Err(_) => break,
+            };
+            let msg_bytes = match r.read_n_bytes(sz as usize) {
+                Ok(v) => v,
+                Err(_) => break,
+            };
+            if mt == 55 {
+                out.push(PacketEntCapture {
+                    tick,
+                    frame_cmd: msg_type as u8,
+                    is_fullpacket: msg_type == 13,
+                    message_index,
+                    bytes: msg_bytes,
+                });
+                message_index += 1;
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() > 1 && args[1] == "entities" {
+        let demo = args.get(2).map(|s| s.as_str()).unwrap_or("src/parser/test_demo.dem");
+        let out_dir = args.get(3).map(|s| s.as_str()).unwrap_or("spike/golden/entities");
+        if let Err(e) = write_entities_golden(std::path::Path::new(out_dir), demo) {
+            eprintln!("error: {}", e);
+            std::process::exit(1);
+        }
+        return;
+    }
+    if args.len() > 1 && args[1] == "entities_bench" {
+        let demo = args.get(2).map(|s| s.as_str()).unwrap_or("src/parser/test_demo.dem");
+        if let Err(e) = run_entities_bench(demo) {
+            eprintln!("error: {}", e);
+            std::process::exit(1);
+        }
+        return;
+    }
     if args.len() > 1 && args[1] == "protos" {
         let path = args
             .get(2)
