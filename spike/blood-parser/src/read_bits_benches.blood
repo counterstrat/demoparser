@@ -1,0 +1,86 @@
+namespace blood_parser
+
+const FIXTURE_LEN: u64 = 65536
+const BITREADER_SEED: u64 = 0x9E37_79B9_7F4A_7C15
+const VARINT_SEED: u64 = 0xD1B5_4A32_D192_ED03
+
+fn next_state(state: u64) -> u64 {
+    state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+}
+
+fn fixture_bytes(len: u64, seed: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(len)
+    let state = seed
+    for _ in 0..len {
+        state = next_state(state)
+        out.push((state >> 33).to_u8())
+    }
+    out
+}
+
+fn varint_fixture_bytes(len: u64, seed: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(len)
+    let state = seed
+    while out.len() + 5 <= len {
+        state = next_state(state)
+        let nbytes = (state % 5) + 1
+        let value = state >> 16
+        let v = value
+        for i in 0..nbytes {
+            let b = (v >> (7 * i)).to_u8() & 0x7f
+            if i + 1 < nbytes {
+                out.push(b | 0x80u8)
+            } else {
+                out.push(b)
+            }
+        }
+    }
+    let remaining = len - out.len()
+    for _ in 0..remaining {
+        out.push(0u8)
+    }
+    out
+}
+
+pub fn bench_bitreader(mut b: std.perf.Bencher) -> u64 {
+    let fixture = fixture_bytes(FIXTURE_LEN, BITREADER_SEED)
+    b.set_bytes_per_iter(FIXTURE_LEN)
+    let acc: u64 = 0
+    while b.step() {
+        let r = Bitreader.new(fixture)
+        let step_acc: u64 = 0
+        while r.bits_remaining() >= 32 {
+            step_acc ^= r.read_nbits(32).to_u64()
+        }
+        while r.bits_remaining() >= 8 {
+            step_acc ^= r.read_nbits(8).to_u64()
+        }
+        if r.has_bits_remaining() {
+            step_acc ^= r.read_nbits(16).to_u64()
+        }
+        acc = acc.wrapping_add(step_acc)
+    }
+    acc
+}
+
+pub fn bench_varint(mut b: std.perf.Bencher) -> u64 {
+    let fixture = varint_fixture_bytes(FIXTURE_LEN, VARINT_SEED)
+    b.set_bytes_per_iter(FIXTURE_LEN * 2)
+    let acc: u64 = 0
+    while b.step() {
+        let r = Bitreader.new(fixture)
+        let total_bits = fixture.len() * 8
+        let method_acc: u64 = 0
+        while r.bit_pos() < total_bits {
+            method_acc = method_acc.wrapping_add(r.read_varint().to_u64())
+        }
+        let ptr: u64 = 0
+        let standalone_acc: u64 = 0
+        while ptr < fixture.len() {
+            let v = read_varint(fixture, mut ptr) ?? 0u32
+            standalone_acc = standalone_acc.wrapping_add(v.to_u64())
+        }
+        acc = acc.wrapping_add(method_acc).wrapping_add(standalone_acc)
+    }
+    acc
+}
