@@ -1,0 +1,256 @@
+namespace proto_normalize
+
+const USAGE: str = "usage: proto-normalize normalize <input-descriptor-set.pb> <output-descriptor-set.pb>\n       proto-normalize regen --bproto PATH --proto-path DIR --out DIR [--protoc PATH] <proto files...>\n       proto-normalize check --bproto PATH --proto-path DIR --out DIR [--protoc PATH] <proto files...>"
+const TEMP_DIR: str = "/tmp/opencode"
+
+fn ensure_temp_dir() -> bool needs { std.sys.Fs } {
+    let exists: bool = try {
+        std.sys.Fs.exists(TEMP_DIR)?
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if exists {
+        return true
+    }
+    try {
+        std.sys.Fs.make_dir_all(TEMP_DIR)?
+    } catch {
+        std.sys.IoError { .. } => return false
+    }
+    true
+}
+
+fn print_stats(stats: NormalizeStats) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("proto-normalize: files ${stats.files_in} -> ${stats.files_out} (dropped ${stats.files_dropped}); syntax->proto3 ${stats.syntax_set_proto3}; dropped extends ${stats.extends_dropped}, extension ranges ${stats.extension_ranges_dropped}, descriptor deps ${stats.dependencies_dropped}; required->optional ${stats.required_to_optional}; fields optional ${stats.fields_marked_optional}; packed=false added ${stats.packed_false_added}; defaults dropped ${stats.default_values_dropped}; enum dummy zeros ${stats.enum_dummy_zero_inserted}, zeros moved first ${stats.enum_zero_moved_first}")
+    for i in 0..stats.dummy_zero_enums.len() {
+        std.sys.Stdio.eprintln("proto-normalize: inserted ZzDummyZero in enum ${stats.dummy_zero_enums[i]}")
+    }
+    for i in 0..stats.zero_moved_enums.len() {
+        std.sys.Stdio.eprintln("proto-normalize: moved existing zero first in enum ${stats.zero_moved_enums[i]}")
+    }
+}
+
+fn run_process(program: str, args: Vec<str>) -> u8 needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    for i in 0..args.len() {
+        std.sys.arg(mut cmd, args[i])
+    }
+    let out: std.sys.Output = std.sys.Process.run_status(cmd)?
+    if out.stdout.len() > 0 {
+        let stdout_bytes = std.bytes.of_str(out.stdout)
+        std.sys.Stdio.write_out(stdout_bytes.view_of())?
+    }
+    if out.stderr.len() > 0 {
+        std.sys.Stdio.eprintln(out.stderr)
+    }
+    match out.status {
+        .Code { code } => code,
+        _ => 1u8,
+    }
+}
+
+fn normalize_bytes_to_file(input: str, output: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let raw: Vec<u8> = try {
+        std.sys.Fs.read(input)?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("proto-normalize: cannot read ${input}: ${e}")
+            return 1
+        },
+    }
+    let result: NormalizeResult = try {
+        normalize_descriptor_set(raw.view_of())?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("proto-normalize: invalid descriptor set: ${e}")
+            return 1
+        },
+    }
+    try {
+        std.sys.Fs.write(output, result.bytes)?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("proto-normalize: cannot write ${output}: ${e}")
+            return 1
+        },
+    }
+    print_stats(result.stats)
+    0
+}
+
+fn remove_quiet(path: str) needs { std.sys.Fs } {
+    if try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false } {
+        try { std.sys.Fs.remove(path)? } catch { e => {
+            let _ = e
+        } }
+    }
+}
+
+fn run_pipeline(mode: str, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let protoc: str = "protoc"
+    let bproto: str = ""
+    let proto_path: str = ""
+    let out_dir: str = ""
+    let files: Vec<str> = []
+    let i: u64 = 1
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "--protoc" {
+            i += 1
+            if i >= args.len() {
+                std.sys.Stdio.eprintln("proto-normalize: --protoc needs a value")
+                return 2
+            }
+            protoc = args[i].clone()
+        } else if arg == "--bproto" {
+            i += 1
+            if i >= args.len() {
+                std.sys.Stdio.eprintln("proto-normalize: --bproto needs a value")
+                return 2
+            }
+            bproto = args[i].clone()
+        } else if arg == "--proto-path" {
+            i += 1
+            if i >= args.len() {
+                std.sys.Stdio.eprintln("proto-normalize: --proto-path needs a value")
+                return 2
+            }
+            proto_path = args[i].clone()
+        } else if arg == "--out" {
+            i += 1
+            if i >= args.len() {
+                std.sys.Stdio.eprintln("proto-normalize: --out needs a value")
+                return 2
+            }
+            out_dir = args[i].clone()
+        } else if arg.starts_with("--") {
+            std.sys.Stdio.eprintln("proto-normalize: unknown option ${arg}")
+            return 2
+        } else {
+            files.push(arg.clone())
+        }
+        i += 1
+    }
+    if bproto.len() == 0 || proto_path.len() == 0 || out_dir.len() == 0 || files.len() == 0 {
+        std.sys.Stdio.eprintln(USAGE)
+        return 2
+    }
+    if !ensure_temp_dir() {
+        std.sys.Stdio.eprintln("proto-normalize: cannot create temp directory ${TEMP_DIR}")
+        return 1
+    }
+    let pid: u32 = std.sys.Process.pid()
+    let raw_path: str = "${TEMP_DIR}/proto-normalize-${pid}-raw.pb"
+    let normalized_path: str = "${TEMP_DIR}/proto-normalize-${pid}-normalized.pb"
+
+    let protoc_args: Vec<str> = []
+    protoc_args.push("--proto_path=${proto_path}")
+    protoc_args.push("--descriptor_set_out=${raw_path}")
+    protoc_args.push("--include_imports")
+    for k in 0..files.len() {
+        protoc_args.push(files[k].clone())
+    }
+    let protoc_code: u8 = try {
+        run_process(protoc, protoc_args)?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("proto-normalize: cannot run protoc: ${e}")
+            return 1
+        },
+    }
+    if protoc_code != 0 {
+        std.sys.Stdio.eprintln("proto-normalize: protoc exited ${protoc_code}")
+        remove_quiet(raw_path)
+        return protoc_code
+    }
+    let normalize_code: u8 = normalize_bytes_to_file(raw_path, normalized_path)
+    remove_quiet(raw_path)
+    if normalize_code != 0 {
+        remove_quiet(normalized_path)
+        return normalize_code
+    }
+
+    let bproto_args: Vec<str> = []
+    if mode == "regen" {
+        bproto_args.push("generate")
+    } else {
+        bproto_args.push("check")
+    }
+    bproto_args.push("--out")
+    bproto_args.push(out_dir.clone())
+    bproto_args.push("--descriptor-set")
+    bproto_args.push(normalized_path.clone())
+    let bproto_code: u8 = try {
+        run_process(bproto, bproto_args)?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("proto-normalize: cannot run bproto: ${e}")
+            remove_quiet(normalized_path)
+            return 1
+        },
+    }
+    if bproto_code != 0 {
+        remove_quiet(normalized_path)
+        return bproto_code
+    }
+    if mode == "regen" {
+        let check_args: Vec<str> = [
+            "check",
+            "--out",
+            out_dir.clone(),
+            "--descriptor-set",
+            normalized_path.clone(),
+        ]
+        let check_code: u8 = try {
+            run_process(bproto, check_args)?
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln("proto-normalize: cannot run bproto check: ${e}")
+                remove_quiet(normalized_path)
+                return 1
+            },
+        }
+        remove_quiet(normalized_path)
+        check_code
+    } else {
+        remove_quiet(normalized_path)
+        0
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess } {
+        let raw_args: Vec<std.bytes.Bytes> = std.os.args_bytes()
+        let args: Vec<str> = Vec.with_capacity<str>(raw_args.len())
+        for i in 0..raw_args.len() {
+            let arg: str = try {
+                std.bytes.to_str(raw_args[i].view_of())?
+            } catch {
+                std.Malformed { .. } => {
+                    std.sys.Stdio.eprintln("proto-normalize: argument ${i + 1u64} is not valid UTF-8")
+                    return 2
+                },
+            }
+            args.push(arg)
+        }
+        if args.len() == 0 {
+            std.sys.Stdio.eprintln(USAGE)
+            return 2
+        }
+        let mode: str = args[0].clone()
+        if mode == "normalize" {
+            if args.len() != 3 {
+                std.sys.Stdio.eprintln(USAGE)
+                return 2
+            }
+            let input: str = args[1].clone()
+            let output: str = args[2].clone()
+            return normalize_bytes_to_file(input, output)
+        }
+        if mode == "regen" || mode == "check" {
+            return run_pipeline(mode, args)
+        }
+        std.sys.Stdio.eprintln(USAGE)
+        2
+    }
+}

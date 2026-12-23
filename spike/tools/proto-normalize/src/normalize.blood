@@ -1,0 +1,386 @@
+namespace proto_normalize
+
+// Normalizes a protoc FileDescriptorSet produced from Valve's proto2-style CS2 schemas
+// into the proto3 subset accepted by Blood's bproto / proto.gen v0.0.20.
+pub const DESCRIPTOR_PROTO: str = "google/protobuf/descriptor.proto"
+
+pub struct NormalizeStats {
+    pub files_in: u64 = 0
+    pub files_out: u64 = 0
+    pub files_dropped: u64 = 0
+    pub dependencies_dropped: u64 = 0
+    pub extends_dropped: u64 = 0
+    pub extension_ranges_dropped: u64 = 0
+    pub required_to_optional: u64 = 0
+    pub fields_marked_optional: u64 = 0
+    pub packed_false_added: u64 = 0
+    pub default_values_dropped: u64 = 0
+    pub enum_dummy_zero_inserted: u64 = 0
+    pub enum_zero_moved_first: u64 = 0
+    pub dummy_zero_enums: Vec<str> = []
+    pub zero_moved_enums: Vec<str> = []
+    pub syntax_set_proto3: u64 = 0
+}
+
+pub struct NormalizeResult {
+    pub bytes: Vec<u8>
+    pub stats: NormalizeStats
+}
+
+fn desc_options() -> proto.Options {
+    proto.Options {
+        max_message_bytes: 67_108_864u64
+        max_depth: 128u64
+        max_fields: 4_000_000u64
+        max_unknown_bytes: 67_108_864u64
+        discard_unknown: false
+    }
+}
+
+fn collect_fields(data: [u8]) -> Vec<proto.Field> fails { proto.Error } {
+    let fields: Vec<proto.Field> = []
+    let r = proto.Reader.new(data, desc_options())?
+    while r.next(data)? is .Some(f) {
+        fields.push(f)
+    }
+    fields
+}
+
+fn read_string_field(data: [u8], number: u32) -> str fails { proto.Error } {
+    let fields = collect_fields(data)?
+    let r = proto.Reader.new(data, desc_options())?
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == number && f.wire() is .LengthDelimited {
+            return r.string(data, f)?
+        }
+    }
+    ""
+}
+
+fn read_int32_field(data: [u8], number: u32, fallback: i32) -> i32 fails { proto.Error } {
+    let fields = collect_fields(data)?
+    let r = proto.Reader.new(data, desc_options())?
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == number && f.wire() is .Varint {
+            return r.int32(data, f)?
+        }
+    }
+    fallback
+}
+
+fn has_field_number(data: [u8], number: u32) -> bool fails { proto.Error } {
+    let fields = collect_fields(data)?
+    for i in 0..fields.len() {
+        if fields[i].number() == number { return true }
+    }
+    false
+}
+
+fn build_enum_value(name: str, number: i32) -> Vec<u8> {
+    let w = proto.Writer.new()
+    w.present_string(1, name)
+    w.present_int32(2, number)
+    w.finish()
+}
+
+fn unique_dummy_name(existing: Vec<str>) -> str {
+    let candidate: str = "ZzDummyZero"
+    let suffix: u64 = 0
+    while existing.contains(candidate) {
+        candidate = "ZzDummyZero_${suffix}"
+        suffix += 1
+    }
+    candidate
+}
+
+fn message_is_map_entry(data: [u8]) -> bool fails { proto.Error } {
+    let fields = collect_fields(data)?
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == 7 && f.wire() is .LengthDelimited {
+            let options_data: [u8] = f.payload(data)
+            let option_fields = collect_fields(options_data)?
+            let or = proto.Reader.new(options_data, desc_options())?
+            for j in 0..option_fields.len() {
+                let g = option_fields[j]
+                if g.number() == 7 && g.wire() is .Varint && or.bool(options_data, g)? {
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
+
+fn normalize_enum(data: [u8], mut stats: NormalizeStats) -> Vec<u8> fails { proto.Error } {
+    let fields = collect_fields(data)?
+    let enum_name: str = read_string_field(data, 1)?
+    let value_field_positions: Vec<u64> = []
+    let value_numbers: Vec<i32> = []
+    let value_names: Vec<str> = []
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == 2 && f.wire() is .LengthDelimited {
+            let vdata: [u8] = f.payload(data)
+            value_field_positions.push(i)
+            value_names.push(read_string_field(vdata, 1)?)
+            value_numbers.push(read_int32_field(vdata, 2, 0)?)
+        }
+    }
+    let action: i32 = 0
+    let zero_index: u64 = 0
+    if value_numbers.len() > 0 && value_numbers[0] != 0 {
+        let found_zero: bool = false
+        for k in 0..value_numbers.len() {
+            if value_numbers[k] == 0 && !found_zero {
+                zero_index = k
+                found_zero = true
+            }
+        }
+        if found_zero {
+            action = 1
+        } else {
+            action = 2
+        }
+    }
+    let w = proto.Writer.new()
+    let values_started: bool = false
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == 2 && f.wire() is .LengthDelimited {
+            if !values_started {
+                if action == 1 {
+                    let zero_field = fields[value_field_positions[zero_index]]
+                    let payload: [u8] = zero_field.payload(data)
+                    w.message(2, payload)
+                    stats.enum_zero_moved_first += 1
+                    stats.zero_moved_enums.push(enum_name.clone())
+                } else if action == 2 {
+                    let dummy_name: str = unique_dummy_name(value_names)
+                    let dummy: Vec<u8> = build_enum_value(dummy_name, 0)
+                    w.message(2, dummy.view_of())
+                    stats.enum_dummy_zero_inserted += 1
+                    stats.dummy_zero_enums.push(enum_name.clone())
+                }
+                values_started = true
+            }
+            if action == 1 && i == value_field_positions[zero_index] {
+                continue
+            }
+            let payload2: [u8] = f.payload(data)
+            w.message(2, payload2)
+        } else {
+            w.raw(f.raw(data))
+        }
+    }
+    w.finish()
+}
+
+fn field_type_is_packable(typ: i32) -> bool {
+    (typ >= 1 && typ <= 8) || (typ >= 13 && typ <= 18)
+}
+
+fn field_packed_option(options_data: [u8]) -> Option<bool> fails { proto.Error } {
+    let fields = collect_fields(options_data)?
+    let r = proto.Reader.new(options_data, desc_options())?
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == 2 && f.wire() is .Varint {
+            return .Some(r.bool(options_data, f)?)
+        }
+    }
+    .None
+}
+
+fn set_packed_false(options_data: [u8]) -> Vec<u8> fails { proto.Error } {
+    let fields = collect_fields(options_data)?
+    let w = proto.Writer.new()
+    let saw_packed: bool = false
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == 2 && f.wire() is .Varint {
+            w.present_bool(2, false)
+            saw_packed = true
+        } else {
+            w.raw(f.raw(options_data))
+        }
+    }
+    if !saw_packed {
+        w.present_bool(2, false)
+    }
+    w.finish()
+}
+
+fn normalize_field(data: [u8], parent_is_map_entry: bool, mut stats: NormalizeStats) -> Vec<u8> fails { proto.Error } {
+    let fields = collect_fields(data)?
+    let label: i32 = read_int32_field(data, 4, 1)?
+    let typ: i32 = read_int32_field(data, 5, 0)?
+    let in_oneof: bool = has_field_number(data, 9)?
+    let repeated: bool = label == 3
+    let required: bool = label == 2
+    let packable_repeated: bool = repeated && field_type_is_packable(typ)
+    let want_optional: bool = !repeated && !in_oneof && !parent_is_map_entry
+    if required {
+        stats.required_to_optional += 1
+    }
+    let w = proto.Writer.new()
+    let saw_label: bool = false
+    let saw_options: bool = false
+    for i in 0..fields.len() {
+        let f = fields[i]
+        let number = f.number()
+        if number == 4 {
+            let normalized_label: i32 = if repeated { 3 } else { 1 }
+            w.present_int32(4, normalized_label)
+            saw_label = true
+        } else if number == 7 {
+            stats.default_values_dropped += 1
+        } else if number == 8 && f.wire() is .LengthDelimited {
+            saw_options = true
+            let options_data: [u8] = f.payload(data)
+            if packable_repeated && field_packed_option(options_data)? is .None {
+                let rewritten = set_packed_false(options_data)?
+                w.message(8, rewritten.view_of())
+                stats.packed_false_added += 1
+            } else {
+                w.raw(f.raw(data))
+            }
+        } else if number == 17 {
+            // Rewritten below for exactly the singular fields that keep presence.
+        } else {
+            w.raw(f.raw(data))
+        }
+    }
+    if !saw_label {
+        w.present_int32(4, if repeated { 3 } else { 1 })
+    }
+    if packable_repeated && !saw_options {
+        let options_data: [u8] = []
+        let rewritten = set_packed_false(options_data)?
+        w.message(8, rewritten.view_of())
+        stats.packed_false_added += 1
+    }
+    if want_optional {
+        w.present_bool(17, true)
+        stats.fields_marked_optional += 1
+    }
+    w.finish()
+}
+
+fn normalize_message(data: [u8], mut stats: NormalizeStats) -> Vec<u8> fails { proto.Error } {
+    let fields = collect_fields(data)?
+    let is_map_entry: bool = message_is_map_entry(data)?
+    let w = proto.Writer.new()
+    for i in 0..fields.len() {
+        let f = fields[i]
+        let number = f.number()
+        if number == 2 && f.wire() is .LengthDelimited {
+            let sub: [u8] = f.payload(data)
+            let out = normalize_field(sub, is_map_entry, mut stats)?
+            w.message(2, out.view_of())
+        } else if number == 3 && f.wire() is .LengthDelimited {
+            let sub2: [u8] = f.payload(data)
+            let out2 = normalize_message(sub2, mut stats)?
+            w.message(3, out2.view_of())
+        } else if number == 4 && f.wire() is .LengthDelimited {
+            let sub3: [u8] = f.payload(data)
+            let out3 = normalize_enum(sub3, mut stats)?
+            w.message(4, out3.view_of())
+        } else if number == 5 && f.wire() is .LengthDelimited {
+            stats.extension_ranges_dropped += 1
+        } else if number == 6 && f.wire() is .LengthDelimited {
+            stats.extends_dropped += 1
+        } else {
+            w.raw(f.raw(data))
+        }
+    }
+    w.finish()
+}
+
+fn normalize_file(data: [u8], mut stats: NormalizeStats) -> Vec<u8> fails { proto.Error } {
+    let fields = collect_fields(data)?
+    let r = proto.Reader.new(data, desc_options())?
+    let dep_map: Vec<i64> = []
+    let kept_deps: u64 = 0
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == 3 && f.wire() is .LengthDelimited {
+            let dep = r.string(data, f)?
+            if dep == DESCRIPTOR_PROTO {
+                dep_map.push(-1)
+            } else {
+                dep_map.push(kept_deps.to_i64())
+                kept_deps += 1
+            }
+        }
+    }
+    let w = proto.Writer.new()
+    for i in 0..fields.len() {
+        let f = fields[i]
+        let number = f.number()
+        if number == 3 && f.wire() is .LengthDelimited {
+            let dep = r.string(data, f)?
+            if dep == DESCRIPTOR_PROTO {
+                stats.dependencies_dropped += 1
+            } else {
+                w.string(3, dep)
+            }
+        } else if number == 7 && f.wire() is .LengthDelimited {
+            stats.extends_dropped += 1
+        } else if (number == 10 || number == 11) && (f.wire() is .Varint || f.wire() is .LengthDelimited) {
+            let values: Vec<i32> = []
+            r.read_repeated_int32(data, f, mut values)?
+            for v in values {
+                if v >= 0 && v.to_u64() < dep_map.len() && dep_map[v.to_u64()] >= 0 {
+                    let mapped: i32 = dep_map[v.to_u64()].to_i32()
+                    if number == 10 {
+                        w.present_int32(10u32, mapped)
+                    } else {
+                        w.present_int32(11u32, mapped)
+                    }
+                }
+            }
+        } else if number == 12 {
+            // Replaced with syntax = "proto3" after the file's other fields.
+        } else if number == 4 && f.wire() is .LengthDelimited {
+            let sub: [u8] = f.payload(data)
+            let out = normalize_message(sub, mut stats)?
+            w.message(4, out.view_of())
+        } else if number == 5 && f.wire() is .LengthDelimited {
+            let sub2: [u8] = f.payload(data)
+            let out2 = normalize_enum(sub2, mut stats)?
+            w.message(5, out2.view_of())
+        } else {
+            w.raw(f.raw(data))
+        }
+    }
+    w.string(12, "proto3")
+    stats.syntax_set_proto3 += 1
+    w.finish()
+}
+
+pub fn normalize_descriptor_set(bytes: [u8]) -> NormalizeResult fails { proto.Error } {
+    let stats: NormalizeStats = NormalizeStats {}
+    let fields = collect_fields(bytes)?
+    let w = proto.Writer.new()
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == 1 && f.wire() is .LengthDelimited {
+            stats.files_in += 1
+            let payload: [u8] = f.payload(bytes)
+            let file_name: str = read_string_field(payload, 1)?
+            if file_name == DESCRIPTOR_PROTO {
+                stats.files_dropped += 1
+                continue
+            }
+            let out = normalize_file(payload, mut stats)?
+            stats.files_out += 1
+            w.message(1, out.view_of())
+        } else {
+            w.raw(f.raw(bytes))
+        }
+    }
+    NormalizeResult { bytes: w.finish(), stats }
+}

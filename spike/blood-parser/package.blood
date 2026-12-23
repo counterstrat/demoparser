@@ -1,6 +1,6 @@
 Package {
     name: "blood_parser"
     version: "0.1.0"
-    toolchain: "0.0.19"
-    deps: [Dep { name: "snappy", source: .Blood }]
+    toolchain: "0.0.20"
+    deps: [Dep { name: "snappy", source: .Blood }, Dep { name: "proto", source: .Blood }]
 }

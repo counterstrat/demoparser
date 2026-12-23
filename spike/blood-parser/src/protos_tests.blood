@@ -1,0 +1,881 @@
+namespace blood_parser
+
+@derive(Copy, std.Json)
+struct GoldenPacketEntitiesAlt {
+    entity_index: Option<i32>
+    baseline_index: Option<i32>
+}
+
+@derive(std.Json)
+struct GoldenPacketEntitiesNonTransmitted {
+    header_count: Option<i32>
+    data: Option<str>
+}
+
+@derive(std.Json)
+struct GoldenPacketEntitiesOutofpvs {
+    count: Option<i32>
+    data: Option<str>
+}
+
+@derive(std.Json)
+struct GoldenPacketEntities {
+    name: str
+    bytes_hex: str
+    max_entries: Option<i32>
+    updated_entries: Option<i32>
+    legacy_is_delta: Option<bool>
+    update_baseline: Option<bool>
+    baseline: Option<i32>
+    delta_from: Option<i32>
+    entity_data: Option<str>
+    pending_full_frame: Option<bool>
+    active_spawngroup_handle: Option<u32>
+    max_spawngroup_creationsequence: Option<u32>
+    last_cmd_number_executed: Option<u32>
+    last_cmd_number_recv_delta: Option<i32>
+    server_tick: Option<u32>
+    serialized_entities: Option<str>
+    alternate_baselines: Vec<GoldenPacketEntitiesAlt>
+    has_pvs_vis_bits_deprecated: Option<u32>
+    cmd_recv_status: Vec<i32>
+    non_transmitted_entities: Option<GoldenPacketEntitiesNonTransmitted>
+    cq_starved_command_ticks: Option<u32>
+    cq_discarded_command_ticks: Option<u32>
+    outofpvs_entity_updates: Option<GoldenPacketEntitiesOutofpvs>
+    dev_padding: Option<str>
+}
+
+@derive(std.Json)
+struct GoldenCreateStringTable {
+    name: str
+    bytes_hex: str
+    table_name: Option<str>
+    num_entries: Option<i32>
+    user_data_fixed_size: Option<bool>
+    user_data_size: Option<i32>
+    user_data_size_bits: Option<i32>
+    flags: Option<i32>
+    string_data: Option<str>
+    data_compressed: Option<bool>
+    using_varint_bitcounts: Option<bool>
+}
+
+@derive(std.Json)
+struct GoldenUpdateStringTable {
+    name: str
+    bytes_hex: str
+    table_id: Option<i32>
+    num_changed_entries: Option<i32>
+    string_data: Option<str>
+}
+
+@derive(std.Json)
+struct GoldenEmptyMessage {
+    name: str
+    bytes_hex: str
+}
+
+@derive(std.Json)
+struct GoldenGameEventListKey {
+    key_type: Option<i32>
+    name: Option<str>
+}
+
+@derive(std.Json)
+struct GoldenGameEventListDescriptor {
+    eventid: Option<i32>
+    name: Option<str>
+    keys: Vec<GoldenGameEventListKey>
+}
+
+@derive(std.Json)
+struct GoldenGameEventList {
+    name: str
+    bytes_hex: str
+    descriptors: Vec<GoldenGameEventListDescriptor>
+}
+
+@derive(std.Json)
+struct GoldenQuantizedFloatAlias {
+    name: Option<str>
+    bit_count: Option<i32>
+    encode_flags: Option<i32>
+    min_value: Option<f32>
+    max_value: Option<f32>
+    validate: Option<bool>
+}
+
+@derive(std.Json)
+struct GoldenGameSessionConfig {
+    name: str = ""
+    bytes_hex: str = ""
+    is_multiplayer: Option<bool>
+    is_loadsavegame: Option<bool>
+    is_background_map: Option<bool>
+    is_headless: Option<bool>
+    min_client_limit: Option<u32>
+    max_client_limit: Option<u32>
+    max_clients: Option<u32>
+    tick_interval: Option<u32>
+    hostname: Option<str>
+    savegamename: Option<str>
+    s1_mapname: Option<str>
+    gamemode: Option<str>
+    server_ip_address: Option<str>
+    data: Option<str>
+    is_localonly: Option<bool>
+    no_steam_server: Option<bool>
+    is_transition: Option<bool>
+    previouslevel: Option<str>
+    landmarkname: Option<str>
+    quantized_float_encoder_aliases: Vec<GoldenQuantizedFloatAlias>
+    max_coord: Option<f32>
+}
+
+@derive(std.Json)
+struct GoldenServerInfo {
+    name: str
+    bytes_hex: str
+    protocol: Option<i32>
+    server_count: Option<i32>
+    is_dedicated: Option<bool>
+    is_hltv: Option<bool>
+    c_os: Option<i32>
+    max_clients: Option<i32>
+    max_classes: Option<i32>
+    player_slot: Option<i32>
+    tick_interval: Option<f32>
+    game_dir: Option<str>
+    map_name: Option<str>
+    sky_name: Option<str>
+    host_name: Option<str>
+    addon_name: Option<str>
+    game_session_config: Option<GoldenGameSessionConfig>
+    game_session_manifest: Option<str>
+}
+
+@derive(std.Json)
+struct GoldenServerUserCmd {
+    data: Option<str>
+    cmd_number: Option<i32>
+    player_slot: Option<i32>
+    server_tick_executed: Option<i32>
+    client_tick: Option<i32>
+    delta_data: Option<str>
+    delta_processed: Option<bool>
+}
+
+@derive(std.Json)
+struct GoldenUserCommands {
+    name: str
+    bytes_hex: str
+    commands: Vec<GoldenServerUserCmd>
+}
+
+@derive(std.Json)
+struct GoldenPlayerInfo {
+    name: str
+    bytes_hex: str
+    player_name: Option<str>
+    xuid: Option<u64>
+    userid: Option<i32>
+    steamid: Option<u64>
+    fakeplayer: Option<bool>
+    ishltv: Option<bool>
+    clan_member: Option<bool>
+    clan_officer: Option<bool>
+}
+
+@derive(std.Json)
+struct GoldenEntityMsg {
+    name: str
+    bytes_hex: str
+    target_entity: Option<u32>
+}
+
+@derive(std.Json)
+struct GoldenVector {
+    name: str = ""
+    bytes_hex: str = ""
+    x: Option<f32>
+    y: Option<f32>
+    z: Option<f32>
+    w: Option<f32>
+}
+
+@derive(std.Json)
+struct GoldenQAngle {
+    name: str
+    bytes_hex: str
+    x: Option<f32>
+    y: Option<f32>
+    z: Option<f32>
+}
+
+@derive(std.Json)
+struct GoldenQuaternion {
+    name: str = ""
+    bytes_hex: str = ""
+    x: Option<f32>
+    y: Option<f32>
+    z: Option<f32>
+    w: Option<f32>
+}
+
+@derive(std.Json)
+struct GoldenTransform {
+    name: str
+    bytes_hex: str
+    position: Option<GoldenVector>
+    scale: Option<f32>
+    orientation: Option<GoldenQuaternion>
+}
+
+@derive(std.Json)
+struct GoldenRGBA {
+    name: str
+    bytes_hex: str
+    r: Option<i32>
+    g: Option<i32>
+    b: Option<i32>
+    a: Option<i32>
+}
+
+@derive(std.Json)
+struct GoldenCVar {
+    cvar_name: Option<str>
+    value: Option<str>
+}
+
+@derive(std.Json)
+struct GoldenCVars {
+    name: str = ""
+    bytes_hex: str = ""
+    cvars: Vec<GoldenCVar>
+}
+
+@derive(std.Json)
+struct GoldenGameEventKey {
+    key_type: Option<i32>
+    val_string: Option<str>
+    val_float: Option<f32>
+    val_long: Option<i32>
+    val_short: Option<i32>
+    val_byte: Option<i32>
+    val_bool: Option<bool>
+    val_uint64: Option<u64>
+}
+
+@derive(std.Json)
+struct GoldenGameEvent {
+    name: str = ""
+    bytes_hex: str = ""
+    event_name: Option<str>
+    eventid: Option<i32>
+    keys: Vec<GoldenGameEventKey>
+}
+
+@derive(std.Json)
+struct GoldenListGameEvent {
+    tick: Option<i32>
+    event: Option<GoldenGameEvent>
+}
+
+@derive(std.Json)
+struct GoldenListGameEvents {
+    name: str
+    bytes_hex: str
+    events: Vec<GoldenListGameEvent>
+}
+
+@derive(std.Json)
+struct GoldenListenEvents {
+    name: str
+    bytes_hex: str
+    event_mask: Vec<u32>
+}
+
+@derive(std.Json)
+struct GoldenNetTick {
+    name: str
+    bytes_hex: str
+    tick: Option<u32>
+    host_computationtime: Option<u32>
+    host_computationtime_std_deviation: Option<u32>
+    legacy_host_loss: Option<u32>
+    host_unfiltered_frametime: Option<u32>
+    hltv_replay_flags: Option<u32>
+    expected_long_tick: Option<u32>
+    expected_long_tick_reason: Option<str>
+    host_frame_dropped_pct_x10: Option<u32>
+    host_frame_irregular_arrival_pct_x10: Option<u32>
+}
+
+@derive(std.Json)
+struct GoldenStringCmd {
+    name: str
+    bytes_hex: str
+    command: Option<str>
+    prediction_sync: Option<u32>
+}
+
+@derive(std.Json)
+struct GoldenSetConVar {
+    name: str
+    bytes_hex: str
+    convars: Option<GoldenCVars>
+}
+
+@derive(std.Json)
+struct GoldenSignonState {
+    name: str
+    bytes_hex: str
+    signon_state: Option<i32>
+    spawn_count: Option<u32>
+    num_server_players: Option<u32>
+    players_networkids: Vec<str>
+    map_name: Option<str>
+    addons: Option<str>
+}
+
+@derive(std.Json)
+struct GoldenProtosFile {
+    version: u64
+    packet_entities: Vec<GoldenPacketEntities>
+    create_string_table: Vec<GoldenCreateStringTable>
+    update_string_table: Vec<GoldenUpdateStringTable>
+    clear_all_string_tables: Vec<GoldenEmptyMessage>
+    game_event_list: Vec<GoldenGameEventList>
+    server_info: Vec<GoldenServerInfo>
+    user_commands: Vec<GoldenUserCommands>
+    player_info: Vec<GoldenPlayerInfo>
+    entity_msg: Vec<GoldenEntityMsg>
+    vector: Vec<GoldenVector>
+    qangle: Vec<GoldenQAngle>
+    quaternion: Vec<GoldenQuaternion>
+    transform: Vec<GoldenTransform>
+    rgba: Vec<GoldenRGBA>
+    cvars: Vec<GoldenCVars>
+    game_event: Vec<GoldenGameEvent>
+    list_game_events: Vec<GoldenListGameEvents>
+    listen_events: Vec<GoldenListenEvents>
+    net_tick: Vec<GoldenNetTick>
+    net_string_cmd: Vec<GoldenStringCmd>
+    net_set_convar: Vec<GoldenSetConVar>
+    net_signon_state: Vec<GoldenSignonState>
+    game_session_config: Vec<GoldenGameSessionConfig>
+}
+
+fn pb_hex_nibble(c: u8) -> u8 {
+    if c >= '0' && c <= '9' {
+        c - '0'
+    } else if c >= 'a' && c <= 'f' {
+        c - 'a' + 10
+    } else {
+        c - 'A' + 10
+    }
+}
+
+fn pb_hex_decode(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let count = s.len() / 2
+    for i in 0..count {
+        let hi = pb_hex_nibble(s.byte(i * 2))
+        let lo = pb_hex_nibble(s.byte(i * 2 + 1))
+        out.push((hi << 4) | lo)
+    }
+    out
+}
+
+fn pb_opt_hex(want: Option<str>) -> Option<Vec<u8>> {
+    match want {
+        .Some(h) => .Some(pb_hex_decode(h)),
+        .None => .None,
+    }
+}
+
+fn pb_load_golden() -> GoldenProtosFile needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let a = "../golden/protos/protos.json"
+    let b = "spike/golden/protos/protos.json"
+    let exists = try { std.sys.Fs.exists(a)? } catch { std.sys.IoError { .. } => false }
+    let text = if exists {
+        std.sys.Fs.read_text(a)?
+    } else {
+        std.sys.Fs.read_text(b)?
+    }
+    let golden = std.json.decode<GoldenProtosFile>(text)?
+    golden
+}
+
+fn pb_assert_alt(got: CSVCMsg_PacketEntities_alternate_baseline_t, want: GoldenPacketEntitiesAlt) {
+    assert got.entity_index == want.entity_index
+    assert got.baseline_index == want.baseline_index
+}
+
+fn pb_assert_non_transmitted(got: CSVCMsg_PacketEntities_non_transmitted_entities_t, want: GoldenPacketEntitiesNonTransmitted) {
+    assert got.header_count == want.header_count
+    assert got.data == pb_opt_hex(want.data)
+}
+
+fn pb_assert_outofpvs(got: CSVCMsg_PacketEntities_outofpvs_entity_updates_t, want: GoldenPacketEntitiesOutofpvs) {
+    assert got.count == want.count
+    assert got.data == pb_opt_hex(want.data)
+}
+
+fn pb_assert_packet_entities(got: CSVCMsg_PacketEntities, want: GoldenPacketEntities) {
+    assert got.max_entries == want.max_entries
+    assert got.updated_entries == want.updated_entries
+    assert got.legacy_is_delta == want.legacy_is_delta
+    assert got.update_baseline == want.update_baseline
+    assert got.baseline == want.baseline
+    assert got.delta_from == want.delta_from
+    assert got.entity_data == pb_opt_hex(want.entity_data)
+    assert got.pending_full_frame == want.pending_full_frame
+    assert got.active_spawngroup_handle == want.active_spawngroup_handle
+    assert got.max_spawngroup_creationsequence == want.max_spawngroup_creationsequence
+    assert got.last_cmd_number_executed == want.last_cmd_number_executed
+    assert got.last_cmd_number_recv_delta == want.last_cmd_number_recv_delta
+    assert got.server_tick == want.server_tick
+    assert got.serialized_entities == pb_opt_hex(want.serialized_entities)
+    assert got.alternate_baselines.len() == want.alternate_baselines.len()
+    for i in 0..want.alternate_baselines.len() {
+        pb_assert_alt(got.alternate_baselines[i], want.alternate_baselines[i])
+    }
+    assert got.has_pvs_vis_bits_deprecated == want.has_pvs_vis_bits_deprecated
+    assert got.cmd_recv_status == want.cmd_recv_status
+    match got.non_transmitted_entities {
+        .Some(g) => {
+            let .Some(w) = want.non_transmitted_entities else { assert false; return }
+            pb_assert_non_transmitted(g, w)
+        }
+        .None => assert want.non_transmitted_entities is .None,
+    }
+    assert got.cq_starved_command_ticks == want.cq_starved_command_ticks
+    assert got.cq_discarded_command_ticks == want.cq_discarded_command_ticks
+    match got.outofpvs_entity_updates {
+        .Some(g) => {
+            let .Some(w) = want.outofpvs_entity_updates else { assert false; return }
+            pb_assert_outofpvs(g, w)
+        }
+        .None => assert want.outofpvs_entity_updates is .None,
+    }
+    assert got.dev_padding == pb_opt_hex(want.dev_padding)
+}
+
+fn pb_assert_create_string_table(got: CSVCMsg_CreateStringTable, want: GoldenCreateStringTable) {
+    assert got.name == want.table_name
+    assert got.num_entries == want.num_entries
+    assert got.user_data_fixed_size == want.user_data_fixed_size
+    assert got.user_data_size == want.user_data_size
+    assert got.user_data_size_bits == want.user_data_size_bits
+    assert got.flags == want.flags
+    assert got.string_data == pb_opt_hex(want.string_data)
+    assert got.data_compressed == want.data_compressed
+    assert got.using_varint_bitcounts == want.using_varint_bitcounts
+}
+
+fn pb_assert_update_string_table(got: CSVCMsg_UpdateStringTable, want: GoldenUpdateStringTable) {
+    assert got.table_id == want.table_id
+    assert got.num_changed_entries == want.num_changed_entries
+    assert got.string_data == pb_opt_hex(want.string_data)
+}
+
+fn pb_assert_game_event_list_key(got: CSVCMsg_GameEventList_key_t, want: GoldenGameEventListKey) {
+    assert got.r#type == want.key_type
+    assert got.name == want.name
+}
+
+fn pb_assert_game_event_list_descriptor(got: CSVCMsg_GameEventList_descriptor_t, want: GoldenGameEventListDescriptor) {
+    assert got.eventid == want.eventid
+    assert got.name == want.name
+    assert got.keys.len() == want.keys.len()
+    for i in 0..want.keys.len() {
+        pb_assert_game_event_list_key(got.keys[i], want.keys[i])
+    }
+}
+
+fn pb_assert_game_event_list(got: CSVCMsg_GameEventList, want: GoldenGameEventList) {
+    assert got.descriptors.len() == want.descriptors.len()
+    for i in 0..want.descriptors.len() {
+        pb_assert_game_event_list_descriptor(got.descriptors[i], want.descriptors[i])
+    }
+}
+
+fn pb_assert_quantized_alias(got: QuantizedFloatEncoderAlias_t, want: GoldenQuantizedFloatAlias) {
+    assert got.name == want.name
+    assert got.bit_count == want.bit_count
+    assert got.encode_flags == want.encode_flags
+    assert got.min_value == want.min_value
+    assert got.max_value == want.max_value
+    assert got.validate == want.validate
+}
+
+fn pb_assert_game_session_config(got: CSVCMsg_GameSessionConfiguration, want: GoldenGameSessionConfig) {
+    assert got.is_multiplayer == want.is_multiplayer
+    assert got.is_loadsavegame == want.is_loadsavegame
+    assert got.is_background_map == want.is_background_map
+    assert got.is_headless == want.is_headless
+    assert got.min_client_limit == want.min_client_limit
+    assert got.max_client_limit == want.max_client_limit
+    assert got.max_clients == want.max_clients
+    assert got.tick_interval == want.tick_interval
+    assert got.hostname == want.hostname
+    assert got.savegamename == want.savegamename
+    assert got.s1_mapname == want.s1_mapname
+    assert got.gamemode == want.gamemode
+    assert got.server_ip_address == want.server_ip_address
+    assert got.data == pb_opt_hex(want.data)
+    assert got.is_localonly == want.is_localonly
+    assert got.no_steam_server == want.no_steam_server
+    assert got.is_transition == want.is_transition
+    assert got.previouslevel == want.previouslevel
+    assert got.landmarkname == want.landmarkname
+    assert got.quantized_float_encoder_aliases.len() == want.quantized_float_encoder_aliases.len()
+    for i in 0..want.quantized_float_encoder_aliases.len() {
+        pb_assert_quantized_alias(got.quantized_float_encoder_aliases[i], want.quantized_float_encoder_aliases[i])
+    }
+    assert got.max_coord == want.max_coord
+}
+
+fn pb_assert_server_info(got: CSVCMsg_ServerInfo, want: GoldenServerInfo) {
+    assert got.protocol == want.protocol
+    assert got.server_count == want.server_count
+    assert got.is_dedicated == want.is_dedicated
+    assert got.is_hltv == want.is_hltv
+    assert got.c_os == want.c_os
+    assert got.max_clients == want.max_clients
+    assert got.max_classes == want.max_classes
+    assert got.player_slot == want.player_slot
+    assert got.tick_interval == want.tick_interval
+    assert got.game_dir == want.game_dir
+    assert got.map_name == want.map_name
+    assert got.sky_name == want.sky_name
+    assert got.host_name == want.host_name
+    assert got.addon_name == want.addon_name
+    match got.game_session_config {
+        .Some(g) => {
+            let .Some(w) = want.game_session_config else { assert false; return }
+            pb_assert_game_session_config(g, w)
+        }
+        .None => assert want.game_session_config is .None,
+    }
+    assert got.game_session_manifest == pb_opt_hex(want.game_session_manifest)
+}
+
+fn pb_assert_server_user_cmd(got: CMsgServerUserCmd, want: GoldenServerUserCmd) {
+    assert got.data == pb_opt_hex(want.data)
+    assert got.cmd_number == want.cmd_number
+    assert got.player_slot == want.player_slot
+    assert got.server_tick_executed == want.server_tick_executed
+    assert got.client_tick == want.client_tick
+    assert got.delta_data == pb_opt_hex(want.delta_data)
+    assert got.delta_processed == want.delta_processed
+}
+
+fn pb_assert_user_commands(got: CSVCMsg_UserCommands, want: GoldenUserCommands) {
+    assert got.commands.len() == want.commands.len()
+    for i in 0..want.commands.len() {
+        pb_assert_server_user_cmd(got.commands[i], want.commands[i])
+    }
+}
+
+fn pb_assert_player_info(got: CMsgPlayerInfo, want: GoldenPlayerInfo) {
+    assert got.name == want.player_name
+    assert got.xuid == want.xuid
+    assert got.userid == want.userid
+    assert got.steamid == want.steamid
+    assert got.fakeplayer == want.fakeplayer
+    assert got.ishltv == want.ishltv
+    assert got.clan_member == want.clan_member
+    assert got.clan_officer == want.clan_officer
+}
+
+fn pb_assert_entity_msg(got: CEntityMsg, want: GoldenEntityMsg) {
+    assert got.target_entity == want.target_entity
+}
+
+fn pb_assert_vector(got: CMsgVector, want: GoldenVector) {
+    assert got.x == want.x
+    assert got.y == want.y
+    assert got.z == want.z
+    assert got.w == want.w
+}
+
+fn pb_assert_qangle(got: CMsgQAngle, want: GoldenQAngle) {
+    assert got.x == want.x
+    assert got.y == want.y
+    assert got.z == want.z
+}
+
+fn pb_assert_quaternion(got: CMsgQuaternion, want: GoldenQuaternion) {
+    assert got.x == want.x
+    assert got.y == want.y
+    assert got.z == want.z
+    assert got.w == want.w
+}
+
+fn pb_assert_transform(got: CMsgTransform, want: GoldenTransform) {
+    match got.position {
+        .Some(g) => {
+            let .Some(w) = want.position else { assert false; return }
+            pb_assert_vector(g, w)
+        }
+        .None => assert want.position is .None,
+    }
+    assert got.scale == want.scale
+    match got.orientation {
+        .Some(g) => {
+            let .Some(w) = want.orientation else { assert false; return }
+            pb_assert_quaternion(g, w)
+        }
+        .None => assert want.orientation is .None,
+    }
+}
+
+fn pb_assert_rgba(got: CMsgRGBA, want: GoldenRGBA) {
+    assert got.r == want.r
+    assert got.g == want.g
+    assert got.b == want.b
+    assert got.a == want.a
+}
+
+fn pb_assert_cvars(got: CMsg_CVars, want: GoldenCVars) {
+    assert got.cvars.len() == want.cvars.len()
+    for i in 0..want.cvars.len() {
+        assert got.cvars[i].name == want.cvars[i].cvar_name
+        assert got.cvars[i].value == want.cvars[i].value
+    }
+}
+
+fn pb_assert_game_event_key(got: CSVCMsg_GameEvent_key_t, want: GoldenGameEventKey) {
+    assert got.r#type == want.key_type
+    assert got.val_string == want.val_string
+    assert got.val_float == want.val_float
+    assert got.val_long == want.val_long
+    assert got.val_short == want.val_short
+    assert got.val_byte == want.val_byte
+    assert got.val_bool == want.val_bool
+    assert got.val_uint64 == want.val_uint64
+}
+
+fn pb_assert_game_event(got: CSVCMsg_GameEvent, want: GoldenGameEvent) {
+    assert got.event_name == want.event_name
+    assert got.eventid == want.eventid
+    assert got.keys.len() == want.keys.len()
+    for i in 0..want.keys.len() {
+        pb_assert_game_event_key(got.keys[i], want.keys[i])
+    }
+}
+
+fn pb_assert_list_game_events(got: CSVCMsgList_GameEvents, want: GoldenListGameEvents) {
+    assert got.events.len() == want.events.len()
+    for i in 0..want.events.len() {
+        assert got.events[i].tick == want.events[i].tick
+        match got.events[i].event {
+            .Some(g) => {
+                let .Some(w) = want.events[i].event else { assert false; return }
+                pb_assert_game_event(g, w)
+            }
+            .None => assert want.events[i].event is .None,
+        }
+    }
+}
+
+fn pb_assert_net_tick(got: CNETMsg_Tick, want: GoldenNetTick) {
+    assert got.tick == want.tick
+    assert got.host_computationtime == want.host_computationtime
+    assert got.host_computationtime_std_deviation == want.host_computationtime_std_deviation
+    assert got.legacy_host_loss == want.legacy_host_loss
+    assert got.host_unfiltered_frametime == want.host_unfiltered_frametime
+    assert got.hltv_replay_flags == want.hltv_replay_flags
+    assert got.expected_long_tick == want.expected_long_tick
+    assert got.expected_long_tick_reason == want.expected_long_tick_reason
+    assert got.host_frame_dropped_pct_x10 == want.host_frame_dropped_pct_x10
+    assert got.host_frame_irregular_arrival_pct_x10 == want.host_frame_irregular_arrival_pct_x10
+}
+
+fn pb_assert_string_cmd(got: CNETMsg_StringCmd, want: GoldenStringCmd) {
+    assert got.command == want.command
+    assert got.prediction_sync == want.prediction_sync
+}
+
+fn pb_assert_set_convar(got: CNETMsg_SetConVar, want: GoldenSetConVar) {
+    match got.convars {
+        .Some(g) => {
+            let .Some(w) = want.convars else { assert false; return }
+            pb_assert_cvars(g, w)
+        }
+        .None => assert want.convars is .None,
+    }
+}
+
+fn pb_assert_signon_state(got: CNETMsg_SignonState, want: GoldenSignonState) {
+    match got.signon_state {
+        .Some(s) => {
+            let .Some(w) = want.signon_state else { assert false; return }
+            assert SignonState_t.to_i32(s) == w
+        }
+        .None => assert want.signon_state is .None,
+    }
+    assert got.spawn_count == want.spawn_count
+    assert got.num_server_players == want.num_server_players
+    assert got.players_networkids == want.players_networkids
+    assert got.map_name == want.map_name
+    assert got.addons == want.addons
+}
+
+test "golden: spike protobuf messages decode field-for-field like prost" {
+    provide { std.sys.Host } {
+        let golden = pb_load_golden()?
+        assert golden.version == 1
+        assert golden.packet_entities.len() >= 4
+        assert golden.create_string_table.len() >= 4
+        assert golden.update_string_table.len() >= 4
+        for fx in golden.packet_entities {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CSVCMsg_PacketEntities.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_packet_entities(got, fx)
+        }
+        for fx in golden.create_string_table {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CSVCMsg_CreateStringTable.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_create_string_table(got, fx)
+        }
+        for fx in golden.update_string_table {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CSVCMsg_UpdateStringTable.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_update_string_table(got, fx)
+        }
+        for fx in golden.clear_all_string_tables {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CSVCMsg_ClearAllStringTables.decode(bytes.view_of(), proto.Options.standard())?
+            assert got.unknown.len() == 0
+        }
+        for fx in golden.game_event_list {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CSVCMsg_GameEventList.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_game_event_list(got, fx)
+        }
+        for fx in golden.server_info {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CSVCMsg_ServerInfo.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_server_info(got, fx)
+        }
+        for fx in golden.user_commands {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CSVCMsg_UserCommands.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_user_commands(got, fx)
+        }
+        for fx in golden.player_info {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CMsgPlayerInfo.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_player_info(got, fx)
+        }
+        for fx in golden.entity_msg {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CEntityMsg.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_entity_msg(got, fx)
+        }
+        for fx in golden.vector {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CMsgVector.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_vector(got, fx)
+        }
+        for fx in golden.qangle {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CMsgQAngle.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_qangle(got, fx)
+        }
+        for fx in golden.quaternion {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CMsgQuaternion.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_quaternion(got, fx)
+        }
+        for fx in golden.transform {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CMsgTransform.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_transform(got, fx)
+        }
+        for fx in golden.rgba {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CMsgRGBA.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_rgba(got, fx)
+        }
+        for fx in golden.cvars {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CMsg_CVars.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_cvars(got, fx)
+        }
+        for fx in golden.game_event {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CSVCMsg_GameEvent.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_game_event(got, fx)
+        }
+        for fx in golden.list_game_events {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CSVCMsgList_GameEvents.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_list_game_events(got, fx)
+        }
+        for fx in golden.listen_events {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CCLCMsg_ListenEvents.decode(bytes.view_of(), proto.Options.standard())?
+            assert got.event_mask == fx.event_mask
+            let reencoded = CCLCMsg_ListenEvents.encode(got)
+            assert reencoded == bytes
+        }
+        for fx in golden.net_tick {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CNETMsg_Tick.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_net_tick(got, fx)
+        }
+        for fx in golden.net_string_cmd {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CNETMsg_StringCmd.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_string_cmd(got, fx)
+        }
+        for fx in golden.net_set_convar {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CNETMsg_SetConVar.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_set_convar(got, fx)
+        }
+        for fx in golden.net_signon_state {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CNETMsg_SignonState.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_signon_state(got, fx)
+        }
+        for fx in golden.game_session_config {
+            let bytes = pb_hex_decode(fx.bytes_hex)
+            let got = CSVCMsg_GameSessionConfiguration.decode(bytes.view_of(), proto.Options.standard())?
+            pb_assert_game_session_config(got, fx)
+        }
+    }
+}
+
+test "packet entities delta_data tag 6 decodes on CMsgServerUserCmd" {
+    let wire: [u8] = [0x32, 0x03, 0x08, 0x96, 0x01]
+    let cmd = CMsgServerUserCmd.decode(wire, proto.Options.standard())?
+    let want = pb_hex_decode("089601")
+    assert cmd.delta_data == .Some(want)
+    assert cmd.delta_processed is .None
+}
+
+test "generated codec preserves unknown fields on re-encode" {
+    let bytes = pb_hex_decode("0807a00601")
+    let got = CEntityMsg.decode(bytes.view_of(), proto.Options.standard())?
+    assert got.target_entity == .Some(7u32)
+    assert got.unknown.len() == 3
+    let reencoded = CEntityMsg.encode(got)
+    assert reencoded == bytes
+}
+
+test "decode rejects malformed protobuf wire input" {
+    let bad: [u8] = [0x0b]
+    let code: u64 = try {
+        let _ = CSVCMsg_PacketEntities.decode(bad, proto.Options.standard())?
+        0u64
+    } catch {
+        proto.Error { .. } => 1u64
+    }
+    assert code == 1
+}
