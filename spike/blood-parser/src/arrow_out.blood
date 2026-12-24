@@ -6,6 +6,7 @@ const NAME_NONE: u32 = 0xffff_ffffu32
 struct PlayerLastState {
     present: bool
     steamid: u64
+    entity_id: i32
     flags: u8
     name_code: u32
     x_bits: u32
@@ -17,6 +18,7 @@ struct PlayerLastState {
 pub struct EntitySparseStream {
     ticks: arrow.UInt32Builder
     steamids: arrow.UInt64Builder
+    entity_ids: arrow.Int32Builder
     name_codes: arrow.UInt32Builder
     xs: arrow.Float32Builder
     ys: arrow.Float32Builder
@@ -32,6 +34,7 @@ pub fn EntitySparseStream.new() -> EntitySparseStream {
     EntitySparseStream {
         ticks: arrow.UInt32Builder.with_capacity(0u64)
         steamids: arrow.UInt64Builder.with_capacity(0u64)
+        entity_ids: arrow.Int32Builder.new()
         name_codes: arrow.UInt32Builder.with_capacity(0u64)
         xs: arrow.Float32Builder.with_capacity(0u64)
         ys: arrow.Float32Builder.with_capacity(0u64)
@@ -71,6 +74,7 @@ pub fn EntitySparseStream.emit_row(
     mut s: EntitySparseStream,
     tick: u32,
     steamid: u64,
+    entity_id: i32,
     name: Option<str>,
     x: Option<f32>,
     y: Option<f32>,
@@ -107,10 +111,10 @@ pub fn EntitySparseStream.emit_row(
         0i32
     }
     let found: i64 = -1i64
-    // Dedupe keys on steamid only: concurrent steamid-0 players share one state; use (steamid, pawn entity id) in sinks (see results.md).
+    // State keys on (steamid, entity_id) so concurrent steamid-0 players stay independent.
     for i in 0u64..s.last.len() {
         let st = s.last[i]
-        if st.steamid == steamid {
+        if st.steamid == steamid && st.entity_id == entity_id {
             found = i.to_i64()
             if st.flags == flags && st.name_code == name_code && st.x_bits == x_bits && st.y_bits == y_bits && st.z_bits == z_bits && st.health == h_val {
                 s.skipped += 1u64
@@ -120,6 +124,7 @@ pub fn EntitySparseStream.emit_row(
     }
     s.ticks.append(tick)
     s.steamids.append(steamid)
+    s.entity_ids.append(entity_id)
     if name is .Some(_) {
         s.name_codes.append(name_code)
     } else {
@@ -158,6 +163,7 @@ pub fn EntitySparseStream.emit_row(
         s.last.push(PlayerLastState {
             present: true
             steamid
+            entity_id
             flags
             name_code
             x_bits
@@ -183,6 +189,7 @@ pub fn EntitySparseStream.into_batch(move s: EntitySparseStream) -> arrow.Record
     )?)
     let ticks_arr: arrow.Array = s.ticks.finish()
     let steamids_arr: arrow.Array = s.steamids.finish()
+    let entity_ids_arr: arrow.Array = s.entity_ids.finish()
     let x_arr: arrow.Array = s.xs.finish()
     let y_arr: arrow.Array = s.ys.finish()
     let z_arr: arrow.Array = s.zs.finish()
@@ -195,6 +202,7 @@ pub fn EntitySparseStream.into_batch(move s: EntitySparseStream) -> arrow.Record
     let schema: arrow.Schema = arrow.Schema.new([
         arrow.Field.new("tick", arrow.DataType.UInt32, false),
         arrow.Field.new("steamid", arrow.DataType.UInt64, false),
+        arrow.Field.new("entity_id", arrow.DataType.Int32, false),
         arrow.Field.new_dict("name", move dict_type, true, 1i64),
         arrow.Field.new("X", arrow.DataType.Float32, true),
         arrow.Field.new("Y", arrow.DataType.Float32, true),
@@ -204,6 +212,7 @@ pub fn EntitySparseStream.into_batch(move s: EntitySparseStream) -> arrow.Record
     arrow.RecordBatch.new(move schema, [
         move ticks_arr,
         move steamids_arr,
+        move entity_ids_arr,
         move dict_arr,
         move x_arr,
         move y_arr,

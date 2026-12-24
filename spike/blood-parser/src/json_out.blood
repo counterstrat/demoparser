@@ -15,7 +15,7 @@ fn json_dict_col(batch: arrow.RecordBatch, idx: u64) -> view arrow.DictionaryArr
 }
 
 fn json_read_names(batch: arrow.RecordBatch) -> Vec<str> from { batch } fails { arrow.Error } {
-    let d: view arrow.DictionaryArray = json_dict_col(batch, 2u64)?
+    let d: view arrow.DictionaryArray = json_dict_col(batch, 3u64)?
     let vals: view arrow.Array = d.values()
     if vals is .Binary(bv) {
         let out: Vec<str> = Vec.with_capacity(bv.len())
@@ -52,6 +52,7 @@ fn json_push_row_part(
     mut out: std.bytes.Bytes,
     tick: u32,
     steamid: u64,
+    entity_id: i32,
     name_present: bool,
     name_index: u64,
     encoded_names: Vec<Vec<u8>>,
@@ -64,7 +65,13 @@ fn json_push_row_part(
     out.push_u64(tick.to_u64())
     out.push_str(",\"steamid\":\"")
     out.push_u64(steamid)
-    out.push_str("\",\"name\":")
+    out.push_str("\",\"entity_id\":")
+    if entity_id >= 0i32 {
+        out.push_u64(entity_id.to_u64())
+    } else {
+        out.push_i64(entity_id.to_i64())
+    }
+    out.push_str(",\"name\":")
     if name_present {
         out.push_bytes(encoded_names[name_index].view_of())
     } else {
@@ -100,15 +107,16 @@ fn json_push_row_part(
 pub fn json_write_sparse(batch: arrow.RecordBatch) -> std.bytes.Bytes fails { arrow.Error } {
     let tick_col: view arrow.PrimitiveArray = json_prim_col(batch, 0u64)?
     let steam_col: view arrow.PrimitiveArray = json_prim_col(batch, 1u64)?
-    let name_col: view arrow.DictionaryArray = json_dict_col(batch, 2u64)?
-    let x_col: view arrow.PrimitiveArray = json_prim_col(batch, 3u64)?
-    let y_col: view arrow.PrimitiveArray = json_prim_col(batch, 4u64)?
-    let z_col: view arrow.PrimitiveArray = json_prim_col(batch, 5u64)?
-    let h_col: view arrow.PrimitiveArray = json_prim_col(batch, 6u64)?
+    let entity_col: view arrow.PrimitiveArray = json_prim_col(batch, 2u64)?
+    let name_col: view arrow.DictionaryArray = json_dict_col(batch, 3u64)?
+    let x_col: view arrow.PrimitiveArray = json_prim_col(batch, 4u64)?
+    let y_col: view arrow.PrimitiveArray = json_prim_col(batch, 5u64)?
+    let z_col: view arrow.PrimitiveArray = json_prim_col(batch, 6u64)?
+    let h_col: view arrow.PrimitiveArray = json_prim_col(batch, 7u64)?
     let names: Vec<str> = json_read_names(batch)?
     let encoded_names: Vec<Vec<u8>> = json_encode_names(names)
     let rows: u64 = batch.num_rows()
-    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(rows * 128u64)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(rows * 160u64)
     out.push_str("[")
     for r in 0u64..rows {
         if r > 0u64 {
@@ -127,6 +135,7 @@ pub fn json_write_sparse(batch: arrow.RecordBatch) -> std.bytes.Bytes fails { ar
             mut out,
             tick_col.u32_at(r),
             steam_col.u64_at(r),
+            entity_col.i32_at(r),
             name_present,
             name_index,
             encoded_names,
@@ -143,7 +152,7 @@ pub fn json_write_sparse(batch: arrow.RecordBatch) -> std.bytes.Bytes fails { ar
 pub fn json_write_dense(frame: DenseFrame) -> std.bytes.Bytes fails { arrow.Error } {
     let rows: u64 = frame.flags.len()
     let encoded_names: Vec<Vec<u8>> = json_encode_names(frame.names)
-    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(rows * 128u64)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(rows * 160u64)
     out.push_str("[")
     for r in 0u64..rows {
         if r > 0u64 {
@@ -163,6 +172,7 @@ pub fn json_write_dense(frame: DenseFrame) -> std.bytes.Bytes fails { arrow.Erro
             mut out,
             frame.ticks[r],
             frame.steamids[r],
+            frame.entity_ids[r],
             name_present,
             name_index,
             encoded_names,

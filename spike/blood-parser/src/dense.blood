@@ -1,8 +1,15 @@
 namespace blood_parser
 
+@derive(Copy, Eq, Hash)
+struct PlayerKey {
+    steamid: u64
+    entity_id: i32
+}
+
 pub struct DenseFrame {
     pub ticks: Vec<u32>
     pub steamids: Vec<u64>
+    pub entity_ids: Vec<i32>
     pub flags: Vec<u8>
     pub name_codes: Vec<u32>
     pub xs: Vec<f32>
@@ -27,7 +34,7 @@ fn dense_dict_col(batch: arrow.RecordBatch, idx: u64) -> view arrow.DictionaryAr
 }
 
 fn dense_names(batch: arrow.RecordBatch) -> Vec<str> from { batch } fails { arrow.Error } {
-    let d: view arrow.DictionaryArray = dense_dict_col(batch, 2u64)?
+    let d: view arrow.DictionaryArray = dense_dict_col(batch, 3u64)?
     let vals: view arrow.Array = d.values()
     if vals is .Binary(bv) {
         let out: Vec<str> = Vec.with_capacity(bv.len())
@@ -174,11 +181,12 @@ pub fn DenseFrame.from_sparse(
 ) -> DenseFrame fails { arrow.Error } {
     let tick_col: view arrow.PrimitiveArray = dense_prim_col(batch, 0u64)?
     let steam_col: view arrow.PrimitiveArray = dense_prim_col(batch, 1u64)?
-    let name_col: view arrow.DictionaryArray = dense_dict_col(batch, 2u64)?
-    let x_col: view arrow.PrimitiveArray = dense_prim_col(batch, 3u64)?
-    let y_col: view arrow.PrimitiveArray = dense_prim_col(batch, 4u64)?
-    let z_col: view arrow.PrimitiveArray = dense_prim_col(batch, 5u64)?
-    let h_col: view arrow.PrimitiveArray = dense_prim_col(batch, 6u64)?
+    let entity_col: view arrow.PrimitiveArray = dense_prim_col(batch, 2u64)?
+    let name_col: view arrow.DictionaryArray = dense_dict_col(batch, 3u64)?
+    let x_col: view arrow.PrimitiveArray = dense_prim_col(batch, 4u64)?
+    let y_col: view arrow.PrimitiveArray = dense_prim_col(batch, 5u64)?
+    let z_col: view arrow.PrimitiveArray = dense_prim_col(batch, 6u64)?
+    let h_col: view arrow.PrimitiveArray = dense_prim_col(batch, 7u64)?
     let names: Vec<str> = dense_names(batch)?
     let sparse_rows: u64 = batch.num_rows()
     let tick_count: u64 = ticks.len()
@@ -191,8 +199,9 @@ pub fn DenseFrame.from_sparse(
     let row_slot: Vec<u32> = Vec.with_capacity(sparse_rows)
     let row_tick_idx: Vec<u32> = Vec.with_capacity(sparse_rows)
     let player_steamids: Vec<u64> = []
+    let player_entity_ids: Vec<i32> = []
     let act_tick: Vec<u32> = []
-    let slot_of: Map<u64, u64> = Map.new<u64, u64>()
+    let slot_of: Map<PlayerKey, u64> = Map.new<PlayerKey, u64>()
     let ti: u64 = 0u64
     for r in 0u64..sparse_rows {
         let tick: u32 = tick_col.u32_at(r)
@@ -203,13 +212,16 @@ pub fn DenseFrame.from_sparse(
             fail arrow.Error.InvalidBatch
         }
         let sid: u64 = steam_col.u64_at(r)
-        let slot: u64 = match slot_of.lookup(sid) {
+        let eid: i32 = entity_col.i32_at(r)
+        let key = PlayerKey { steamid: sid, entity_id: eid }
+        let slot: u64 = match slot_of.lookup(key) {
             .Some(s) => s
             .None => {
                 let s: u64 = player_steamids.len()
                 player_steamids.push(sid)
+                player_entity_ids.push(eid)
                 act_tick.push(tick)
-                slot_of.insert(sid, s)
+                slot_of.insert(key, s)
                 s
             }
         }
@@ -233,12 +245,14 @@ pub fn DenseFrame.from_sparse(
 
     let dense_ticks: Vec<u32> = Vec.with_capacity(total)
     let dense_steamids: Vec<u64> = Vec.with_capacity(total)
+    let dense_entity_ids: Vec<i32> = Vec.with_capacity(total)
     for t in 0u64..tick_count {
         let tick: u32 = ticks[t]
         let count: u64 = active_counts[t].to_u64()
         for p in 0u64..count {
             dense_ticks.push(tick)
             dense_steamids.push(player_steamids[p])
+            dense_entity_ids.push(player_entity_ids[p])
         }
     }
 
@@ -253,6 +267,7 @@ pub fn DenseFrame.from_sparse(
     DenseFrame {
         ticks: dense_ticks
         steamids: dense_steamids
+        entity_ids: dense_entity_ids
         flags
         name_codes
         xs
