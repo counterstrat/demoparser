@@ -60,7 +60,7 @@ fn ent_dict_col(batch: arrow.RecordBatch, idx: u64) -> view arrow.DictionaryArra
 }
 
 fn ent_read_binary_names(batch: arrow.RecordBatch) -> Vec<str> from { batch } fails { arrow.Error } {
-    let d = ent_dict_col(batch, 2u64)?
+    let d = ent_dict_col(batch, 3u64)?
     let vals = d.values()
     let out: Vec<str> = []
     if vals is .Binary(bv) {
@@ -77,6 +77,7 @@ fn ent_read_binary_names(batch: arrow.RecordBatch) -> Vec<str> from { batch } fa
 struct DenseState {
     present: bool
     steamid: u64
+    entity_id: i32
     flags: u8
     name_code: u32
     x_bits: u32
@@ -115,11 +116,12 @@ test "entities parity: sparse rehydrates to Rust dense frame on test_demo" {
         }
         let tick_col = ent_prim_col(batch, 0u64)?
         let steam_col = ent_prim_col(batch, 1u64)?
-        let name_col = ent_dict_col(batch, 2u64)?
-        let x_col = ent_prim_col(batch, 3u64)?
-        let y_col = ent_prim_col(batch, 4u64)?
-        let z_col = ent_prim_col(batch, 5u64)?
-        let h_col = ent_prim_col(batch, 6u64)?
+        let entity_col = ent_prim_col(batch, 2u64)?
+        let name_col = ent_dict_col(batch, 3u64)?
+        let x_col = ent_prim_col(batch, 4u64)?
+        let y_col = ent_prim_col(batch, 5u64)?
+        let z_col = ent_prim_col(batch, 6u64)?
+        let h_col = ent_prim_col(batch, 7u64)?
         let sparse_rows: u64 = batch.num_rows()
         assert sparse_rows == 249023u64
         let states: Vec<DenseState> = []
@@ -134,9 +136,10 @@ test "entities parity: sparse rehydrates to Rust dense frame on test_demo" {
                     break
                 }
                 let sid = steam_col.u64_at(sidx)
+                let eid = entity_col.i32_at(sidx)
                 let found: i64 = -1i64
                 for j in 0u64..states.len() {
-                    if states[j].steamid == sid {
+                    if states[j].steamid == sid && states[j].entity_id == eid {
                         found = j.to_i64()
                         break
                     }
@@ -148,6 +151,7 @@ test "entities parity: sparse rehydrates to Rust dense frame on test_demo" {
                     states.push(DenseState {
                         present: false
                         steamid: sid
+                        entity_id: eid
                         flags: 0u8
                         name_code: 0u32
                         x_bits: 0u32
@@ -247,6 +251,15 @@ test "entities parity: sparse rehydrates to Rust dense frame on test_demo" {
         assert sidx == sparse_rows
         assert rows_done == want_rows
         assert goff == g.len()
+        assert states.len() == 10u64
+        for j in 0u64..states.len() {
+            assert states[j].steamid != 0u64
+            assert states[j].entity_id >= 0i32
+            for k in 0u64..j {
+                assert states[k].steamid != states[j].steamid
+                assert states[k].entity_id != states[j].entity_id
+            }
+        }
     }
 }
 
@@ -424,11 +437,12 @@ test "entities parity: 100 random (tick, steamid) cells match Rust dense frame" 
         targets.sort_by(spot_target_cmp)
         let tick_col = ent_prim_col(batch, 0u64)?
         let steam_col = ent_prim_col(batch, 1u64)?
-        let name_col = ent_dict_col(batch, 2u64)?
-        let x_col = ent_prim_col(batch, 3u64)?
-        let y_col = ent_prim_col(batch, 4u64)?
-        let z_col = ent_prim_col(batch, 5u64)?
-        let h_col = ent_prim_col(batch, 6u64)?
+        let entity_col = ent_prim_col(batch, 2u64)?
+        let name_col = ent_dict_col(batch, 3u64)?
+        let x_col = ent_prim_col(batch, 4u64)?
+        let y_col = ent_prim_col(batch, 5u64)?
+        let z_col = ent_prim_col(batch, 6u64)?
+        let h_col = ent_prim_col(batch, 7u64)?
         let sparse_rows: u64 = batch.num_rows()
         let states: Vec<DenseState> = []
         let sidx: u64 = 0u64
@@ -441,9 +455,10 @@ test "entities parity: 100 random (tick, steamid) cells match Rust dense frame" 
                     break
                 }
                 let sid: u64 = steam_col.u64_at(sidx)
+                let eid: i32 = entity_col.i32_at(sidx)
                 let found: i64 = -1i64
                 for j in 0u64..states.len() {
-                    if states[j].steamid == sid {
+                    if states[j].steamid == sid && states[j].entity_id == eid {
                         found = j.to_i64()
                         break
                     }
@@ -455,6 +470,7 @@ test "entities parity: 100 random (tick, steamid) cells match Rust dense frame" 
                     states.push(DenseState {
                         present: false
                         steamid: sid
+                        entity_id: eid
                         flags: 0u8
                         name_code: 0u32
                         x_bits: 0u32
@@ -536,11 +552,12 @@ struct DenseRow {
 fn ent_rehydrate_dense(batch: arrow.RecordBatch, ticks: Vec<u32>) -> Vec<DenseRow> fails { arrow.Error } {
     let tick_col = ent_prim_col(batch, 0u64)?
     let steam_col = ent_prim_col(batch, 1u64)?
-    let name_col = ent_dict_col(batch, 2u64)?
-    let x_col = ent_prim_col(batch, 3u64)?
-    let y_col = ent_prim_col(batch, 4u64)?
-    let z_col = ent_prim_col(batch, 5u64)?
-    let h_col = ent_prim_col(batch, 6u64)?
+    let entity_col = ent_prim_col(batch, 2u64)?
+    let name_col = ent_dict_col(batch, 3u64)?
+    let x_col = ent_prim_col(batch, 4u64)?
+    let y_col = ent_prim_col(batch, 5u64)?
+    let z_col = ent_prim_col(batch, 6u64)?
+    let h_col = ent_prim_col(batch, 7u64)?
     let sparse_rows: u64 = batch.num_rows()
     let states: Vec<DenseState> = []
     let out: Vec<DenseRow> = Vec.with_capacity(ticks.len() * 10u64)
@@ -552,9 +569,10 @@ fn ent_rehydrate_dense(batch: arrow.RecordBatch, ticks: Vec<u32>) -> Vec<DenseRo
                 break
             }
             let sid: u64 = steam_col.u64_at(sidx)
+            let eid: i32 = entity_col.i32_at(sidx)
             let found: i64 = -1i64
             for j in 0u64..states.len() {
-                if states[j].steamid == sid {
+                if states[j].steamid == sid && states[j].entity_id == eid {
                     found = j.to_i64()
                     break
                 }
@@ -566,6 +584,7 @@ fn ent_rehydrate_dense(batch: arrow.RecordBatch, ticks: Vec<u32>) -> Vec<DenseRo
                 states.push(DenseState {
                     present: false
                     steamid: sid
+                    entity_id: eid
                     flags: 0u8
                     name_code: 0u32
                     x_bits: 0u32
@@ -689,7 +708,7 @@ test "entities replay: sample svc_PacketEntities buffers decode through entity d
                 continue
             }
             parse_packet_ents(mut st, payload)?
-            collect_rows(mut st)
+            collect_rows(mut st)?
         }
         assert soff == s.len()
         assert st.ticks.len() == 31u64
@@ -955,10 +974,28 @@ test "entities fullpacket: svc_PacketEntities skipped in continuous second pass"
     }
 }
 
-test "entities player-delete propagation matches Rust restricted semantics" {
+fn ent_set_controller(mut st: ParserState, entity_id: i32, pawn_id: i32, steamid: Option<u64>) {
+    let idx: u64 = entity_id.to_u64()
+    st.entities[idx].alive = true
+    st.entities[idx].kind = 1u8
+    st.entities[idx].props[SLOT_TEAMNUM.to_u64()] = PropValue { present: true, kind: DEC_U32, u64v: 2u64, i32v: 0i32, f32v: 0.0f32 }
+    st.entities[idx].props[SLOT_PAWN.to_u64()] = PropValue { present: true, kind: DEC_U32, u64v: pawn_id.to_u64(), i32v: 0i32, f32v: 0.0f32 }
+    if steamid is .Some(sv) {
+        st.entities[idx].props[SLOT_STEAMID.to_u64()] = PropValue { present: true, kind: DEC_U64, u64v: sv, i32v: 0i32, f32v: 0.0f32 }
+    }
+}
+
+fn ent_set_pawn_health(mut st: ParserState, pawn_id: i32, health: i32) {
+    let idx: u64 = pawn_id.to_u64()
+    st.entities[idx].alive = true
+    st.entities[idx].kind = 0u8
+    st.entities[idx].props[SLOT_HEALTH.to_u64()] = PropValue { present: true, kind: DEC_I32, u64v: 0u64, i32v: health, f32v: 0.0f32 }
+}
+
+test "entities player-delete propagation and retired-controller pruning" {
     provide { std.sys.Host } {
         let huf = ent_read_huf()?
-        // Pawn delete: players map keeps the player, metadata columns stay, pawn props become null.
+        // Pawn delete: the player stays, metadata columns stay, stored pawn id clears, props become null.
         let st_p = ParserState.new(huf.view_of())
         st_p.tick = 42i32
         st_p.entities[5u64].alive = true
@@ -979,26 +1016,28 @@ test "entities player-delete propagation matches Rust restricted semantics" {
         parse_packet_ents(mut st_p, del_pawn.view_of())?
         assert !st_p.entities[5u64].alive
         assert st_p.players.len() == 1u64
-        assert st_p.players[0u64].player_entity_id == 5i32
+        assert st_p.players[0u64].player_entity_id == -1i32
         assert (st_p.players[0u64].steamid ?? 0u64) == 12345u64
-        collect_rows(mut st_p)
+        collect_rows(mut st_p)?
         let batch_p = st_p.stream.into_batch()?
         assert batch_p.num_rows() == 1u64
         let tp = ent_prim_col(batch_p, 0u64)?
         let sp = ent_prim_col(batch_p, 1u64)?
-        let np = ent_dict_col(batch_p, 2u64)?
-        let xp = ent_prim_col(batch_p, 3u64)?
-        let yp = ent_prim_col(batch_p, 4u64)?
-        let zp = ent_prim_col(batch_p, 5u64)?
-        let hp = ent_prim_col(batch_p, 6u64)?
+        let ep = ent_prim_col(batch_p, 2u64)?
+        let np = ent_dict_col(batch_p, 3u64)?
+        let xp = ent_prim_col(batch_p, 4u64)?
+        let yp = ent_prim_col(batch_p, 5u64)?
+        let zp = ent_prim_col(batch_p, 6u64)?
+        let hp = ent_prim_col(batch_p, 7u64)?
         assert tp.u32_at(0u64) == 42u32
         assert sp.u64_at(0u64) == 12345u64
+        assert ep.i32_at(0u64) == 9i32
         assert np.is_valid(0u64)
         assert !xp.is_valid(0u64) && !yp.is_valid(0u64) && !zp.is_valid(0u64) && !hp.is_valid(0u64)
         let names_p = ent_read_binary_names(batch_p)?
         assert names_p.len() == 1u64 && names_p[0u64] == "P"
 
-        // Controller delete: players map and pawn values survive; row still carries values.
+        // Controller delete: retired players are pruned and emit no row (intentional divergence from Rust).
         let st_c = ParserState.new(huf.view_of())
         st_c.tick = 43i32
         st_c.entities[5u64].alive = true
@@ -1018,26 +1057,153 @@ test "entities player-delete propagation matches Rust restricted semantics" {
         let del_ctrl = ent_build_delete_pe(9u32)
         parse_packet_ents(mut st_c, del_ctrl.view_of())?
         assert !st_c.entities[9u64].alive
-        assert st_c.players.len() == 1u64
-        assert (st_c.players[0u64].controller_entid ?? 0i32) == 9i32
-        collect_rows(mut st_c)
-        let batch_c = st_c.stream.into_batch()?
-        assert batch_c.num_rows() == 1u64
-        let tc = ent_prim_col(batch_c, 0u64)?
-        let sc = ent_prim_col(batch_c, 1u64)?
-        let nc = ent_dict_col(batch_c, 2u64)?
-        let xc = ent_prim_col(batch_c, 3u64)?
-        let yc = ent_prim_col(batch_c, 4u64)?
-        let zc = ent_prim_col(batch_c, 5u64)?
-        let hc = ent_prim_col(batch_c, 6u64)?
-        assert tc.u32_at(0u64) == 43u32
-        assert sc.u64_at(0u64) == 54321u64
-        assert nc.is_valid(0u64)
-        assert xc.is_valid(0u64) && !yc.is_valid(0u64) && !zc.is_valid(0u64) && hc.is_valid(0u64)
-        let expect_x: f32 = 512.0f32 * 512.0f32 - 16384.0f32 + 1.5f32
-        assert xc.f32_at(0u64).to_bits() == expect_x.to_bits()
-        assert hc.i32_at(0u64) == 75i32
-        let names_c = ent_read_binary_names(batch_c)?
-        assert names_c.len() == 1u64 && names_c[0u64] == "Q"
+        assert st_c.players.len() == 0u64
+        collect_rows(mut st_c)?
+        assert st_c.ticks.len() == 1u64
+        assert st_c.stream.len() == 0u64
+    }
+}
+
+test "entities metadata: concurrent absent-steamid bots coexist and emit composite ids" {
+    provide { std.sys.Host } {
+        let huf = ent_read_huf()?
+        let st = ParserState.new(huf.view_of())
+        st.entities[0u64].alive = true
+        st.entities[0u64].kind = 1u8
+        st.entities[0u64].props[SLOT_TEAMNUM.to_u64()] = PropValue { present: true, kind: DEC_U32, u64v: 2u64, i32v: 0i32, f32v: 0.0f32 }
+        st.entities[0u64].props[SLOT_PAWN.to_u64()] = PropValue { present: true, kind: DEC_U32, u64v: 5u64, i32v: 0i32, f32v: 0.0f32 }
+        st.entities[1u64].alive = true
+        st.entities[1u64].kind = 1u8
+        st.entities[1u64].props[SLOT_TEAMNUM.to_u64()] = PropValue { present: true, kind: DEC_U32, u64v: 2u64, i32v: 0i32, f32v: 0.0f32 }
+        st.entities[1u64].props[SLOT_PAWN.to_u64()] = PropValue { present: true, kind: DEC_U32, u64v: 6u64, i32v: 0i32, f32v: 0.0f32 }
+        st.entities[5u64].alive = true
+        st.entities[5u64].kind = 0u8
+        st.entities[5u64].props[SLOT_HEALTH.to_u64()] = PropValue { present: true, kind: DEC_I32, u64v: 0u64, i32v: 80i32, f32v: 0.0f32 }
+        st.entities[6u64].alive = true
+        st.entities[6u64].kind = 0u8
+        st.entities[6u64].props[SLOT_HEALTH.to_u64()] = PropValue { present: true, kind: DEC_I32, u64v: 0u64, i32v: 90i32, f32v: 0.0f32 }
+        gather_extra_info(mut st, 0i32, false)?
+        gather_extra_info(mut st, 1i32, false)?
+        assert st.players.len() == 2u64
+        assert st.players[0u64].player_entity_id == 5i32
+        assert st.players[1u64].player_entity_id == 6i32
+        assert (st.players[0u64].controller_entid ?? -1i32) == 0i32
+        assert (st.players[1u64].controller_entid ?? -1i32) == 1i32
+        assert st.players[0u64].steamid is .None
+        assert st.players[1u64].steamid is .None
+        gather_extra_info(mut st, 0i32, false)?
+        assert st.players.len() == 2u64
+        st.tick = 10i32
+        collect_rows(mut st)?
+        let batch = st.stream.into_batch()?
+        assert batch.num_rows() == 2u64
+        let tick_col = ent_prim_col(batch, 0u64)?
+        let steam_col = ent_prim_col(batch, 1u64)?
+        let entity_col = ent_prim_col(batch, 2u64)?
+        let h_col = ent_prim_col(batch, 7u64)?
+        assert tick_col.u32_at(0u64) == 10u32 && tick_col.u32_at(1u64) == 10u32
+        assert steam_col.u64_at(0u64) == 0u64 && steam_col.u64_at(1u64) == 0u64
+        assert entity_col.i32_at(0u64) == 0i32 && entity_col.i32_at(1u64) == 1i32
+        assert h_col.is_valid(0u64) && h_col.i32_at(0u64) == 80i32
+        assert h_col.is_valid(1u64) && h_col.i32_at(1u64) == 90i32
+    }
+}
+
+test "entities metadata: replacement controller identity prunes retired series on delete" {
+    provide { std.sys.Host } {
+        let huf = ent_read_huf()?
+        let st = ParserState.new(huf.view_of())
+        ent_set_controller(mut st, 0i32, 5i32, .None)
+        ent_set_pawn_health(mut st, 5i32, 80i32)
+        ent_set_controller(mut st, 1i32, 6i32, .None)
+        ent_set_pawn_health(mut st, 6i32, 90i32)
+        gather_extra_info(mut st, 0i32, false)?
+        gather_extra_info(mut st, 1i32, false)?
+        assert st.players.len() == 2u64
+        assert st.players[0u64].player_entity_id == 5i32 && (st.players[0u64].controller_entid ?? -1i32) == 0i32
+        assert st.players[1u64].player_entity_id == 6i32 && (st.players[1u64].controller_entid ?? -1i32) == 1i32
+        st.tick = 1i32
+        collect_rows(mut st)?
+
+        let del_ctrl = ent_build_delete_pe(0u32)
+        parse_packet_ents(mut st, del_ctrl.view_of())?
+        assert !st.entities[0u64].alive
+        assert st.players.len() == 1u64
+        assert (st.players[0u64].controller_entid ?? -1i32) == 1i32
+        assert st.players[0u64].player_entity_id == 6i32
+
+        let del_pawn = ent_build_delete_pe(5u32)
+        parse_packet_ents(mut st, del_pawn.view_of())?
+        assert !st.entities[5u64].alive
+        ent_set_controller(mut st, 2i32, 5i32, .None)
+        ent_set_pawn_health(mut st, 5i32, 40i32)
+        gather_extra_info(mut st, 2i32, false)?
+        assert st.players.len() == 2u64
+        assert st.players[0u64].player_entity_id == 5i32 && (st.players[0u64].controller_entid ?? -1i32) == 2i32
+        assert st.players[1u64].player_entity_id == 6i32 && (st.players[1u64].controller_entid ?? -1i32) == 1i32
+        st.tick = 2i32
+        collect_rows(mut st)?
+
+        let batch = st.stream.into_batch()?
+        assert batch.num_rows() == 3u64
+        let tick_col = ent_prim_col(batch, 0u64)?
+        let steam_col = ent_prim_col(batch, 1u64)?
+        let entity_col = ent_prim_col(batch, 2u64)?
+        let h_col = ent_prim_col(batch, 7u64)?
+        assert tick_col.u32_at(0u64) == 1u32 && entity_col.i32_at(0u64) == 0i32 && h_col.i32_at(0u64) == 80i32
+        assert tick_col.u32_at(1u64) == 1u32 && entity_col.i32_at(1u64) == 1i32 && h_col.i32_at(1u64) == 90i32
+        assert tick_col.u32_at(2u64) == 2u32 && entity_col.i32_at(2u64) == 2i32 && h_col.is_valid(2u64) && h_col.i32_at(2u64) == 40i32
+        for r in 0u64..3u64 {
+            assert steam_col.u64_at(r) == 0u64
+        }
+    }
+}
+
+test "entities metadata: pawn respawn under same controller clears old slot and updates pawn id" {
+    provide { std.sys.Host } {
+        let huf = ent_read_huf()?
+        let st = ParserState.new(huf.view_of())
+        ent_set_controller(mut st, 0i32, 8i32, .Some(100u64))
+        ent_set_pawn_health(mut st, 8i32, 80i32)
+        ent_set_controller(mut st, 1i32, 5i32, .Some(200u64))
+        ent_set_pawn_health(mut st, 5i32, 50i32)
+        gather_extra_info(mut st, 0i32, false)?
+        gather_extra_info(mut st, 1i32, false)?
+        assert st.players.len() == 2u64
+        assert st.players[0u64].player_entity_id == 5i32 && (st.players[0u64].controller_entid ?? -1i32) == 1i32
+        assert st.players[1u64].player_entity_id == 8i32 && (st.players[1u64].controller_entid ?? -1i32) == 0i32
+        st.tick = 1i32
+        collect_rows(mut st)?
+
+        let del_pawn = ent_build_delete_pe(8u32)
+        parse_packet_ents(mut st, del_pawn.view_of())?
+        assert !st.entities[8u64].alive
+        assert st.players.len() == 2u64
+        assert st.players[0u64].player_entity_id == 5i32
+        assert st.players[1u64].player_entity_id == -1i32
+
+        ent_set_pawn_health(mut st, 8i32, 999i32)
+        st.tick = 2i32
+        collect_rows(mut st)?
+
+        st.entities[0u64].props[SLOT_PAWN.to_u64()] = PropValue { present: true, kind: DEC_U32, u64v: 2u64, i32v: 0i32, f32v: 0.0f32 }
+        ent_set_pawn_health(mut st, 2i32, 90i32)
+        gather_extra_info(mut st, 0i32, false)?
+        assert st.players.len() == 2u64
+        assert st.players[0u64].player_entity_id == 2i32 && (st.players[0u64].controller_entid ?? -1i32) == 0i32
+        assert st.players[1u64].player_entity_id == 5i32 && (st.players[1u64].controller_entid ?? -1i32) == 1i32
+        st.tick = 3i32
+        collect_rows(mut st)?
+
+        let batch = st.stream.into_batch()?
+        assert batch.num_rows() == 4u64
+        let tick_col = ent_prim_col(batch, 0u64)?
+        let steam_col = ent_prim_col(batch, 1u64)?
+        let entity_col = ent_prim_col(batch, 2u64)?
+        let h_col = ent_prim_col(batch, 7u64)?
+        assert tick_col.u32_at(0u64) == 1u32 && steam_col.u64_at(0u64) == 200u64 && entity_col.i32_at(0u64) == 1i32 && h_col.i32_at(0u64) == 50i32
+        assert tick_col.u32_at(1u64) == 1u32 && steam_col.u64_at(1u64) == 100u64 && entity_col.i32_at(1u64) == 0i32 && h_col.i32_at(1u64) == 80i32
+        assert tick_col.u32_at(2u64) == 2u32 && steam_col.u64_at(2u64) == 100u64 && entity_col.i32_at(2u64) == 0i32 && !h_col.is_valid(2u64)
+        assert tick_col.u32_at(3u64) == 3u32 && steam_col.u64_at(3u64) == 100u64 && entity_col.i32_at(3u64) == 0i32 && h_col.i32_at(3u64) == 90i32
     }
 }

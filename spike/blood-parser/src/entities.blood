@@ -727,6 +727,37 @@ priv fn coord_from_ent(ent: EntityState, cell_slot: u64, off_slot: u64) -> Optio
     .None
 }
 
+priv fn player_identity_entity(controller_entid: Option<i32>, player_entity_id: i32) -> i32 {
+    controller_entid ?? player_entity_id
+}
+
+priv fn clear_player_pawn_slots(mut st: ParserState, pawn_entity_id: i32) {
+    for j in 0u64..st.players.len() {
+        if st.players[j].player_entity_id == pawn_entity_id {
+            st.players[j].player_entity_id = -1i32
+        }
+    }
+}
+
+priv fn prune_retired_players(mut st: ParserState) fails { DemoParserError } {
+    let j: u64 = st.players.len()
+    while j > 0u64 {
+        j -= 1u64
+        let identity_entity: i32 = player_identity_entity(st.players[j].controller_entid, st.players[j].player_entity_id)
+        let retire: bool = false
+        if identity_entity < 0i32 || identity_entity.to_u64() >= st.entities.len() {
+            retire = true
+        } else if !st.entities[identity_entity.to_u64()].alive {
+            retire = true
+        } else if (st.players[j].controller_entid is .Some(_)) && st.entities[identity_entity.to_u64()].kind != 1u8 {
+            retire = true
+        }
+        if retire {
+            let _discarded = try { st.players.remove(j)? } catch { _e => fail DemoParserError.MalformedMessage }
+        }
+    }
+}
+
 pub fn gather_extra_info(mut st: ParserState, entity_id: i32, is_baseline: bool) fails { DemoParserError } {
     let _ = is_baseline
     if entity_id < 0i32 || entity_id.to_u64() >= st.entities.len() {
@@ -775,9 +806,15 @@ pub fn gather_extra_info(mut st: ParserState, entity_id: i32, is_baseline: bool)
         let steam_ok: bool = if steamid is .Some(sv) { sv != 0u64 } else { true }
         let team_ok: bool = if team_num is .Some(tv) { tv != 1u32 } else { true }
         if eid_pawn != -1i32 && steam_ok && team_ok {
+            let incoming_steamid: u64 = steamid ?? 0u64
+            let incoming_identity: i32 = player_identity_entity(.Some(entity_id), eid_pawn)
+            // Composite identity replaces Rust's steamid-only should_remove; distinct bots coexist.
             let remove_idx: i64 = -1i64
             for j in 0u64..st.players.len() {
-                if st.players[j].steamid == steamid {
+                let existing = st.players[j]
+                let existing_steamid: u64 = existing.steamid ?? 0u64
+                let existing_identity: i32 = player_identity_entity(existing.controller_entid, existing.player_entity_id)
+                if existing_steamid == incoming_steamid && existing_identity == incoming_identity {
                     remove_idx = j.to_i64()
                     break
                 }
@@ -785,35 +822,22 @@ pub fn gather_extra_info(mut st: ParserState, entity_id: i32, is_baseline: bool)
             if remove_idx >= 0i64 {
                 let _discarded = try { st.players.remove(remove_idx.to_u64())? } catch { _e => fail DemoParserError.MalformedMessage }
             }
-            let found: bool = false
-            let existing_idx: u64 = 0u64
             let insert_at: u64 = st.players.len()
             for j in 0u64..st.players.len() {
                 let pid: i32 = st.players[j].player_entity_id
-                if pid == eid_pawn {
-                    found = true
-                    existing_idx = j
+                if pid > eid_pawn {
+                    insert_at = j
                     break
                 }
-                if pid > eid_pawn && insert_at == st.players.len() {
-                    insert_at = j
-                }
             }
-            if found {
-                st.players[existing_idx].steamid = steamid
-                st.players[existing_idx].controller_entid = .Some(entity_id)
-                st.players[existing_idx].name = name
-                st.players[existing_idx].team_num = team_num
-            } else {
-                let meta = PlayerMetaData {
-                    player_entity_id: eid_pawn
-                    steamid
-                    controller_entid: .Some(entity_id)
-                    name
-                    team_num
-                }
-                try { st.players.insert(insert_at, move meta)? } catch { _e => fail DemoParserError.MalformedMessage }
+            let meta = PlayerMetaData {
+                player_entity_id: eid_pawn
+                steamid
+                controller_entid: .Some(entity_id)
+                name
+                team_num
             }
+            try { st.players.insert(insert_at, move meta)? } catch { _e => fail DemoParserError.MalformedMessage }
         }
     }
 }
@@ -946,6 +970,8 @@ priv fn parse_packet_ents(mut st: ParserState, msg_bytes: [u8]) fails { DemoPars
             if cmd == 1u32 || cmd == 3u32 {
                 if entity_id >= 0i32 && entity_id.to_u64() < st.entities.len() {
                     st.entities[entity_id.to_u64()].alive = false
+                    clear_player_pawn_slots(mut st, entity_id)
+                    prune_retired_players(mut st)?
                 }
             } else if cmd == 2u32 {
                 let bits_this: u32 = offs.read_varint()
@@ -975,9 +1001,11 @@ priv fn parse_packet_ents(mut st: ParserState, msg_bytes: [u8]) fails { DemoPars
         }
     }
     st.events.clear()
+    prune_retired_players(mut st)?
 }
 
-priv fn collect_rows(mut st: ParserState) {
+priv fn collect_rows(mut st: ParserState) fails { DemoParserError } {
+    prune_retired_players(mut st)?
     st.collected_calls += 1u64
     st.ticks.push(st.tick.to_u32())
     st.candidate_rows += st.players.len()
@@ -985,6 +1013,7 @@ priv fn collect_rows(mut st: ParserState) {
     for pi in 0u64..st.players.len() {
         let p = st.players[pi]
         let steamid: u64 = p.steamid ?? 0u64
+        let entity_id: i32 = player_identity_entity(p.controller_entid, p.player_entity_id)
         let eid: i32 = p.player_entity_id
         let x: Option<f32> = .None
         let y: Option<f32> = .None
@@ -1000,7 +1029,7 @@ priv fn collect_rows(mut st: ParserState) {
                 h = .Some(hp.i32v)
             }
         }
-        st.stream.emit_row(tick_u, steamid, p.name, x, y, z, h)
+        st.stream.emit_row(tick_u, steamid, entity_id, p.name, x, y, z, h)
     }
 }
 
@@ -1033,7 +1062,7 @@ priv fn parse_packet_scratch(mut st: ParserState, data: [u8], first_pass: bool, 
                         st.packet_entity_messages += 1u64
                         parse_packet_ents(mut st, msg_buf.view_of())?
                         if !is_fullpacket {
-                            collect_rows(mut st)
+                            collect_rows(mut st)?
                         }
                     } else if mt == 44u32 {
                         parse_create_stringtable_second(mut st, msg_buf.view_of())?

@@ -4,6 +4,7 @@ namespace blood_parser
 struct SinkJsonRow {
     tick: u32
     steamid: str
+    entity_id: i32
     name: Option<str>
     @std.Json(rename: "X")
     x: Option<f32>
@@ -47,7 +48,7 @@ fn sink_dict_col(batch: arrow.RecordBatch, idx: u64) -> view arrow.DictionaryArr
 }
 
 fn sink_dictionary_names(batch: arrow.RecordBatch) -> Vec<str> from { batch } fails { arrow.Error } {
-    let d: view arrow.DictionaryArray = sink_dict_col(batch, 2u64)?
+    let d: view arrow.DictionaryArray = sink_dict_col(batch, 3u64)?
     let vals: view arrow.Array = d.values()
     if vals is .Binary(bv) {
         let out: Vec<str> = Vec.with_capacity(bv.len())
@@ -100,6 +101,40 @@ fn sink_u64_str_eq(n: u64, got: str, mut scratch: std.bytes.Bytes) -> bool {
     std.bytes.eq(gb, scratch.view_of())
 }
 
+fn sink_assert_present_row(
+    row: SinkJsonRow,
+    tick: u32,
+    steamid: str,
+    entity_id: i32,
+    name: str,
+    x_bits: u32,
+    y_bits: u32,
+    z_bits: u32,
+    health: i32
+) {
+    assert row.tick == tick
+    assert row.steamid == steamid
+    assert row.entity_id == entity_id
+    if row.name is .Some(nm) {
+        assert nm == name
+    } else {
+        assert false
+    }
+    match row.x {
+        .Some(v) => assert v.to_bits() == x_bits
+        .None => assert false
+    }
+    match row.y {
+        .Some(v) => assert v.to_bits() == y_bits
+        .None => assert false
+    }
+    match row.z {
+        .Some(v) => assert v.to_bits() == z_bits
+        .None => assert false
+    }
+    assert row.health == .Some(health)
+}
+
 fn sink_assert_batches_equal(expected: arrow.RecordBatch, actual: arrow.RecordBatch) fails { arrow.Error } {
     assert expected.num_rows() == actual.num_rows()
     assert expected.num_columns() == actual.num_columns()
@@ -114,8 +149,13 @@ fn sink_assert_batches_equal(expected: arrow.RecordBatch, actual: arrow.RecordBa
     for r in 0u64..rows {
         assert es.u64_at(r) == as_.u64_at(r)
     }
-    let en: view arrow.DictionaryArray = sink_dict_col(expected, 2u64)?
-    let an: view arrow.DictionaryArray = sink_dict_col(actual, 2u64)?
+    let ee: view arrow.PrimitiveArray = sink_prim_col(expected, 2u64)?
+    let ae: view arrow.PrimitiveArray = sink_prim_col(actual, 2u64)?
+    for r in 0u64..rows {
+        assert ee.i32_at(r) == ae.i32_at(r)
+    }
+    let en: view arrow.DictionaryArray = sink_dict_col(expected, 3u64)?
+    let an: view arrow.DictionaryArray = sink_dict_col(actual, 3u64)?
     let enames: Vec<str> = sink_dictionary_names(expected)?
     let anames: Vec<str> = sink_dictionary_names(actual)?
     for r in 0u64..rows {
@@ -128,14 +168,14 @@ fn sink_assert_batches_equal(expected: arrow.RecordBatch, actual: arrow.RecordBa
             assert enames[ec] == anames[ac]
         }
     }
-    let exc: view arrow.PrimitiveArray = sink_prim_col(expected, 3u64)?
-    let axc: view arrow.PrimitiveArray = sink_prim_col(actual, 3u64)?
-    let eyc: view arrow.PrimitiveArray = sink_prim_col(expected, 4u64)?
-    let ayc: view arrow.PrimitiveArray = sink_prim_col(actual, 4u64)?
-    let ezc: view arrow.PrimitiveArray = sink_prim_col(expected, 5u64)?
-    let azc: view arrow.PrimitiveArray = sink_prim_col(actual, 5u64)?
-    let ehc: view arrow.PrimitiveArray = sink_prim_col(expected, 6u64)?
-    let ahc: view arrow.PrimitiveArray = sink_prim_col(actual, 6u64)?
+    let exc: view arrow.PrimitiveArray = sink_prim_col(expected, 4u64)?
+    let axc: view arrow.PrimitiveArray = sink_prim_col(actual, 4u64)?
+    let eyc: view arrow.PrimitiveArray = sink_prim_col(expected, 5u64)?
+    let ayc: view arrow.PrimitiveArray = sink_prim_col(actual, 5u64)?
+    let ezc: view arrow.PrimitiveArray = sink_prim_col(expected, 6u64)?
+    let azc: view arrow.PrimitiveArray = sink_prim_col(actual, 6u64)?
+    let ehc: view arrow.PrimitiveArray = sink_prim_col(expected, 7u64)?
+    let ahc: view arrow.PrimitiveArray = sink_prim_col(actual, 7u64)?
     for r in 0u64..rows {
         assert exc.is_valid(r) == axc.is_valid(r)
         if exc.is_valid(r) {
@@ -211,9 +251,11 @@ fn sink_fixture() -> SinkFixture fails { arrow.Error } {
     let stream: EntitySparseStream = EntitySparseStream.new()
     for p in 0u64..10u64 {
         let tick: u32 = 1u32
+        let eid: i32 = (p + 1u64).to_i32()
         stream.emit_row(
             tick,
             steamids[p],
+            eid,
             .Some(names[p].clone()),
             .Some(sink_fixture_x(tick, p)),
             .Some(sink_fixture_y(tick, p)),
@@ -230,6 +272,7 @@ fn sink_fixture() -> SinkFixture fails { arrow.Error } {
             stream.emit_row(
                 tick,
                 steamids[p],
+                (p + 1u64).to_i32(),
                 .Some(names[p].clone()),
                 .Some(sink_fixture_x(tick, p)),
                 .Some(sink_fixture_y(tick, p)),
@@ -244,10 +287,10 @@ fn sink_fixture() -> SinkFixture fails { arrow.Error } {
 
 test "sinks dense: forward-fill handles nulls, clearing props, late activation, and flags" {
     let s = EntitySparseStream.new()
-    s.emit_row(10u32, 9007199254740993u64, .Some("a\"b\\c\n"), .Some(1.5f32), .None, .Some(-0.25f32), .Some(100i32))
-    s.emit_row(11u32, 9007199254740993u64, .None, .None, .Some(2.5f32), .None, .Some(90i32))
-    s.emit_row(11u32, 18446744073709551615u64, .None, .None, .None, .None, .Some(-5i32))
-    s.emit_row(12u32, 18446744073709551615u64, .Some("bob"), .Some(0.0f32), .None, .None, .None)
+    s.emit_row(10u32, 9007199254740993u64, 11i32, .Some("a\"b\\c\n"), .Some(1.5f32), .None, .Some(-0.25f32), .Some(100i32))
+    s.emit_row(11u32, 9007199254740993u64, 11i32, .None, .None, .Some(2.5f32), .None, .Some(90i32))
+    s.emit_row(11u32, 18446744073709551615u64, 12i32, .None, .None, .None, .None, .Some(-5i32))
+    s.emit_row(12u32, 18446744073709551615u64, 12i32, .Some("bob"), .Some(0.0f32), .None, .None, .None)
     let batch = s.into_batch()?
     let ticks: Vec<u32> = [10u32, 11u32, 12u32]
     let frame = DenseFrame.from_sparse(batch, ticks)?
@@ -256,7 +299,7 @@ test "sinks dense: forward-fill handles nulls, clearing props, late activation, 
     assert frame.names[0u64] == "a\"b\\c\n"
     assert frame.names[1u64] == "bob"
 
-    assert frame.ticks[0u64] == 10u32 && frame.steamids[0u64] == 9007199254740993u64
+    assert frame.ticks[0u64] == 10u32 && frame.steamids[0u64] == 9007199254740993u64 && frame.entity_ids[0u64] == 11i32
     assert frame.flags[0u64] == 27u8
     assert frame.name_codes[0u64] == 0u32
     assert frame.xs[0u64].to_bits() == 1.5f32.to_bits()
@@ -264,7 +307,7 @@ test "sinks dense: forward-fill handles nulls, clearing props, late activation, 
     assert frame.zs[0u64].to_bits() == (-0.25f32).to_bits()
     assert frame.healths[0u64] == 100i32
 
-    assert frame.ticks[1u64] == 11u32 && frame.steamids[1u64] == 9007199254740993u64
+    assert frame.ticks[1u64] == 11u32 && frame.steamids[1u64] == 9007199254740993u64 && frame.entity_ids[1u64] == 11i32
     assert frame.flags[1u64] == 20u8
     assert frame.name_codes[1u64] == NAME_NONE
     assert frame.xs[1u64].to_bits() == 0.0f32.to_bits()
@@ -272,7 +315,7 @@ test "sinks dense: forward-fill handles nulls, clearing props, late activation, 
     assert frame.zs[1u64].to_bits() == 0.0f32.to_bits()
     assert frame.healths[1u64] == 90i32
 
-    assert frame.ticks[2u64] == 11u32 && frame.steamids[2u64] == 18446744073709551615u64
+    assert frame.ticks[2u64] == 11u32 && frame.steamids[2u64] == 18446744073709551615u64 && frame.entity_ids[2u64] == 12i32
     assert frame.flags[2u64] == 16u8
     assert frame.name_codes[2u64] == NAME_NONE
     assert frame.xs[2u64].to_bits() == 0.0f32.to_bits()
@@ -280,13 +323,13 @@ test "sinks dense: forward-fill handles nulls, clearing props, late activation, 
     assert frame.zs[2u64].to_bits() == 0.0f32.to_bits()
     assert frame.healths[2u64] == -5i32
 
-    assert frame.ticks[3u64] == 12u32 && frame.steamids[3u64] == 9007199254740993u64
+    assert frame.ticks[3u64] == 12u32 && frame.steamids[3u64] == 9007199254740993u64 && frame.entity_ids[3u64] == 11i32
     assert frame.flags[3u64] == 20u8
     assert frame.name_codes[3u64] == NAME_NONE
     assert frame.ys[3u64].to_bits() == 2.5f32.to_bits()
     assert frame.healths[3u64] == 90i32
 
-    assert frame.ticks[4u64] == 12u32 && frame.steamids[4u64] == 18446744073709551615u64
+    assert frame.ticks[4u64] == 12u32 && frame.steamids[4u64] == 18446744073709551615u64 && frame.entity_ids[4u64] == 12i32
     assert frame.flags[4u64] == 3u8
     assert frame.name_codes[4u64] == 1u32
     assert frame.xs[4u64].to_bits() == 0.0f32.to_bits()
@@ -329,7 +372,7 @@ test "sinks dense: forward-fill equals Rust restricted dense frame cell-for-cell
 
 test "sinks dense: from_sparse rejects non-increasing ticks, missing ticks, and mismatched columns" {
     let s = EntitySparseStream.new()
-    s.emit_row(10u32, 1u64, .None, .None, .None, .None, .None)
+    s.emit_row(10u32, 1u64, 7i32, .None, .None, .None, .None, .None)
     let batch = s.into_batch()?
 
     let unsorted: Vec<u32> = [10u32, 9u32]
@@ -347,11 +390,13 @@ test "sinks dense: from_sparse rejects non-increasing ticks, missing ticks, and 
     let schema: arrow.Schema = arrow.Schema.new([
         arrow.Field.new("tick", arrow.DataType.UInt32, false),
         arrow.Field.new("steamid", arrow.DataType.UInt64, false),
+        arrow.Field.new("entity_id", arrow.DataType.Int32, false),
         arrow.Field.new("name", arrow.DataType.UInt32, false),
     ])
     let columns: Vec<arrow.Array> = [
         arrow.Array.new_empty(arrow.DataType.UInt32)?,
         arrow.Array.new_empty(arrow.DataType.UInt64)?,
+        arrow.Array.new_empty(arrow.DataType.Int32)?,
         arrow.Array.new_empty(arrow.DataType.UInt32)?,
     ]
     let bad_batch = arrow.RecordBatch.new(move schema, move columns)?
@@ -362,9 +407,9 @@ test "sinks dense: from_sparse rejects non-increasing ticks, missing ticks, and 
 
 test "sinks json: compact layout, escaped names, string steamids, and round-trip" {
     let s = EntitySparseStream.new()
-    s.emit_row(7u32, 9007199254740993u64, .Some("p"), .Some(1.5f32), .None, .Some(-0.25f32), .Some(-3i32))
+    s.emit_row(7u32, 9007199254740993u64, 42i32, .Some("p"), .Some(1.5f32), .None, .Some(-0.25f32), .Some(-3i32))
     let batch = s.into_batch()?
-    let expected = "[{\"tick\":7,\"steamid\":\"9007199254740993\",\"name\":\"p\",\"X\":1.5,\"Y\":null,\"Z\":-0.25,\"health\":-3}]"
+    let expected = "[{\"tick\":7,\"steamid\":\"9007199254740993\",\"entity_id\":42,\"name\":\"p\",\"X\":1.5,\"Y\":null,\"Z\":-0.25,\"health\":-3}]"
     let sparse = json_write_sparse(batch)?
     assert sparse.to_str()? == expected
     let ticks: Vec<u32> = [7u32]
@@ -373,16 +418,17 @@ test "sinks json: compact layout, escaped names, string steamids, and round-trip
     assert dense.to_str()? == expected
 
     let s2 = EntitySparseStream.new()
-    s2.emit_row(10u32, 9007199254740993u64, .Some("a\"b\\c\n"), .Some(1.5f32), .None, .Some(-0.25f32), .Some(100i32))
-    s2.emit_row(11u32, 9007199254740993u64, .None, .None, .Some(2.5f32), .None, .Some(90i32))
-    s2.emit_row(11u32, 18446744073709551615u64, .None, .None, .None, .None, .Some(-5i32))
-    s2.emit_row(12u32, 18446744073709551615u64, .Some("bob"), .Some(0.0f32), .None, .None, .None)
+    s2.emit_row(10u32, 9007199254740993u64, 11i32, .Some("a\"b\\c\n"), .Some(1.5f32), .None, .Some(-0.25f32), .Some(100i32))
+    s2.emit_row(11u32, 9007199254740993u64, 11i32, .None, .None, .Some(2.5f32), .None, .Some(90i32))
+    s2.emit_row(11u32, 18446744073709551615u64, 12i32, .None, .None, .None, .None, .Some(-5i32))
+    s2.emit_row(12u32, 18446744073709551615u64, 12i32, .Some("bob"), .Some(0.0f32), .None, .None, .None)
     let batch2 = s2.into_batch()?
     let sparse_text = json_write_sparse(batch2)?.to_str()?
     let rows = std.json.decode<Vec<SinkJsonRow>>(sparse_text)?
     assert rows.len() == 4u64
     assert rows[0u64].tick == 10u32
     assert rows[0u64].steamid == "9007199254740993"
+    assert rows[0u64].entity_id == 11i32
     assert rows[0u64].name == .Some("a\"b\\c\n")
     match rows[0u64].x {
         .Some(v) => assert v.to_bits() == 1.5f32.to_bits()
@@ -401,6 +447,7 @@ test "sinks json: compact layout, escaped names, string steamids, and round-trip
     }
     assert rows[1u64].health == .Some(90i32)
     assert rows[2u64].steamid == "18446744073709551615"
+    assert rows[2u64].entity_id == 12i32
     assert rows[2u64].health == .Some(-5i32)
     assert rows[3u64].name == .Some("bob")
     assert rows[3u64].health is .None
@@ -411,6 +458,7 @@ test "sinks json: compact layout, escaped names, string steamids, and round-trip
     let drows = std.json.decode<Vec<SinkJsonRow>>(dense_text)?
     assert drows.len() == 5u64
     assert drows[0u64].steamid == "9007199254740993"
+    assert drows[0u64].entity_id == 11i32
     assert drows[0u64].name == .Some("a\"b\\c\n")
     assert drows[1u64].name is .None
     assert drows[1u64].x is .None
@@ -419,12 +467,113 @@ test "sinks json: compact layout, escaped names, string steamids, and round-trip
         .None => assert false
     }
     assert drows[2u64].steamid == "18446744073709551615"
+    assert drows[2u64].entity_id == 12i32
     assert drows[2u64].health == .Some(-5i32)
     assert drows[3u64].tick == 12u32
     assert drows[3u64].steamid == "9007199254740993"
+    assert drows[3u64].entity_id == 11i32
     assert drows[3u64].health == .Some(90i32)
     assert drows[4u64].name == .Some("bob")
+    assert drows[4u64].entity_id == 12i32
     assert drows[4u64].health is .None
+}
+
+test "sinks json: concurrent steamid-0 players keep independent sparse, dense, and json state" {
+    let s = EntitySparseStream.new()
+    s.emit_row(1u32, 0u64, 11i32, .Some("botA"), .Some(1.5f32), .Some(2.5f32), .Some(3.5f32), .Some(100i32))
+    s.emit_row(1u32, 0u64, 12i32, .Some("botB"), .Some(-1.5f32), .Some(-2.5f32), .Some(-3.5f32), .Some(50i32))
+    s.emit_row(1u32, 900u64, 13i32, .Some("human"), .Some(9.0f32), .Some(8.0f32), .Some(7.0f32), .Some(77i32))
+    s.emit_row(2u32, 0u64, 11i32, .Some("botA"), .Some(1.5f32), .Some(2.5f32), .Some(3.5f32), .Some(100i32))
+    s.emit_row(2u32, 0u64, 12i32, .Some("botB"), .Some(-1.5f32), .Some(-2.5f32), .Some(-3.5f32), .Some(40i32))
+    s.emit_row(2u32, 900u64, 13i32, .Some("human"), .Some(9.0f32), .Some(8.0f32), .Some(7.0f32), .Some(77i32))
+    s.emit_row(3u32, 0u64, 11i32, .Some("botA"), .Some(4.5f32), .Some(2.5f32), .Some(3.5f32), .Some(100i32))
+    s.emit_row(3u32, 0u64, 12i32, .Some("botB"), .Some(-1.5f32), .Some(-2.5f32), .Some(-3.5f32), .Some(40i32))
+    s.emit_row(3u32, 900u64, 13i32, .Some("human"), .Some(9.0f32), .Some(8.0f32), .Some(7.0f32), .Some(70i32))
+    assert s.len() == 6u64
+    assert s.skipped() == 3u64
+    let batch = s.into_batch()?
+    let ticks: Vec<u32> = [1u32, 2u32, 3u32]
+    let frame = DenseFrame.from_sparse(batch, ticks)?
+    assert frame.num_rows() == 9u64
+    assert frame.entity_ids[0u64] == 11i32 && frame.entity_ids[1u64] == 12i32 && frame.entity_ids[2u64] == 13i32
+    let xa_bits: u32 = 1.5f32.to_bits()
+    let ya_bits: u32 = 2.5f32.to_bits()
+    let za_bits: u32 = 3.5f32.to_bits()
+    let xb_bits: u32 = (-1.5f32).to_bits()
+    let yb_bits: u32 = (-2.5f32).to_bits()
+    let zb_bits: u32 = (-3.5f32).to_bits()
+    let xh_bits: u32 = 9.0f32.to_bits()
+    let yh_bits: u32 = 8.0f32.to_bits()
+    let zh_bits: u32 = 7.0f32.to_bits()
+    let xa2_bits: u32 = 4.5f32.to_bits()
+    let sparse = std.json.decode<Vec<SinkJsonRow>>(json_write_sparse(batch)?.to_str()?)?
+    assert sparse.len() == 6u64
+    sink_assert_present_row(sparse[0u64], 1u32, "0", 11i32, "botA", xa_bits, ya_bits, za_bits, 100i32)
+    sink_assert_present_row(sparse[1u64], 1u32, "0", 12i32, "botB", xb_bits, yb_bits, zb_bits, 50i32)
+    sink_assert_present_row(sparse[2u64], 1u32, "900", 13i32, "human", xh_bits, yh_bits, zh_bits, 77i32)
+    sink_assert_present_row(sparse[3u64], 2u32, "0", 12i32, "botB", xb_bits, yb_bits, zb_bits, 40i32)
+    sink_assert_present_row(sparse[4u64], 3u32, "0", 11i32, "botA", xa2_bits, ya_bits, za_bits, 100i32)
+    sink_assert_present_row(sparse[5u64], 3u32, "900", 13i32, "human", xh_bits, yh_bits, zh_bits, 70i32)
+    let dense = std.json.decode<Vec<SinkJsonRow>>(json_write_dense(frame)?.to_str()?)?
+    assert dense.len() == 9u64
+    sink_assert_present_row(dense[0u64], 1u32, "0", 11i32, "botA", xa_bits, ya_bits, za_bits, 100i32)
+    sink_assert_present_row(dense[1u64], 1u32, "0", 12i32, "botB", xb_bits, yb_bits, zb_bits, 50i32)
+    sink_assert_present_row(dense[2u64], 1u32, "900", 13i32, "human", xh_bits, yh_bits, zh_bits, 77i32)
+    sink_assert_present_row(dense[3u64], 2u32, "0", 11i32, "botA", xa_bits, ya_bits, za_bits, 100i32)
+    sink_assert_present_row(dense[4u64], 2u32, "0", 12i32, "botB", xb_bits, yb_bits, zb_bits, 40i32)
+    sink_assert_present_row(dense[5u64], 2u32, "900", 13i32, "human", xh_bits, yh_bits, zh_bits, 77i32)
+    sink_assert_present_row(dense[6u64], 3u32, "0", 11i32, "botA", xa2_bits, ya_bits, za_bits, 100i32)
+    sink_assert_present_row(dense[7u64], 3u32, "0", 12i32, "botB", xb_bits, yb_bits, zb_bits, 40i32)
+    sink_assert_present_row(dense[8u64], 3u32, "900", 13i32, "human", xh_bits, yh_bits, zh_bits, 70i32)
+}
+
+test "sinks: repeated non-zero steamid separates concurrent players by entity_id" {
+    let s = EntitySparseStream.new()
+    s.emit_row(1u32, 5u64, 1i32, .Some("one"), .Some(1.0f32), .Some(2.0f32), .Some(3.0f32), .Some(10i32))
+    s.emit_row(1u32, 5u64, 2i32, .Some("two"), .Some(4.0f32), .Some(5.0f32), .Some(6.0f32), .Some(20i32))
+    assert s.len() == 2u64
+    assert s.skipped() == 0u64
+    let batch = s.into_batch()?
+    let ticks: Vec<u32> = [1u32]
+    let frame = DenseFrame.from_sparse(batch, ticks)?
+    assert frame.num_rows() == 2u64
+    let sparse = std.json.decode<Vec<SinkJsonRow>>(json_write_sparse(batch)?.to_str()?)?
+    assert sparse.len() == 2u64
+    sink_assert_present_row(sparse[0u64], 1u32, "5", 1i32, "one", 1.0f32.to_bits(), 2.0f32.to_bits(), 3.0f32.to_bits(), 10i32)
+    sink_assert_present_row(sparse[1u64], 1u32, "5", 2i32, "two", 4.0f32.to_bits(), 5.0f32.to_bits(), 6.0f32.to_bits(), 20i32)
+    let dense = std.json.decode<Vec<SinkJsonRow>>(json_write_dense(frame)?.to_str()?)?
+    assert dense.len() == 2u64
+    sink_assert_present_row(dense[0u64], 1u32, "5", 1i32, "one", 1.0f32.to_bits(), 2.0f32.to_bits(), 3.0f32.to_bits(), 10i32)
+    sink_assert_present_row(dense[1u64], 1u32, "5", 2i32, "two", 4.0f32.to_bits(), 5.0f32.to_bits(), 6.0f32.to_bits(), 20i32)
+}
+
+test "sinks dense: late-activating steamid-0 player uses composite activation prefix" {
+    let s = EntitySparseStream.new()
+    s.emit_row(1u32, 0u64, 11i32, .Some("botA"), .Some(1.0f32), .Some(2.0f32), .Some(3.0f32), .Some(100i32))
+    s.emit_row(2u32, 0u64, 11i32, .Some("botA"), .Some(1.0f32), .Some(2.0f32), .Some(3.0f32), .Some(100i32))
+    s.emit_row(2u32, 0u64, 12i32, .Some("botB"), .Some(4.0f32), .Some(5.0f32), .Some(6.0f32), .Some(40i32))
+    s.emit_row(3u32, 0u64, 11i32, .Some("botA"), .Some(9.0f32), .Some(2.0f32), .Some(3.0f32), .Some(100i32))
+    s.emit_row(3u32, 0u64, 12i32, .Some("botB"), .Some(4.0f32), .Some(5.0f32), .Some(6.0f32), .Some(40i32))
+    assert s.len() == 3u64
+    assert s.skipped() == 2u64
+    let batch = s.into_batch()?
+    let ticks: Vec<u32> = [1u32, 2u32, 3u32]
+    let frame = DenseFrame.from_sparse(batch, ticks)?
+    assert frame.num_rows() == 5u64
+    assert frame.entity_ids[0u64] == 11i32 && frame.entity_ids[1u64] == 11i32 && frame.entity_ids[2u64] == 12i32
+    assert frame.entity_ids[3u64] == 11i32 && frame.entity_ids[4u64] == 12i32
+    let sparse = std.json.decode<Vec<SinkJsonRow>>(json_write_sparse(batch)?.to_str()?)?
+    assert sparse.len() == 3u64
+    sink_assert_present_row(sparse[0u64], 1u32, "0", 11i32, "botA", 1.0f32.to_bits(), 2.0f32.to_bits(), 3.0f32.to_bits(), 100i32)
+    sink_assert_present_row(sparse[1u64], 2u32, "0", 12i32, "botB", 4.0f32.to_bits(), 5.0f32.to_bits(), 6.0f32.to_bits(), 40i32)
+    sink_assert_present_row(sparse[2u64], 3u32, "0", 11i32, "botA", 9.0f32.to_bits(), 2.0f32.to_bits(), 3.0f32.to_bits(), 100i32)
+    let dense = std.json.decode<Vec<SinkJsonRow>>(json_write_dense(frame)?.to_str()?)?
+    assert dense.len() == 5u64
+    sink_assert_present_row(dense[0u64], 1u32, "0", 11i32, "botA", 1.0f32.to_bits(), 2.0f32.to_bits(), 3.0f32.to_bits(), 100i32)
+    sink_assert_present_row(dense[1u64], 2u32, "0", 11i32, "botA", 1.0f32.to_bits(), 2.0f32.to_bits(), 3.0f32.to_bits(), 100i32)
+    sink_assert_present_row(dense[2u64], 2u32, "0", 12i32, "botB", 4.0f32.to_bits(), 5.0f32.to_bits(), 6.0f32.to_bits(), 40i32)
+    sink_assert_present_row(dense[3u64], 3u32, "0", 11i32, "botA", 9.0f32.to_bits(), 2.0f32.to_bits(), 3.0f32.to_bits(), 100i32)
+    sink_assert_present_row(dense[4u64], 3u32, "0", 12i32, "botB", 4.0f32.to_bits(), 5.0f32.to_bits(), 6.0f32.to_bits(), 40i32)
 }
 
 test "sinks json: non-finite floats write null" {
@@ -432,9 +581,9 @@ test "sinks json: non-finite floats write null" {
     let pos_inf: f32 = std.f32.from_bits(0x7f80_0000u32)
     let neg_inf: f32 = std.f32.from_bits(0xff80_0000u32)
     let s = EntitySparseStream.new()
-    s.emit_row(1u32, 1u64, .None, .Some(nan), .Some(pos_inf), .Some(neg_inf), .None)
+    s.emit_row(1u32, 1u64, 3i32, .None, .Some(nan), .Some(pos_inf), .Some(neg_inf), .None)
     let batch = s.into_batch()?
-    let expected = "[{\"tick\":1,\"steamid\":\"1\",\"name\":null,\"X\":null,\"Y\":null,\"Z\":null,\"health\":null}]"
+    let expected = "[{\"tick\":1,\"steamid\":\"1\",\"entity_id\":3,\"name\":null,\"X\":null,\"Y\":null,\"Z\":null,\"health\":null}]"
     assert json_write_sparse(batch)?.to_str()? == expected
     let ticks: Vec<u32> = [1u32]
     let frame = DenseFrame.from_sparse(batch, ticks)?
@@ -443,12 +592,12 @@ test "sinks json: non-finite floats write null" {
 
 test "sinks ipc: IpcSink streams multiple batches in order" {
     let s1 = EntitySparseStream.new()
-    s1.emit_row(1u32, 1u64, .Some("a"), .Some(1.0f32), .None, .None, .Some(100i32))
-    s1.emit_row(2u32, 1u64, .Some("b"), .None, .Some(2.0f32), .None, .None)
+    s1.emit_row(1u32, 1u64, 5i32, .Some("a"), .Some(1.0f32), .None, .None, .Some(100i32))
+    s1.emit_row(2u32, 1u64, 5i32, .Some("b"), .None, .Some(2.0f32), .None, .None)
     let b1 = s1.into_batch()?
 
     let s2 = EntitySparseStream.new()
-    s2.emit_row(3u32, 2u64, .Some("c"), .None, .None, .Some(3.0f32), .Some(50i32))
+    s2.emit_row(3u32, 2u64, 6i32, .Some("c"), .None, .None, .Some(3.0f32), .Some(50i32))
     let b2 = s2.into_batch()?
 
     let schema: arrow.Schema = b1.schema().to_owned()
@@ -504,17 +653,19 @@ test "sinks json: canonical sparse output round-trips and stringifies steamids" 
         assert rows.len() == batch.num_rows()
         let tick_col: view arrow.PrimitiveArray = sink_prim_col(batch, 0u64)?
         let steam_col: view arrow.PrimitiveArray = sink_prim_col(batch, 1u64)?
-        let name_col: view arrow.DictionaryArray = sink_dict_col(batch, 2u64)?
-        let x_col: view arrow.PrimitiveArray = sink_prim_col(batch, 3u64)?
-        let y_col: view arrow.PrimitiveArray = sink_prim_col(batch, 4u64)?
-        let z_col: view arrow.PrimitiveArray = sink_prim_col(batch, 5u64)?
-        let h_col: view arrow.PrimitiveArray = sink_prim_col(batch, 6u64)?
+        let entity_col: view arrow.PrimitiveArray = sink_prim_col(batch, 2u64)?
+        let name_col: view arrow.DictionaryArray = sink_dict_col(batch, 3u64)?
+        let x_col: view arrow.PrimitiveArray = sink_prim_col(batch, 4u64)?
+        let y_col: view arrow.PrimitiveArray = sink_prim_col(batch, 5u64)?
+        let z_col: view arrow.PrimitiveArray = sink_prim_col(batch, 6u64)?
+        let h_col: view arrow.PrimitiveArray = sink_prim_col(batch, 7u64)?
         let names: Vec<str> = sink_dictionary_names(batch)?
         let num_scratch: std.bytes.Bytes = std.bytes.Bytes.with_capacity(20u64)
         let ri: u64 = 0u64
         for row in rows {
             assert row.tick == tick_col.u32_at(ri)
             assert sink_u64_str_eq(steam_col.u64_at(ri), row.steamid, mut num_scratch)
+            assert row.entity_id == entity_col.i32_at(ri)
             let nvalid: bool = name_col.is_valid(ri)
             if nvalid {
                 let code: u64 = name_col.key_index(ri)
@@ -589,6 +740,7 @@ test "sinks json: dense output matches Rust restricted dense frame cell-for-cell
             let w = sink_golden_row(g, hdr.row_base, ri)
             assert row.tick == w.tick
             assert sink_u64_str_eq(w.steamid, row.steamid, mut num_scratch)
+            assert row.entity_id == frame.entity_ids[ri]
             if (w.flags & 1u8) != 0u8 {
                 if row.name is .Some(nm) {
                     assert w.name_code < hdr.names.len()
@@ -672,7 +824,7 @@ pub fn bench_dense_fill(mut b: std.perf.Bencher) -> u64 {
     let fx = try { sink_fixture()? } catch { _ => { assert false; return 0u64 } }
     let warm = try { DenseFrame.from_sparse(fx.batch, fx.ticks)? } catch { _ => { assert false; return 0u64 } }
     assert warm.num_rows() == 579700u64
-    b.set_bytes_per_iter(warm.num_rows() * 33u64)
+    b.set_bytes_per_iter(warm.num_rows() * 37u64)
     let acc: u64 = 0u64
     while b.step() {
         let frame = try { DenseFrame.from_sparse(fx.batch, fx.ticks)? } catch { _ => { assert false; return 0u64 } }
