@@ -814,3 +814,147 @@ The full 5-run both-demo script took 37.70 s wall and peaked at 972,992 KiB RSS 
 - `clang -fsyntax-only -x c spike/blood_parser.h` -> clean; `cargo build -q -p counterstrat-demoparser --release --bin spike_golden_dump` -> clean.
 - Python script output: both demos passed sparse-oracle frame equality across all four paths, direct dense-export cell-for-cell comparison to `dense.bin` (`test_demo`: 579,700 rows / 10 names / grow-retry 21,160,600 B; large: 1,963,810 rows / 10 names / grow-retry 70,698,648 B), capsule keep-alive/cleanup checks, and sparse grow-retry; sparse timing tables above are unchanged.
 - Caveat: Blood is pre-alpha with no back-compat before 1.0 and no published native speed numbers vs Rust; all timings are single-session local host measurements with run-to-run variance (see per-run min/max above), and this task does not make a performance or build-vs-Rust verdict.
+
+## Task #53: benchmarks + memory vs Rust re-measured (gates 1, 2, 7)
+
+Date: 2026-12-31. Blood `0.0.20` (`#46d1449e`), same host as #45–#51 (`nproc=16`, AMD Ryzen 7 7735HS, x86-64-v3 release builds). All numbers below are fresh single-session measurements on this machine; historical tables in `PARSE_SPEEDUP_BASELINE.md` are context only. Blood thread pool was fixed with `BLOOD_THREADS=16` to match Rust rayon's default 16-worker pool; Rust `parse_bench --restricted` used the release binary with rayon defaults.
+
+### Files and methodology
+
+- `src/parser/src/bin/parse_bench.rs` (dev-only, uncommitted): added `--restricted` (`wanted_player_props = ["X","Y","Z","health"]`, `wanted_events = []`, `collect_ticks = true`, `parse_ents = true`, unrestricted players — identical to #49's `restricted_inputs`). Also added env-gated `CS2_MEM=1` allocation instrumentation via a counting `GlobalAlloc` wrapper (`alloc_calls`, requested `alloc_bytes`, `peak_live_bytes`, `end_live_bytes`), used because neither DHat (valgrind) nor heaptrack is installed on this host; the wrapper counts alloc/realloc calls and live requested bytes on all threads for one restricted parse, includes `settings()`/`Parser::new` in the counted scope, and adds only the realloc growth delta to `alloc_bytes` (demo mmap and pre-existing huf table remain outside the counted parse).
+- `spike/blood-parser/src/arrow_out.blood`: `EntitySparseStream` now accumulates raw per-prop column buckets (`SparseColumnSet`/`ColumnBucket`, little-endian value bytes plus one-byte validity and null count) and builds the Arrow batch via `from_parts`, enabling the parallel per-prop merge. Schema/values are unchanged (`tick:u32, steamid:u64, entity_id:i32, name:Dictionary(UInt32,Utf8), X/Y/Z:f32, health:i32`).
+- `spike/blood-parser/src/entities.blood`: first-pass walker records `DemFullPacket` frame offsets; `parse_restricted_segment(shared, demo, start, end)` parses one segment from a shallow-cloned shared state (`ParserState.new_seeded`) with the segment-start full packet decoded as the seed snapshot (`seed_fullpacket_entities`), mirroring Rust's per-fullpacket MT segments. ST path is unchanged.
+- `spike/blood-parser/src/mt.blood`: `parse_restricted_demo_mt` segments `[16..fp1)`, `[fp1..fp2)`, …, `[fpN..EOF)`, runs them with `scope` + `std.tasks.par_for_chunks_mut` over a mutable segment-slot array, then merges per-prop column buckets in a second `scope` + `par_for_chunks_mut` pass (8 independent buckets: tick, steamid, entity_id, name-coded/remapped, X, Y, Z, health; names dictionary union/remap is prepared from the segment dictionaries). Also adds the `bench_merge_columns` serial merge-kernel bench.
+- `spike/blood-parser/src/bench.blood`: env-driven `main` entry for ST/MT/dense measurements (`SPIKE_MODE=st|mt|both|dense`, `SPIKE_DEMO`, `SPIKE_WARMUP`, `SPIKE_ITERS`, `SPIKE_HUF`); demo is mmapped via `std.sys.Fs.mmap_ro_os` before timing (matching Rust `MmapOptions`), huf file read once outside the timed loop. Timed span per iteration is `parse_restricted_demo[_mt]` (fps/read bytes → frames → decode → sparse stream) + `stream.into_batch()` (Arrow sparse sink); parse-only and batch times are printed separately.
+- `spike/blood-parser/src/mt_tests.blood`: `mt: segmented restricted parse matches single-threaded dense frame` — on `test_demo.dem` checks MT ticks identical to ST, MT dense frame cell-equal to ST dense frame (`579,700` rows), and pins the MT sparse delta (`249,127 - 249,023 = +104`). Added env-gated `mt: segmented large demo matches single-threaded dense frame when SPIKE_LARGE_DEMO is set`: when `SPIKE_LARGE_DEMO` names the large demo, checks MT vs ST ticks identical, collected calls and candidate rows identical, asserts `mt_rows >= st_rows` with `delta <= players * segments` (segment-boundary dedupe bound; observed mirage delta documented as `822,638 - 822,320 = 318`), derives dense row count as `ticks × players` from ST, and asserts the MT dense frame is cell-equal to ST. Added three synthetic `merge_bucket`/`make_merge_bucket` tests (different dictionary orders; overlapping subsets with absent names and a zero-name row-bearing segment; empty segment, single segment, and plain non-remap columns) and `mt: corrupt tail segment fails cleanly` (corrupts one uncompressed packet in the tail segment; `parse_restricted_demo_mt` returns the stored actual error variant). The large path is overridable via `SPIKE_LARGE_DEMO`; when unset the test returns immediately so bare `blood test` stays fast. Passes in release; full `blood test` passes 74/74 (5 pre-existing VM-only property tests refused under `--release` as before).
+
+Methodology (identical scope both sides, existing harness protocol): 1 warm-up + 5 timed iterations, median wall-clock; median/min/max. Rust side times `Parser::parse_demo` (first pass + second pass dense column collection) with fresh `Parser` per run. Blood side times restricted parse plus Arrow sparse batch sink; all timings are wall-clock on one host/session and carry run-to-run host variance noted in earlier tasks. Demos: `src/parser/test_demo.dem` (60,601,900 B) and the substituted large real demo `spirit-vs-falcons-m2-mirage.dem` (453,977,283 B; same #47/#51 substitution; de_ancient and NaVi nuke absent). Sparse row counts: ST 249,023 / 822,320; MT 249,127 / 822,638 (MT emits a fresh change row per player at each segment boundary because per-segment dedupe state starts empty; ticks match ST exactly: 57,970 / 196,381). MT dense-frame parity is tested cell-for-cell on both demos: `test_demo.dem` in the unconditional test, and the large mirage demo via the env-gated `SPIKE_LARGE_DEMO` test (ticks identical, player/collected/candidate counts identical, MT sparse delta bounded by `players × segments` with the observed mirage `+318` documented, and dense frame cell-equal at `ticks × players = 1,963,810` rows).
+
+- Counting-allocator overhead: the `CS2_MEM` counting `GlobalAlloc` is compiled into the Rust timing binary and adds a relaxed atomic load + branch per alloc/dealloc even when disabled; estimated overhead is <1% (conservative against Blood, since it only slows Rust, and the Gate 1 advantage remains large).
+- `ParseStats` note: MT reports `baselines_count` from the first-pass shared state (`shared.baselines.len()`) while ST reports the end-of-second-pass count; this is a stats-only field with no effect on decoded rows or columns.
+- MT name-remap note: segments with zero names (rows all invalid, `valid=0`) copy their raw placeholder values bytes instead of indexing an empty name-remap map; merge tests cover this case. MT segment errors are stored per slot as the actual `DemoParserError` variant and re-raised after the parallel join (generic `MalformedMessage` is only the fallback if a segment error cannot be stored).
+
+### Restricted-parse throughput: ST/MT × demo × language
+
+Commands:
+
+```sh
+# Rust (from repo root)
+./target/release/parse_bench src/parser/test_demo.dem 5 both --restricted
+./target/release/parse_bench ~/Downloads/iem-cologne-major-2026-spirit-vs-falcons-bo3-wEPPcZigNVs8eZdF9kjqcz/spirit-vs-falcons-m2-mirage.dem 5 both --restricted
+
+# Blood (from spike/blood-parser; run twice, second time with SPIKE_DEMO=<large>)
+BLOOD_THREADS=16 SPIKE_MODE=both SPIKE_WARMUP=1 SPIKE_ITERS=5 ~/.blood/bin/blood run --release blood_parser.main
+```
+
+| Demo | Mode | Rust median (min–max) | Rust MB/s | Blood parse median | Blood + Arrow sink median (min–max) | Blood MB/s | Blood/Rust throughput ratio | Blood speedup vs Rust |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `test_demo.dem` (60.6 MB) | ST | 306 ms (294–307) | 198.05 | 197.289 ms | 200.643 ms (198.888–219.760) | 302.04 | **1.525×** | **1.525×** |
+| `test_demo.dem` | MT | 89 ms (84–96) | 680.92 | 49.546 ms | 52.892 ms (50.796–56.066) | 1,145.78 | **1.683×** | **1.683×** |
+| `spirit-vs-falcons-m2-mirage.dem` (454.0 MB) | ST | 1,405 ms (1,391–1,413) | 323.12 | 1,055.718 ms | 1,056.329 ms (1,045.076–1,187.881) | 429.77 | **1.330×** | **1.330×** |
+| `spirit-vs-falcons-m2-mirage.dem` | MT | 353 ms (347–366) | 1,286.05 | 208.882 ms | 210.290 ms (205.702–229.381) | 2,158.82 | **1.679×** | **1.679×** |
+
+- Rust MT/ST scaling: 3.44× (`test_demo`), 3.98× (large). Blood MT/ST scaling: 3.79× (`test_demo`), 5.02× (large). Blood MT per-prop parallel merge replaces the serial column concat that was the Amdahl ceiling in `PARSE_SPEEDUP_BASELINE.md` (`combine_dfs` fix mirrored); Blood's `bench_merge_columns` kernel (serial merge of one parse-equivalent 8-column/249,023-row fixture across 17 segments) is 737 µs median (see kernel table).
+- Blood parse-only medians exclude the Arrow batch finish: 197.289 ms / 1,055.718 ms ST and 49.546 ms / 208.882 ms MT (`test_demo` / large).
+- No Blood-specific tuning has been applied; both scripts measure the spike's existing restricted decode path plus the new segmented MT path.
+
+### Memory profile (same restricted parse; `blood profile --heap-live --alloc`; Rust `CS2_MEM=1`)
+
+Commands:
+
+```sh
+# Rust (from repo root)
+CS2_MEM=1 ./target/release/parse_bench src/parser/test_demo.dem 1 both --restricted
+CS2_MEM=1 ./target/release/parse_bench ~/Downloads/iem-cologne-major-2026-spirit-vs-falcons-bo3-wEPPcZigNVs8eZdF9kjqcz/spirit-vs-falcons-m2-mirage.dem 1 both --restricted
+
+# Blood (from spike/blood-parser; one parse per profile run, exact JSON values from --json)
+SPIKE_MODE=st SPIKE_WARMUP=0 SPIKE_ITERS=1 ~/.blood/bin/blood --json profile blood_parser.main \
+  --release --alloc --heap-live --no-checksum --runs 1 --warmup 0 --save task53-mem-st-test-demo
+BLOOD_THREADS=16 SPIKE_MODE=mt SPIKE_WARMUP=0 SPIKE_ITERS=1 ~/.blood/bin/blood --json profile blood_parser.main \
+  --release --alloc --heap-live --no-checksum --runs 1 --warmup 0 --save task53-mem-mt-test-demo
+# same with SPIKE_DEMO=<large> and tags task53-mem-st-large / task53-mem-mt-large
+```
+
+| Demo | Mode | Rust peak live heap | Blood peak live heap | Blood/Rust peak | Rust alloc calls † | Blood heap allocs † | Rust alloc bytes † | Blood alloc bytes † | Blood buffer copies † |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `test_demo.dem` | ST | 64.49 MiB (67,623,483 B) | **12.57 MiB** (13,183,054 B) | **0.195×** | 481,075 | 6,794 | 134.6 MiB | 25.4 MiB | 475 |
+| `test_demo.dem` | MT | 68.82 MiB (72,159,266 B) | **41.19 MiB** (43,191,019 B) | **0.599×** | 491,704 | 20,286 | 182.5 MiB | 76.5 MiB | 6,624 |
+| `spirit-vs-falcons-m2-mirage.dem` | ST | 124.27 MiB (130,302,383 B) | **44.12 MiB** (46,267,487 B) | **0.355×** | 889,398 | 6,943 | 834.2 MiB | 89.0 MiB | 402 |
+| `spirit-vs-falcons-m2-mirage.dem` | MT | 203.84 MiB (213,741,895 B) | **81.31 MiB** (85,261,579 B) | **0.399×** | 926,958 | 50,749 | 1,100.2 MiB | 231.0 MiB | 19,511 |
+
+† Alloc calls / alloc bytes columns are directional context only: Rust uses the counting `GlobalAlloc` wrapper in `parse_bench` (`CS2_MEM=1`) while Blood uses `blood profile --json`, so the two allocator measurement systems are not identical. Peak live heap (and the Blood/Rust peak ratio) is the Gate 2 comparison.
+
+- Rust `CS2_MEM=1` counts Rust global-allocator alloc/realloc calls and peak live requested bytes during one restricted parse; the counted scope starts after mmap and huf-table setup and includes `settings()` + `Parser::new` + `parse_demo`. Realloc adds only the growth delta (`new_size - old_size`, nothing on shrink) to `alloc_bytes`; alloc calls still count each realloc event. Blood profile counts the whole entry run (demo mmap is not heap; huf file read is ~0.26 MiB is included; numbers are exact values from `blood profile --json`). Peak heap is dominated by output/working columns in both cases.
+- Decode-loop budget: `decode_fields_budgeted` at `spike/blood-parser/src/entities.blood:320` remains annotated `@budget(max_heap_allocs: 0)`; it executes inside every restricted ST and MT e2e parse and the full `blood test --release` suite (including the `test_demo` dense parity test) passes with no budget trap, and no runtime allocation site in the profile is inside `decode_fields_budgeted`/`parse_paths_bounded`. The existing synthetic steady-state test also shows 0 heap allocs/0 buffer copies over 20,000 decode iterations. Hot-loop allocation count is therefore 0 for the Blood decode kernel; Rust's `CS2_MEM` reports total parse allocation calls (the Rust allocator wrapper does not attribute calls to individual loop bodies without shipping-parser instrumentation).
+- Blood peak heap is lower than Rust in every mode/demo; the largest relative gap is `test_demo` ST (12.6 vs 64.5 MiB), the smallest is `test_demo` MT (41.2 vs 68.8 MiB, from per-segment state clones and materialized segment buckets).
+
+### Kernel timings (fresh `blood bench`, release -O3)
+
+`blood bench --save task53-kernels-final` (`.blood/bench/task53-kernels-final.jsonl`):
+
+| Benchmark | median ns/iter | p95 ns/iter | MB/s | notes |
+|---|---:|---:|---:|---|
+| `bench_bitreader` | 34,653 | 35,545 | 1,891.2 | all-bench run; solo re-check `blood bench -k bench_bitreader --save task53-bitreader-recheck` gave 13,558 ns / 4,833.8 MB/s (host load noise) |
+| `bench_varint` | 258,317 | 260,345 | 507.4 | 64 KiB varint fixture |
+| `bench_merge_columns` | 737,392 | 781,742 | 13,846.0 | new; 17 segments × 249,023 rows × 41 B/row, 8 per-prop buckets serial merge kernel |
+| `bench_dense_fill` | 11,928,667 | 12,105,717 | 1,798.1 | synthetic canonical-shape dense forward-fill |
+| `bench_ipc_encode` (`.None`) | 632,743 | 799,342 | 14,170.7 | synthetic canonical-shape batch |
+| `bench_ipc_encode_lz4` | 6,553,835 | 6,657,550 | 293.4 | |
+| `bench_ipc_encode_zstd` | 13,623,174 | 14,555,845 | 56.31 | |
+| `bench_json_sparse` | 41,411,986 | 41,975,122 | 783.1 | |
+| `bench_json_dense` | 88,133,851 | 89,361,813 | 857.7 | |
+
+- Saved baseline tags: `.blood/profile/task53-mem-{st,mt}-{test-demo,large}.jsonl` (memory/e2e profile baselines for later `blood profile --compare`), `.blood/bench/task53-kernels-final.jsonl` (kernel baselines), `.blood/bench/task53-bitreader-recheck.jsonl`.
+
+### Gate 1 — restricted-parse ST ≥ 85% of Rust re-measured; ≥ parity after tuning
+
+| Evidence row | Rust | Blood | Blood/Rust | Threshold | Verdict |
+|---|---:|---:|---:|---:|---|
+| ST throughput, `test_demo` (parse+sink vs Rust parse) | 198.05 MB/s (306 ms) | 302.04 MB/s (200.643 ms) | **152.5%** | ≥85% pre-tuning; ≥100% parity | **PASS — parity exceeded (full go)** |
+| ST throughput, large mirage | 323.12 MB/s (1,405 ms) | 429.77 MB/s (1,056.329 ms) | **133.0%** | ≥85% pre-tuning; ≥100% parity | **PASS — parity exceeded (full go)** |
+| ST combined sparse+sink+dense vs Rust dense, `test_demo` | 198.05 MB/s (306 ms) | 279.58 MB/s (216.759 ms = 200.643 sparse+sink + 16.116 dense) | **141.2%** (1.41×) | ≥85% pre-tuning; ≥100% parity | **PASS — parity exceeded (full go)** |
+| ST combined sparse+sink+dense vs Rust dense, large mirage | 323.12 MB/s (1,405 ms) | 404.56 MB/s (1,122.164 ms = 1,056.329 sparse+sink + 65.835 dense) | **125.2%** (1.25×) | ≥85% pre-tuning; ≥100% parity | **PASS — parity exceeded (full go)** |
+| MT throughput, `test_demo` (context) | 680.92 MB/s (89 ms) | 1,145.78 MB/s (52.892 ms) | 168.3% | — | — |
+| MT throughput, large mirage (context) | 1,286.05 MB/s (353 ms) | 2,158.82 MB/s (210.290 ms) | 167.9% | — | — |
+
+- **Output-shape caveat:** Rust's timed span materializes dense `PropColumn` columns (579,700 rows on `test_demo`; 1,963,810 on the large demo), while Blood's timed span materializes the sparse Arrow sink (249,023 / 822,320 rows). Blood has no native dense-collection path; dense output is derived from sparse via `DenseFrame.from_sparse`, measured in Gate 7. The combined rows above add Blood's measured dense reconstruction time to its sparse+sink time for a dense-to-dense comparison; both demos still exceed parity (≈1.41× and ≈1.25×).
+
+Gate 1 **PASS** on both demos, both before-tuning (≥85%) and parity (≥100%) criteria, with no Blood-specific tuning applied.
+
+### Gate 2 — peak heap not worse than Rust; decode loop holds `@budget(max_heap_allocs: 0)`
+
+| Evidence row | Rust peak heap | Blood peak heap | Blood/Rust | Verdict |
+|---|---:|---:|---:|---|
+| `test_demo` ST | 64.49 MiB | 12.57 MiB | 0.195× | **PASS** |
+| `test_demo` MT | 68.82 MiB | 41.19 MiB | 0.599× | **PASS** |
+| large mirage ST | 124.27 MiB | 44.12 MiB | 0.355× | **PASS** |
+| large mirage MT | 203.84 MiB | 81.31 MiB | 0.399× | **PASS** |
+| Decode loop `@budget(max_heap_allocs: 0)` under e2e (ST+MT, both demos + release suite) | — | 0 hot-loop allocs; no trap; profile alloc sites none in decode loop | — | **PASS** |
+
+Gate 2 **PASS**: Blood peak live heap is lower than Rust in all four mode/demo rows, and the decode-loop zero heap-allocation budget holds on the e2e restricted path.
+
+### Gate 7 — dense reconstruction from sparse within ~10–15% of native dense collection
+
+Commands (from `spike/blood-parser`; `SPIKE_WARMUP=1 SPIKE_ITERS=5`):
+
+```sh
+SPIKE_MODE=dense SPIKE_WARMUP=1 SPIKE_ITERS=5 ~/.blood/bin/blood run --release blood_parser.main
+SPIKE_MODE=dense SPIKE_WARMUP=1 SPIKE_ITERS=5 SPIKE_DEMO=<large> ~/.blood/bin/blood run --release blood_parser.main
+```
+
+| Evidence row | Blood dense reconstruction median (min–max) | Rust native dense collection median (same session) | Ratio | Threshold | Verdict |
+|---|---:|---:|---:|---:|---|
+| `test_demo` `DenseFrame.from_sparse` | 16.116 ms (16.041–29.114) | 306 ms (Rust ST dense parse) | **5.27%** | ≤~10–15% | **PASS** |
+| large mirage `DenseFrame.from_sparse` | 65.835 ms (41.484–66.246) | 1,405 ms (Rust ST dense parse) | **4.69%** | ≤~10–15% | **PASS** |
+
+Gate 7 **PASS** against the same Rust ST native dense-collection baseline used in #50's gate-7 input. Context: if compared against Rust's multi-threaded native collection (89 ms / 353 ms), the ratios would be 18.1% / 18.7%; the gate-7 baseline is the single-threaded dense collection as specified in #50, and Blood's dense reconstruction is single-threaded (spike has no parallel dense sink).
+
+### Verification (final state, blood 0.0.20, bare unless noted)
+
+- `blood check` -> `ok: check`
+- `blood lint` -> exit 0; new findings caused by adding the `main` binary entry: `unwired_export` warnings for pre-existing public test-visible helpers reachable only from tests in a binary package, plus `silent_catch` warnings in the new benchmark entry and MT worker closure; no external package regressions.
+- `blood test` -> `picked=74 executed=74 passed=74 failed=0 skipped=0 refused=0` (large env-gated test skipped fast when unset)
+- `blood test --release` -> `picked=74 executed=69 passed=69 failed=0 skipped=0 refused=5` (the five pre-existing `std.Tape` property tests refuse release)
+- `SPIKE_LARGE_DEMO=~/Downloads/iem-cologne-major-2026-spirit-vs-falcons-bo3-wEPPcZigNVs8eZdF9kjqcz/spirit-vs-falcons-m2-mirage.dem blood test --release -k 'mt:'` -> `ok listed=0 picked=3 executed=3 passed=3 failed=0 skipped=0 refused=0`
+- `cargo check -q -p counterstrat-demoparser --bin parse_bench --bin spike_golden_dump --bin spike_frame_dump` -> clean
+- `blood profile --json` all four memory profiles `ok=True`; saved tags present under `.blood/profile/`; `blood bench --save task53-kernels-final` saved 9 kernel medians.

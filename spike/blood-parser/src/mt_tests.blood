@@ -1,0 +1,359 @@
+namespace blood_parser
+
+fn mt_read_file(candidates: Vec<str>, missing: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    for p in candidates {
+        let exists = try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
+        if exists {
+            return std.sys.Fs.read(p)?
+        }
+    }
+    fail std.Malformed { at: 0u64 }
+}
+
+fn mt_read_demo() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let c: Vec<str> = ["../../src/parser/test_demo.dem", "src/parser/test_demo.dem", "../src/parser/test_demo.dem"]
+    mt_read_file(c, "missing src/parser/test_demo.dem")?
+}
+
+fn mt_read_huf() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let c: Vec<str> = ["../../src/parser/src/second_pass/huf.b", "src/parser/src/second_pass/huf.b", "../src/parser/src/second_pass/huf.b"]
+    mt_read_file(c, "missing src/parser/src/second_pass/huf.b")?
+}
+
+@derive(Copy)
+struct MtFrameScan {
+    fullpackets: u64
+    corrupt_offset: Option<u64>
+}
+
+fn mt_varint(data: [u8], start: u64) -> Option<(u32, u64)> {
+    let cur: u64 = start
+    let value: u64 = 0u64
+    let shift: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 5u64 {
+        if cur >= data.len() {
+            return .None
+        }
+        let b: u8 = data[cur]
+        cur += 1u64
+        value |= (b & 0x7fu8).to_u64() << shift
+        if (b & 0x80u8) == 0u8 {
+            return .Some((value.to_u32(), cur))
+        }
+        shift += 7u64
+        i += 1u64
+    }
+    .None
+}
+
+fn mt_scan_frames(demo: [u8]) -> MtFrameScan {
+    let ptr: u64 = 16u64
+    let fullpackets: u64 = 0u64
+    let corrupt_offset: Option<u64> = .None
+    while ptr + 3u64 <= demo.len() {
+        let cmd_opt = mt_varint(demo, ptr)
+        if cmd_opt is .None {
+            break
+        }
+        let (cmd, p1) = cmd_opt ?? (0u32, ptr)
+        let tick_opt = mt_varint(demo, p1)
+        if tick_opt is .None {
+            break
+        }
+        let (_tick, p2) = tick_opt ?? (0u32, p1)
+        let size_opt = mt_varint(demo, p2)
+        if size_opt is .None {
+            break
+        }
+        let (size, payload_start) = size_opt ?? (0u32, p2)
+        let payload_end: u64 = payload_start + size.to_u64()
+        if payload_end > demo.len() {
+            break
+        }
+        let msg_type: u32 = cmd & 0xffff_ffbfu32
+        let compressed: bool = (cmd & 64u32) == 64u32
+        if msg_type == 13u32 {
+            fullpackets += 1u64
+            corrupt_offset = .None
+        }
+        if msg_type == 7u32 && !compressed && fullpackets > 0u64 && corrupt_offset is .None {
+            corrupt_offset = .Some(payload_start)
+        }
+        if msg_type == 0u32 {
+            break
+        }
+        ptr = payload_end
+    }
+    MtFrameScan { fullpackets, corrupt_offset }
+}
+
+fn mt_u32_bytes(xs: [u32]) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(xs.len() * 4u64)
+    for x in xs {
+        b.push_u32_le(x)
+    }
+    b
+}
+
+fn mt_u8_bytes(xs: [u8]) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(xs.len())
+    for x in xs {
+        b.push_byte(x)
+    }
+    b
+}
+
+fn mt_u32_values(bytes: std.bytes.Bytes) -> Vec<u32> {
+    let raw = bytes.view_of()
+    let out: Vec<u32> = Vec.with_capacity(raw.len() / 4u64)
+    for i in 0u64..(raw.len() / 4u64) {
+        out.push(std.bytes.load_u32_le(raw, i * 4u64))
+    }
+    out
+}
+
+fn mt_u8_values(bytes: std.bytes.Bytes) -> Vec<u8> {
+    let raw = bytes.view_of()
+    let out: Vec<u8> = Vec.with_capacity(raw.len())
+    for i in 0u64..raw.len() {
+        out.push(raw[i])
+    }
+    out
+}
+
+fn mt_frames_equal(a: DenseFrame, b: DenseFrame) -> bool {
+    if a.ticks.len() != b.ticks.len() { return false }
+    if a.steamids.len() != b.steamids.len() { return false }
+    if a.entity_ids.len() != b.entity_ids.len() { return false }
+    if a.flags.len() != b.flags.len() { return false }
+    if a.name_codes.len() != b.name_codes.len() { return false }
+    if a.xs.len() != b.xs.len() { return false }
+    if a.ys.len() != b.ys.len() { return false }
+    if a.zs.len() != b.zs.len() { return false }
+    if a.healths.len() != b.healths.len() { return false }
+    if a.names.len() != b.names.len() { return false }
+    for i in 0u64..a.names.len() {
+        if a.names[i] != b.names[i] { return false }
+    }
+    for i in 0u64..a.flags.len() {
+        if a.ticks[i] != b.ticks[i] { return false }
+        if a.steamids[i] != b.steamids[i] { return false }
+        if a.entity_ids[i] != b.entity_ids[i] { return false }
+        if a.flags[i] != b.flags[i] { return false }
+        if a.name_codes[i] != b.name_codes[i] { return false }
+        if a.xs[i].to_bits() != b.xs[i].to_bits() { return false }
+        if a.ys[i].to_bits() != b.ys[i].to_bits() { return false }
+        if a.zs[i].to_bits() != b.zs[i].to_bits() { return false }
+        if a.healths[i] != b.healths[i] { return false }
+    }
+    true
+}
+
+test "mt: segmented restricted parse matches single-threaded dense frame" {
+    provide { std.sys.Host } {
+        let huf = mt_read_huf()?
+        let demo = mt_read_demo()?
+        let st = parse_restricted_demo(demo.view_of(), huf.view_of())?
+        let mt = provide { std.tasks.PoolTasks } {
+            parse_restricted_demo_mt(demo.view_of(), huf.view_of())?
+        }
+        assert st.ticks.len() == mt.ticks.len()
+        for i in 0u64..st.ticks.len() {
+            assert st.ticks[i] == mt.ticks[i]
+        }
+        assert mt.stats.sparse_rows > 0u64
+        assert mt.stats.collected_calls == st.stats.collected_calls
+        assert st.stats.sparse_rows == 249023u64
+        assert mt.stats.sparse_rows == 249127u64
+        assert mt.stats.sparse_rows - st.stats.sparse_rows == 104u64
+        let st_batch = st.stream.into_batch()?
+        let mt_batch = mt.stream.into_batch()?
+        assert mt_batch.num_rows() == mt.stats.sparse_rows
+        let st_frame = DenseFrame.from_sparse(st_batch, st.ticks)?
+        let mt_frame = DenseFrame.from_sparse(mt_batch, mt.ticks)?
+        assert st_frame.flags.len() == 579700u64
+        assert mt_frame.flags.len() == 579700u64
+        assert mt_frames_equal(st_frame, mt_frame)
+    }
+}
+
+test "mt: segmented large demo matches single-threaded dense frame when SPIKE_LARGE_DEMO is set" {
+    provide { std.sys.Host } {
+        let path = std.sys.Env.var("SPIKE_LARGE_DEMO")
+        if path is .None {
+            return
+        }
+        let huf = mt_read_huf()?
+        let demo = std.sys.Fs.read(path ?? "")?
+        let st = parse_restricted_demo(demo.view_of(), huf.view_of())?
+        let mt = provide { std.tasks.PoolTasks } {
+            parse_restricted_demo_mt(demo.view_of(), huf.view_of())?
+        }
+        assert st.ticks.len() == mt.ticks.len()
+        for i in 0u64..st.ticks.len() {
+            assert st.ticks[i] == mt.ticks[i]
+        }
+        assert mt.stats.collected_calls == st.stats.collected_calls
+        assert mt.stats.candidate_rows == st.stats.candidate_rows
+        let scan = mt_scan_frames(demo.view_of())
+        let segments: u64 = scan.fullpackets + 1u64
+        assert segments > 1u64
+        let players: u64 = if st.stats.collected_calls > 0u64 {
+            st.stats.candidate_rows / st.stats.collected_calls
+        } else {
+            0u64
+        }
+        assert players > 0u64
+        assert mt.stats.sparse_rows >= st.stats.sparse_rows
+        // Observed on the mirage demo: 822,638 - 822,320 = 318 boundary change rows.
+        // Per-segment dedupe reset can add at most one change row per player per segment.
+        let delta: u64 = mt.stats.sparse_rows - st.stats.sparse_rows
+        assert delta <= players * segments
+        let st_batch = st.stream.into_batch()?
+        let mt_batch = mt.stream.into_batch()?
+        assert mt_batch.num_rows() == mt.stats.sparse_rows
+        let st_frame = DenseFrame.from_sparse(st_batch, st.ticks)?
+        let mt_frame = DenseFrame.from_sparse(mt_batch, mt.ticks)?
+        let dense_rows: u64 = st.ticks.len() * players
+        assert st_frame.flags.len() == dense_rows
+        assert mt_frame.flags.len() == dense_rows
+        assert mt_frames_equal(st_frame, mt_frame)
+    }
+}
+
+test "mt merge_bucket: remaps segments with different dictionary orders" {
+    // seg0 owns unordered dictionary [A=0,B=1] -> values [A,B]; seg1 uses [B,A] -> values [B,A]
+    let values_parts: Vec<std.bytes.Bytes> = []
+    values_parts.push(mt_u32_bytes([0u32, 1u32]))
+    values_parts.push(mt_u32_bytes([0u32, 1u32]))
+    let valid_parts: Vec<std.bytes.Bytes> = []
+    valid_parts.push(mt_u8_bytes([1u8, 1u8]))
+    valid_parts.push(mt_u8_bytes([1u8, 1u8]))
+    let remap_parts: Vec<Vec<u32>> = []
+    let m0: Vec<u32> = []
+    m0.push(0u32)
+    m0.push(1u32)
+    let m1: Vec<u32> = []
+    m1.push(1u32)
+    m1.push(0u32)
+    remap_parts.push(m0)
+    remap_parts.push(m1)
+    let b = make_merge_bucket(move values_parts, move valid_parts, move remap_parts)
+    merge_bucket(mut b)
+    let vals = mt_u32_values(b.out_values)
+    assert vals.len() == 4u64
+    assert vals[0] == 0u32 && vals[1] == 1u32 && vals[2] == 1u32 && vals[3] == 0u32
+    let valid = mt_u8_values(b.out_valid)
+    assert valid.len() == 4u64
+    assert valid[0] == 1u8 && valid[1] == 1u8 && valid[2] == 1u8 && valid[3] == 1u8
+}
+
+test "mt merge_bucket: handles overlapping subsets and zero-name segments" {
+    let values_parts: Vec<std.bytes.Bytes> = []
+    values_parts.push(mt_u32_bytes([0u32, 1u32, 0u32]))
+    values_parts.push(mt_u32_bytes([0u32, 0u32]))
+    values_parts.push(mt_u32_bytes([0u32, 0u32]))
+    let valid_parts: Vec<std.bytes.Bytes> = []
+    valid_parts.push(mt_u8_bytes([1u8, 1u8, 0u8]))
+    valid_parts.push(mt_u8_bytes([1u8, 0u8]))
+    valid_parts.push(mt_u8_bytes([0u8, 0u8]))
+    let remap_parts: Vec<Vec<u32>> = []
+    let map0: Vec<u32> = []
+    map0.push(0u32)
+    map0.push(1u32)
+    let map1: Vec<u32> = []
+    map1.push(1u32)
+    let map2: Vec<u32> = []
+    remap_parts.push(map0)
+    remap_parts.push(map1)
+    remap_parts.push(map2)
+    let b = make_merge_bucket(move values_parts, move valid_parts, move remap_parts)
+    merge_bucket(mut b)
+    let vals = mt_u32_values(b.out_values)
+    assert vals.len() == 7u64
+    assert vals[0] == 0u32 && vals[1] == 1u32 && vals[2] == 0u32
+    assert vals[3] == 1u32 && vals[4] == 1u32
+    assert vals[5] == 0u32 && vals[6] == 0u32
+    let valid = mt_u8_values(b.out_valid)
+    assert valid.len() == 7u64
+    assert valid[0] == 1u8 && valid[1] == 1u8 && valid[2] == 0u8
+    assert valid[3] == 1u8 && valid[4] == 0u8
+    assert valid[5] == 0u8 && valid[6] == 0u8
+}
+
+test "mt merge_bucket: handles empty segment, single segment, and plain columns" {
+    let values_parts: Vec<std.bytes.Bytes> = []
+    values_parts.push(std.bytes.Bytes.new())
+    values_parts.push(mt_u32_bytes([2u32]))
+    let valid_parts: Vec<std.bytes.Bytes> = []
+    valid_parts.push(std.bytes.Bytes.new())
+    valid_parts.push(mt_u8_bytes([1u8]))
+    let remap_parts: Vec<Vec<u32>> = []
+    let empty_map: Vec<u32> = []
+    let map1: Vec<u32> = []
+    map1.push(0u32)
+    map1.push(1u32)
+    map1.push(2u32)
+    remap_parts.push(empty_map)
+    remap_parts.push(map1)
+    let b = make_merge_bucket(move values_parts, move valid_parts, move remap_parts)
+    merge_bucket(mut b)
+    let vals = mt_u32_values(b.out_values)
+    assert vals.len() == 1u64 && vals[0] == 2u32
+    let valid = mt_u8_values(b.out_valid)
+    assert valid.len() == 1u64 && valid[0] == 1u8
+
+    let single_values: Vec<std.bytes.Bytes> = []
+    single_values.push(mt_u32_bytes([0u32, 1u32]))
+    let single_valid: Vec<std.bytes.Bytes> = []
+    single_valid.push(mt_u8_bytes([1u8, 1u8]))
+    let single_remaps: Vec<Vec<u32>> = []
+    let single_map: Vec<u32> = []
+    single_map.push(5u32)
+    single_map.push(2u32)
+    single_remaps.push(single_map)
+    let sb = make_merge_bucket(move single_values, move single_valid, move single_remaps)
+    merge_bucket(mut sb)
+    let svals = mt_u32_values(sb.out_values)
+    assert svals.len() == 2u64 && svals[0] == 5u32 && svals[1] == 2u32
+    let svalid = mt_u8_values(sb.out_valid)
+    assert svalid.len() == 2u64 && svalid[0] == 1u8 && svalid[1] == 1u8
+
+    let plain_values: Vec<std.bytes.Bytes> = []
+    plain_values.push(mt_u32_bytes([10u32, 20u32]))
+    plain_values.push(mt_u32_bytes([30u32]))
+    let plain_valid: Vec<std.bytes.Bytes> = []
+    let plain_remaps: Vec<Vec<u32>> = []
+    let pb = make_merge_bucket(move plain_values, move plain_valid, move plain_remaps)
+    merge_bucket(mut pb)
+    let pvals = mt_u32_values(pb.out_values)
+    assert pvals.len() == 3u64
+    assert pvals[0] == 10u32 && pvals[1] == 20u32 && pvals[2] == 30u32
+    assert pb.out_valid.len() == 0u64
+}
+
+test "mt: corrupt tail segment fails cleanly" {
+    provide { std.sys.Host } {
+        let huf = mt_read_huf()?
+        let demo = mt_read_demo()?
+        let scan = mt_scan_frames(demo.view_of())
+        assert scan.fullpackets > 0u64
+        if scan.corrupt_offset is .None {
+            assert false
+            return
+        }
+        let off = scan.corrupt_offset ?? 0u64
+        demo.set(off, 0x06u8)?
+        let rejected: bool = try {
+            let _ = provide { std.tasks.PoolTasks } {
+                parse_restricted_demo_mt(demo.view_of(), huf.view_of())?
+            }
+            false
+        } catch {
+            DemoParserError.MalformedMessage => true
+            e => fail e
+        }
+        assert rejected
+    }
+}

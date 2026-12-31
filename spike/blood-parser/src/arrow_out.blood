@@ -15,48 +15,83 @@ struct PlayerLastState {
     health: i32
 }
 
-pub struct EntitySparseStream {
-    ticks: arrow.UInt32Builder
-    steamids: arrow.UInt64Builder
-    entity_ids: arrow.Int32Builder
-    name_codes: arrow.UInt32Builder
-    xs: arrow.Float32Builder
-    ys: arrow.Float32Builder
-    zs: arrow.Float32Builder
-    healths: arrow.Int32Builder
-    names: Vec<str>
-    last: Vec<PlayerLastState>
-    rows: u64
-    skipped: u64
+pub struct ColumnBucket {
+    pub values: std.bytes.Bytes
+    pub valid: std.bytes.Bytes
+    pub nulls: u64
 }
 
-pub fn EntitySparseStream.new() -> EntitySparseStream {
-    EntitySparseStream {
-        ticks: arrow.UInt32Builder.with_capacity(0u64)
-        steamids: arrow.UInt64Builder.with_capacity(0u64)
-        entity_ids: arrow.Int32Builder.new()
-        name_codes: arrow.UInt32Builder.with_capacity(0u64)
-        xs: arrow.Float32Builder.with_capacity(0u64)
-        ys: arrow.Float32Builder.with_capacity(0u64)
-        zs: arrow.Float32Builder.with_capacity(0u64)
-        healths: arrow.Int32Builder.new()
+pub fn ColumnBucket.empty() -> ColumnBucket {
+    ColumnBucket {
+        values: std.bytes.Bytes.new()
+        valid: std.bytes.Bytes.new()
+        nulls: 0u64
+    }
+}
+
+pub struct SparseColumnSet {
+    pub ticks: std.bytes.Bytes
+    pub steamids: std.bytes.Bytes
+    pub entity_ids: std.bytes.Bytes
+    pub names: Vec<str>
+    pub name_codes: ColumnBucket
+    pub xs: ColumnBucket
+    pub ys: ColumnBucket
+    pub zs: ColumnBucket
+    pub healths: ColumnBucket
+    pub rows: u64
+    pub skipped: u64
+}
+
+pub fn SparseColumnSet.empty() -> SparseColumnSet {
+    SparseColumnSet {
+        ticks: std.bytes.Bytes.new()
+        steamids: std.bytes.Bytes.new()
+        entity_ids: std.bytes.Bytes.new()
         names: []
-        last: []
+        name_codes: ColumnBucket.empty()
+        xs: ColumnBucket.empty()
+        ys: ColumnBucket.empty()
+        zs: ColumnBucket.empty()
+        healths: ColumnBucket.empty()
         rows: 0u64
         skipped: 0u64
     }
 }
 
+pub struct EntitySparseStream {
+    priv cols: SparseColumnSet
+    priv last: Vec<PlayerLastState>
+}
+
+pub fn EntitySparseStream.new() -> EntitySparseStream {
+    EntitySparseStream {
+        cols: SparseColumnSet.empty()
+        last: []
+    }
+}
+
 pub fn EntitySparseStream.len(s: EntitySparseStream) -> u64 {
-    s.rows
+    s.cols.rows
 }
 
 pub fn EntitySparseStream.skipped(s: EntitySparseStream) -> u64 {
-    s.skipped
+    s.cols.skipped
 }
 
 pub fn EntitySparseStream.name_count(s: EntitySparseStream) -> u64 {
-    s.names.len()
+    s.cols.names.len()
+}
+
+pub fn EntitySparseStream.into_columns(move s: EntitySparseStream) -> SparseColumnSet {
+    s.cols
+}
+
+pub fn EntitySparseStream.from_columns(move cols: SparseColumnSet) -> EntitySparseStream {
+    EntitySparseStream {
+        cols: move cols
+        last: []
+    }
 }
 
 priv fn intern_name(mut names: Vec<str>, name: str) -> u32 {
@@ -81,7 +116,7 @@ pub fn EntitySparseStream.emit_row(
     z: Option<f32>,
     health: Option<i32>
 ) {
-    let name_code: u32 = if name is .Some(nm) { intern_name(mut s.names, nm) } else { NAME_NONE }
+    let name_code: u32 = if name is .Some(nm) { intern_name(mut s.cols.names, nm) } else { NAME_NONE }
     let flags: u8 = 0u8
     if name is .Some(_) {
         flags |= 1u8
@@ -117,40 +152,55 @@ pub fn EntitySparseStream.emit_row(
         if st.steamid == steamid && st.entity_id == entity_id {
             found = i.to_i64()
             if st.flags == flags && st.name_code == name_code && st.x_bits == x_bits && st.y_bits == y_bits && st.z_bits == z_bits && st.health == h_val {
-                s.skipped += 1u64
+                s.cols.skipped += 1u64
                 return
             }
         }
     }
-    s.ticks.append(tick)
-    s.steamids.append(steamid)
-    s.entity_ids.append(entity_id)
+    s.cols.ticks.push_u32_le(tick)
+    s.cols.steamids.push_u64_le(steamid)
+    s.cols.entity_ids.push_u32_le(entity_id.to_u32())
     if name is .Some(_) {
-        s.name_codes.append(name_code)
+        s.cols.name_codes.values.push_u32_le(name_code)
+        s.cols.name_codes.valid.push_byte(1u8)
     } else {
-        s.name_codes.append_null()
+        s.cols.name_codes.values.push_u32_le(0u32)
+        s.cols.name_codes.valid.push_byte(0u8)
+        s.cols.name_codes.nulls += 1u64
     }
-    if x is .Some(v) {
-        s.xs.append(v)
+    if x is .Some(_) {
+        s.cols.xs.values.push_u32_le(x_bits)
+        s.cols.xs.valid.push_byte(1u8)
     } else {
-        s.xs.append_null()
+        s.cols.xs.values.push_u32_le(0u32)
+        s.cols.xs.valid.push_byte(0u8)
+        s.cols.xs.nulls += 1u64
     }
-    if y is .Some(v) {
-        s.ys.append(v)
+    if y is .Some(_) {
+        s.cols.ys.values.push_u32_le(y_bits)
+        s.cols.ys.valid.push_byte(1u8)
     } else {
-        s.ys.append_null()
+        s.cols.ys.values.push_u32_le(0u32)
+        s.cols.ys.valid.push_byte(0u8)
+        s.cols.ys.nulls += 1u64
     }
-    if z is .Some(v) {
-        s.zs.append(v)
+    if z is .Some(_) {
+        s.cols.zs.values.push_u32_le(z_bits)
+        s.cols.zs.valid.push_byte(1u8)
     } else {
-        s.zs.append_null()
+        s.cols.zs.values.push_u32_le(0u32)
+        s.cols.zs.valid.push_byte(0u8)
+        s.cols.zs.nulls += 1u64
     }
-    if health is .Some(v) {
-        s.healths.append(v)
+    if health is .Some(_) {
+        s.cols.healths.values.push_u32_le(h_val.to_u32())
+        s.cols.healths.valid.push_byte(1u8)
     } else {
-        s.healths.append_null()
+        s.cols.healths.values.push_u32_le(0u32)
+        s.cols.healths.valid.push_byte(0u8)
+        s.cols.healths.nulls += 1u64
     }
-    s.rows += 1u64
+    s.cols.rows += 1u64
     if found >= 0i64 {
         let idx: u64 = found.to_u64()
         s.last[idx].flags = flags
@@ -174,26 +224,69 @@ pub fn EntitySparseStream.emit_row(
     }
 }
 
-pub fn EntitySparseStream.into_batch(move s: EntitySparseStream) -> arrow.RecordBatch fails { arrow.Error } {
-    let name_values: arrow.Array = arrow.Array.from_strs(s.names.view_of())?
-    let codes_arr: arrow.Array = s.name_codes.finish()
-    let keys: arrow.PrimitiveArray = match codes_arr {
-        .Primitive(p) => move p
-        _ => fail arrow.Error.TypeMismatch
+fn pack_validity(valid: [u8], rows: u64, nulls: u64) -> arrow.NullBuffer fails { arrow.Error } {
+    if nulls == 0u64 {
+        return arrow.NullBuffer.none(rows)
     }
+    let nbytes: u64 = (rows + 7u64) / 8u64
+    let bits = std.bytes.Bytes.zeroed(nbytes)
+    let i: u64 = 0u64
+    while i < rows {
+        if valid[i] != 0u8 {
+            let bi: u64 = i >> 3u64
+            let old: u8 = bits.byte(bi)
+            bits.set(bi, old | (1u8 << (i & 7u64).to_u8()))
+        }
+        i += 1u64
+    }
+    arrow.NullBuffer.from_parts(arrow.Buffer.from_bytes(move bits), 0u64, rows, nulls)?
+}
+
+fn raw_prim_array(
+    move values: std.bytes.Bytes,
+    valid: [u8],
+    nulls: u64,
+    rows: u64,
+    move dt: arrow.DataType
+) -> arrow.PrimitiveArray fails { arrow.Error } {
+    let nb = pack_validity(valid, rows, nulls)?
+    arrow.PrimitiveArray.from_parts(move dt, arrow.Buffer.from_bytes(move values), move nb, 0u64, rows)?
+}
+
+fn raw_array(
+    move values: std.bytes.Bytes,
+    valid: [u8],
+    nulls: u64,
+    rows: u64,
+    move dt: arrow.DataType
+) -> arrow.Array fails { arrow.Error } {
+    let p = raw_prim_array(move values, valid, nulls, rows, move dt)?
+    arrow.Array.Primitive(move p)
+}
+
+pub fn sparse_columns_into_batch(move c: SparseColumnSet) -> arrow.RecordBatch fails { arrow.Error } {
+    let rows: u64 = c.rows
+    let ticks_arr: arrow.Array = raw_array(move c.ticks, [], 0u64, rows, arrow.DataType.UInt32)?
+    let steamids_arr: arrow.Array = raw_array(move c.steamids, [], 0u64, rows, arrow.DataType.UInt64)?
+    let entity_ids_arr: arrow.Array = raw_array(move c.entity_ids, [], 0u64, rows, arrow.DataType.Int32)?
+    let name_keys = raw_prim_array(
+        move c.name_codes.values,
+        c.name_codes.valid.view_of(),
+        c.name_codes.nulls,
+        rows,
+        arrow.DataType.UInt32,
+    )?
+    let name_values: arrow.Array = arrow.Array.from_strs(c.names.view_of())?
     let dict_arr: arrow.Array = arrow.Array.Dictionary(arrow.DictionaryArray.from_parts(
         arrow.DictKeyType.UInt32,
         false,
-        move keys,
+        move name_keys,
         move name_values,
     )?)
-    let ticks_arr: arrow.Array = s.ticks.finish()
-    let steamids_arr: arrow.Array = s.steamids.finish()
-    let entity_ids_arr: arrow.Array = s.entity_ids.finish()
-    let x_arr: arrow.Array = s.xs.finish()
-    let y_arr: arrow.Array = s.ys.finish()
-    let z_arr: arrow.Array = s.zs.finish()
-    let h_arr: arrow.Array = s.healths.finish()
+    let x_arr: arrow.Array = raw_array(move c.xs.values, c.xs.valid.view_of(), c.xs.nulls, rows, arrow.DataType.Float32)?
+    let y_arr: arrow.Array = raw_array(move c.ys.values, c.ys.valid.view_of(), c.ys.nulls, rows, arrow.DataType.Float32)?
+    let z_arr: arrow.Array = raw_array(move c.zs.values, c.zs.valid.view_of(), c.zs.nulls, rows, arrow.DataType.Float32)?
+    let h_arr: arrow.Array = raw_array(move c.healths.values, c.healths.valid.view_of(), c.healths.nulls, rows, arrow.DataType.Int32)?
     let dict_type: arrow.DataType = arrow.DataType.Dictionary {
         key_type: arrow.DictKeyType.UInt32
         value_type: Box.new(arrow.DataType.Utf8)
@@ -219,4 +312,8 @@ pub fn EntitySparseStream.into_batch(move s: EntitySparseStream) -> arrow.Record
         move z_arr,
         move h_arr,
     ])?
+}
+
+pub fn EntitySparseStream.into_batch(move s: EntitySparseStream) -> arrow.RecordBatch fails { arrow.Error } {
+    sparse_columns_into_batch(move s.cols)?
 }
