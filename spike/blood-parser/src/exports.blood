@@ -1,0 +1,649 @@
+namespace blood_parser
+
+pub const FFI_OK: i32 = 0
+pub const FFI_ERR_BAD_ARG: i32 = 1
+pub const FFI_ERR_PARSE: i32 = 2
+pub const FFI_ERR_ENCODE: i32 = 3
+pub const FFI_ERR_TOO_SMALL: i32 = 4
+pub const FFI_ERR_UNSUPPORTED: i32 = 5
+pub const FFI_ERR_ALLOC: i32 = 6
+pub const FFI_ERR_STREAM_END: i32 = 7
+
+const SCHEMA_BYTES: u64 = 72u64
+const ARRAY_BYTES: u64 = 80u64
+const STREAM_BYTES: u64 = 40u64
+
+const SCHEMA_FORMAT_OFF: u64 = 0u64
+const SCHEMA_NAME_OFF: u64 = 8u64
+const SCHEMA_METADATA_OFF: u64 = 16u64
+const SCHEMA_FLAGS_OFF: u64 = 24u64
+const SCHEMA_N_CHILDREN_OFF: u64 = 32u64
+const SCHEMA_CHILDREN_OFF: u64 = 40u64
+const SCHEMA_DICTIONARY_OFF: u64 = 48u64
+const SCHEMA_RELEASE_OFF: u64 = 56u64
+const SCHEMA_PRIVATE_OFF: u64 = 64u64
+
+const ARRAY_LENGTH_OFF: u64 = 0u64
+const ARRAY_NULL_COUNT_OFF: u64 = 8u64
+const ARRAY_OFFSET_OFF: u64 = 16u64
+const ARRAY_N_BUFFERS_OFF: u64 = 24u64
+const ARRAY_N_CHILDREN_OFF: u64 = 32u64
+const ARRAY_BUFFERS_OFF: u64 = 40u64
+const ARRAY_CHILDREN_OFF: u64 = 48u64
+const ARRAY_DICTIONARY_OFF: u64 = 56u64
+const ARRAY_RELEASE_OFF: u64 = 64u64
+const ARRAY_PRIVATE_OFF: u64 = 72u64
+
+const STREAM_GET_SCHEMA_OFF: u64 = 0u64
+const STREAM_GET_NEXT_OFF: u64 = 8u64
+const STREAM_GET_LAST_ERROR_OFF: u64 = 16u64
+const STREAM_RELEASE_OFF: u64 = 24u64
+const STREAM_PRIVATE_OFF: u64 = 32u64
+
+const ARROW_FLAG_DICTIONARY_ORDERED: u64 = 1u64
+const ARROW_FLAG_NULLABLE: u64 = 2u64
+
+@repr(C)
+pub struct ArrowSchema {
+    pub format: std.ffi.Ptr<u8>
+    pub name: std.ffi.Ptr<u8>
+    pub metadata: std.ffi.Ptr<u8>
+    pub flags: i64
+    pub n_children: i64
+    pub children: std.ffi.Ptr<std.ffi.Ptr<ArrowSchema>>
+    pub dictionary: std.ffi.Ptr<ArrowSchema>
+    pub release: std.ffi.CFn<fn(std.ffi.Ptr<ArrowSchema>) -> ()>
+    pub private_data: std.ffi.Ptr<u8>
+}
+
+@repr(C)
+pub struct ArrowArray {
+    pub length: i64
+    pub null_count: i64
+    pub offset: i64
+    pub n_buffers: i64
+    pub n_children: i64
+    pub buffers: std.ffi.Ptr<std.ffi.Ptr<u8>>
+    pub children: std.ffi.Ptr<std.ffi.Ptr<ArrowArray>>
+    pub dictionary: std.ffi.Ptr<ArrowArray>
+    pub release: std.ffi.CFn<fn(std.ffi.Ptr<ArrowArray>) -> ()>
+    pub private_data: std.ffi.Ptr<u8>
+}
+
+@repr(C) @derive(Copy)
+pub struct ArrowArrayStream {
+    pub get_schema: std.ffi.CFn<fn(std.ffi.Ptr<ArrowArrayStream>, std.ffi.Ptr<ArrowSchema>) -> i32>
+    pub get_next: std.ffi.CFn<fn(std.ffi.Ptr<ArrowArrayStream>, std.ffi.Ptr<ArrowArray>) -> i32>
+    pub get_last_error: std.ffi.CFn<fn(std.ffi.Ptr<ArrowArrayStream>) -> std.ffi.Ptr<u8>>
+    pub release: std.ffi.CFn<fn(std.ffi.Ptr<ArrowArrayStream>) -> ()>
+    pub private_data: std.ffi.Ptr<u8>
+}
+
+extern service SliceProbe {
+    fn memset(s: [u8], n: std.ffi.CSize) -> Option<std.ffi.Ptr<u8>> = "memset"
+}
+
+extern service HufCacheSlot {
+    fn load() -> u64 = "blood_huf_cache_load"
+    fn store_if_empty(handle: u64) -> i32 = "blood_huf_cache_store_if_empty"
+}
+
+extern service ExportedSymbols {
+    @c_symbol("blood_ffi_stream_get_schema")
+    fn stream_get_schema() -> std.ffi.CFn<fn(std.ffi.Ptr<ArrowArrayStream>, std.ffi.Ptr<ArrowSchema>) -> i32>;
+    @c_symbol("blood_ffi_stream_get_next")
+    fn stream_get_next() -> std.ffi.CFn<fn(std.ffi.Ptr<ArrowArrayStream>, std.ffi.Ptr<ArrowArray>) -> i32>;
+    @c_symbol("blood_ffi_stream_last_error")
+    fn stream_last_error() -> std.ffi.CFn<fn(std.ffi.Ptr<ArrowArrayStream>) -> std.ffi.Ptr<u8>>;
+    @c_symbol("blood_ffi_stream_release")
+    fn stream_release() -> std.ffi.CFn<fn(std.ffi.Ptr<ArrowArrayStream>) -> ()>;
+    @c_symbol("blood_ffi_schema_release")
+    fn schema_release() -> std.ffi.CFn<fn(std.ffi.Ptr<ArrowSchema>) -> ()>;
+    @c_symbol("blood_ffi_schema_release_child")
+    fn schema_release_child() -> std.ffi.CFn<fn(std.ffi.Ptr<ArrowSchema>) -> ()>;
+    @c_symbol("blood_ffi_array_release")
+    fn array_release() -> std.ffi.CFn<fn(std.ffi.Ptr<ArrowArray>) -> ()>;
+    @c_symbol("blood_ffi_array_release_child")
+    fn array_release_child() -> std.ffi.CFn<fn(std.ffi.Ptr<ArrowArray>) -> ()>;
+}
+
+@derive(Copy)
+struct FfiErr {
+    code: i32
+}
+
+priv struct StreamHold {
+    schema: arrow.Schema
+    batch: Option<arrow.RecordBatch>
+}
+
+priv struct HufCache {
+    bytes: Vec<u8>
+}
+
+priv struct SchemaHold {
+    mem: std.bytes.Bytes
+}
+
+priv struct ArrayHold {
+    mem: std.bytes.Bytes
+    batch: arrow.RecordBatch
+}
+
+fn slice_addr(s: [u8]) -> u64 needs { SliceProbe } {
+    if s.len() == 0u64 {
+        return 0u64
+    }
+    let p = SliceProbe.memset(s, std.ffi.CSize.from_u64(0u64)) ?? std.ffi.Ptr<u8>.null()
+    p.raw()
+}
+
+fn put_u64(mut mem: std.bytes.Bytes, at: u64, v: u64) {
+    let dst: [u8] = mem.slice_mut(at, at + 8u64)
+    std.bytes.store_u64_le_slice(mut dst, 0u64, v)
+}
+
+fn put_node_word(mut mem: std.bytes.Bytes, node_off: u64, field_off: u64, v: u64) {
+    put_u64(mut mem, node_off + field_off, v)
+}
+
+fn put_buffer_word(mut mem: std.bytes.Bytes, buffers_off: u64, index: u64, v: u64) {
+    put_u64(mut mem, buffers_off + index * 8u64, v)
+}
+
+fn read_word(ptr: u64, off: u64) -> u64 needs { std.Unsafe } {
+    std.ffi.Ptr<u64>.from_raw(ptr + off).read()
+}
+
+fn write_word(ptr: u64, off: u64, v: u64) needs { std.Unsafe } {
+    std.ffi.MutPtr<u64>.from_raw(ptr + off).write(v)
+}
+
+fn copy_words(src: [u8], dst_ptr: u64, words: u64) needs { std.Unsafe } {
+    let dst = std.ffi.MutPtr<u64>.from_raw(dst_ptr)
+    for i in 0u64..words {
+        dst.write_at(i, std.bytes.load_u64_le(src, i * 8u64))
+    }
+}
+
+fn format_ptr(dt: view arrow.DataType) -> u64 fails { FfiErr } {
+    match dt {
+        .Boolean => std.ffi.cstr_static("b").as_ptr()
+        .Int8 => std.ffi.cstr_static("c").as_ptr()
+        .Int16 => std.ffi.cstr_static("s").as_ptr()
+        .Int32 => std.ffi.cstr_static("i").as_ptr()
+        .Int64 => std.ffi.cstr_static("l").as_ptr()
+        .UInt8 => std.ffi.cstr_static("C").as_ptr()
+        .UInt16 => std.ffi.cstr_static("S").as_ptr()
+        .UInt32 => std.ffi.cstr_static("I").as_ptr()
+        .UInt64 => std.ffi.cstr_static("L").as_ptr()
+        .Float32 => std.ffi.cstr_static("f").as_ptr()
+        .Float64 => std.ffi.cstr_static("g").as_ptr()
+        .Utf8 => std.ffi.cstr_static("u").as_ptr()
+        .LargeUtf8 => std.ffi.cstr_static("U").as_ptr()
+        .Binary => std.ffi.cstr_static("z").as_ptr()
+        .LargeBinary => std.ffi.cstr_static("Z").as_ptr()
+        _ => fail FfiErr { code: FFI_ERR_UNSUPPORTED }
+    }
+}
+
+fn key_format_ptr(k: arrow.DictKeyType) -> u64 {
+    match k {
+        .Int8 => std.ffi.cstr_static("c").as_ptr()
+        .Int16 => std.ffi.cstr_static("s").as_ptr()
+        .Int32 => std.ffi.cstr_static("i").as_ptr()
+        .Int64 => std.ffi.cstr_static("l").as_ptr()
+        .UInt8 => std.ffi.cstr_static("C").as_ptr()
+        .UInt16 => std.ffi.cstr_static("S").as_ptr()
+        .UInt32 => std.ffi.cstr_static("I").as_ptr()
+        .UInt64 => std.ffi.cstr_static("L").as_ptr()
+    }
+}
+
+fn build_schema_hold(schema: arrow.Schema) -> SchemaHold needs { SliceProbe, ExportedSymbols } fails { FfiErr } {
+    let n_fields: u64 = schema.fields.len()
+    let names_len: u64 = 0u64
+    let dict_nodes: u64 = 0u64
+    for i in 0u64..n_fields {
+        let .Some(f) = schema.fields.get_view(i) else { fail FfiErr { code: FFI_ERR_BAD_ARG } }
+        names_len += f.name.len() + 1u64
+        if f.data_type is .Dictionary {
+            dict_nodes += 1u64
+        }
+    }
+    let node_count: u64 = 1u64 + n_fields + dict_nodes
+    let nodes_end: u64 = node_count * SCHEMA_BYTES
+    let child_bytes: u64 = n_fields * 8u64
+    let names_off: u64 = nodes_end + child_bytes
+    let total: u64 = names_off + names_len
+    let mem = std.bytes.Bytes.zeroed(total)
+    let base: u64 = slice_addr(mem.view_of())
+    if base == 0u64 {
+        fail FfiErr { code: FFI_ERR_ALLOC }
+    }
+    let root_rel = ExportedSymbols.schema_release().raw()
+    let child_rel = ExportedSymbols.schema_release_child().raw()
+    let empty_name = std.ffi.cstr_static("").as_ptr()
+    put_node_word(mut mem, 0u64, SCHEMA_FORMAT_OFF, std.ffi.cstr_static("+s").as_ptr())
+    put_node_word(mut mem, 0u64, SCHEMA_NAME_OFF, empty_name)
+    put_node_word(mut mem, 0u64, SCHEMA_FLAGS_OFF, 0u64)
+    put_node_word(mut mem, 0u64, SCHEMA_N_CHILDREN_OFF, n_fields)
+    put_node_word(mut mem, 0u64, SCHEMA_CHILDREN_OFF, base + nodes_end)
+    put_node_word(mut mem, 0u64, SCHEMA_RELEASE_OFF, root_rel)
+    let name_at: u64 = names_off
+    let next_dict_node: u64 = 1u64 + n_fields
+    for i in 0u64..n_fields {
+        let .Some(f) = schema.fields.get_view(i) else { fail FfiErr { code: FFI_ERR_BAD_ARG } }
+        mem.copy_from_str(name_at, f.name, 0u64, f.name.len())
+        mem.set(name_at + f.name.len(), 0u8)
+        let name_ptr: u64 = base + name_at
+        let node_off: u64 = SCHEMA_BYTES * (1u64 + i)
+        put_u64(mut mem, nodes_end + i * 8u64, base + node_off)
+        let nullable_flag: u64 = if f.nullable { ARROW_FLAG_NULLABLE } else { 0u64 }
+        put_node_word(mut mem, node_off, SCHEMA_NAME_OFF, name_ptr)
+        put_node_word(mut mem, node_off, SCHEMA_RELEASE_OFF, child_rel)
+        match f.data_type {
+            .Dictionary { key_type, value_type, ordered } => {
+                let dict_node_off: u64 = SCHEMA_BYTES * next_dict_node
+                next_dict_node += 1u64
+                let ordered_flag: u64 = if ordered { ARROW_FLAG_DICTIONARY_ORDERED } else { 0u64 }
+                put_node_word(mut mem, node_off, SCHEMA_FORMAT_OFF, key_format_ptr(key_type))
+                put_node_word(mut mem, node_off, SCHEMA_FLAGS_OFF, nullable_flag | ordered_flag)
+                put_node_word(mut mem, node_off, SCHEMA_DICTIONARY_OFF, base + dict_node_off)
+                put_node_word(mut mem, dict_node_off, SCHEMA_FORMAT_OFF, format_ptr(value_type.view())?)
+                put_node_word(mut mem, dict_node_off, SCHEMA_NAME_OFF, empty_name)
+                put_node_word(mut mem, dict_node_off, SCHEMA_FLAGS_OFF, ARROW_FLAG_NULLABLE)
+                put_node_word(mut mem, dict_node_off, SCHEMA_RELEASE_OFF, child_rel)
+            }
+            _ => {
+                put_node_word(mut mem, node_off, SCHEMA_FORMAT_OFF, format_ptr(f.data_type)?)
+                put_node_word(mut mem, node_off, SCHEMA_FLAGS_OFF, nullable_flag)
+            }
+        }
+        name_at += f.name.len() + 1u64
+    }
+    SchemaHold { mem: move mem }
+}
+
+fn fill_primitive_node(
+    mut mem: std.bytes.Bytes,
+    node_off: u64,
+    buffers_off: u64,
+    length: u64,
+    null_count: u64,
+    offset: u64,
+    has_nulls: bool,
+    null_bytes: [u8],
+    values: [u8],
+    release_addr: u64
+) -> u64 needs { SliceProbe } {
+    put_node_word(mut mem, node_off, ARRAY_LENGTH_OFF, length)
+    put_node_word(mut mem, node_off, ARRAY_NULL_COUNT_OFF, null_count)
+    put_node_word(mut mem, node_off, ARRAY_OFFSET_OFF, offset)
+    put_node_word(mut mem, node_off, ARRAY_N_BUFFERS_OFF, 2u64)
+    put_node_word(mut mem, node_off, ARRAY_RELEASE_OFF, release_addr)
+    let validity: u64 = if has_nulls { slice_addr(null_bytes) } else { 0u64 }
+    put_buffer_word(mut mem, buffers_off, 0u64, validity)
+    put_buffer_word(mut mem, buffers_off, 1u64, slice_addr(values))
+    2u64
+}
+
+fn fill_binary_node(
+    mut mem: std.bytes.Bytes,
+    node_off: u64,
+    buffers_off: u64,
+    length: u64,
+    null_count: u64,
+    offset: u64,
+    has_nulls: bool,
+    null_bytes: [u8],
+    offsets: [u8],
+    data: [u8],
+    release_addr: u64
+) -> u64 needs { SliceProbe } {
+    put_node_word(mut mem, node_off, ARRAY_LENGTH_OFF, length)
+    put_node_word(mut mem, node_off, ARRAY_NULL_COUNT_OFF, null_count)
+    put_node_word(mut mem, node_off, ARRAY_OFFSET_OFF, offset)
+    put_node_word(mut mem, node_off, ARRAY_N_BUFFERS_OFF, 3u64)
+    put_node_word(mut mem, node_off, ARRAY_RELEASE_OFF, release_addr)
+    let validity: u64 = if has_nulls { slice_addr(null_bytes) } else { 0u64 }
+    put_buffer_word(mut mem, buffers_off, 0u64, validity)
+    put_buffer_word(mut mem, buffers_off, 1u64, slice_addr(offsets))
+    put_buffer_word(mut mem, buffers_off, 2u64, slice_addr(data))
+    3u64
+}
+
+fn build_array_hold(move batch: arrow.RecordBatch) -> ArrayHold needs { SliceProbe, ExportedSymbols } fails { FfiErr } {
+    let n_cols: u64 = batch.num_columns()
+    let dict_cols: u64 = 0u64
+    for i in 0u64..n_cols {
+        if batch.column(i) is .Dictionary {
+            dict_cols += 1u64
+        }
+    }
+    let node_count: u64 = 1u64 + n_cols + dict_cols
+    let buffer_words: u64 = 1u64 + n_cols * 5u64
+    let nodes_end: u64 = node_count * ARRAY_BYTES
+    let buffers_region: u64 = buffer_words * 8u64
+    let buffers_off: u64 = nodes_end
+    let children_off: u64 = nodes_end + buffers_region
+    let total: u64 = children_off + n_cols * 8u64
+    let mem = std.bytes.Bytes.zeroed(total)
+    let base: u64 = slice_addr(mem.view_of())
+    if base == 0u64 {
+        fail FfiErr { code: FFI_ERR_ALLOC }
+    }
+    let root_rel = ExportedSymbols.array_release().raw()
+    let child_rel = ExportedSymbols.array_release_child().raw()
+    let rows: u64 = batch.num_rows()
+    put_node_word(mut mem, 0u64, ARRAY_LENGTH_OFF, rows)
+    put_node_word(mut mem, 0u64, ARRAY_NULL_COUNT_OFF, 0u64)
+    put_node_word(mut mem, 0u64, ARRAY_OFFSET_OFF, 0u64)
+    put_node_word(mut mem, 0u64, ARRAY_N_BUFFERS_OFF, 1u64)
+    put_node_word(mut mem, 0u64, ARRAY_BUFFERS_OFF, base + buffers_off)
+    put_node_word(mut mem, 0u64, ARRAY_N_CHILDREN_OFF, n_cols)
+    put_node_word(mut mem, 0u64, ARRAY_CHILDREN_OFF, base + children_off)
+    put_node_word(mut mem, 0u64, ARRAY_RELEASE_OFF, root_rel)
+    put_buffer_word(mut mem, buffers_off, 0u64, 0u64)
+    let next_buffer: u64 = 1u64
+    let next_child_node: u64 = 1u64 + n_cols
+    for i in 0u64..n_cols {
+        let node_idx: u64 = 1u64 + i
+        let node_off: u64 = node_idx * ARRAY_BYTES
+        let col_buffers_off: u64 = buffers_off + next_buffer * 8u64
+        put_u64(mut mem, children_off + i * 8u64, base + node_off)
+        put_node_word(mut mem, node_off, ARRAY_BUFFERS_OFF, base + col_buffers_off)
+        match batch.column(i) {
+            .Primitive(p) => {
+                let nv = p.nulls_view()
+                let used = fill_primitive_node(
+                    mut mem, node_off, col_buffers_off,
+                    p.len(), p.null_count(), p.offset(),
+                    nv.has_bitmap(), nv.raw_bytes(), p.raw_values(), child_rel,
+                )
+                next_buffer += used
+            }
+            .Dictionary(d) => {
+                let keys = d.keys()
+                let knv = keys.nulls_view()
+                put_node_word(mut mem, node_off, ARRAY_LENGTH_OFF, keys.len())
+                put_node_word(mut mem, node_off, ARRAY_NULL_COUNT_OFF, keys.null_count())
+                put_node_word(mut mem, node_off, ARRAY_OFFSET_OFF, keys.offset())
+                put_node_word(mut mem, node_off, ARRAY_N_BUFFERS_OFF, 2u64)
+                put_node_word(mut mem, node_off, ARRAY_N_CHILDREN_OFF, 0u64)
+                put_node_word(mut mem, node_off, ARRAY_CHILDREN_OFF, 0u64)
+                put_node_word(mut mem, node_off, ARRAY_DICTIONARY_OFF, 0u64)
+                put_node_word(mut mem, node_off, ARRAY_RELEASE_OFF, child_rel)
+                let validity: u64 = if knv.has_bitmap() { slice_addr(knv.raw_bytes()) } else { 0u64 }
+                put_buffer_word(mut mem, col_buffers_off, 0u64, validity)
+                put_buffer_word(mut mem, col_buffers_off, 1u64, slice_addr(keys.raw_values()))
+                next_buffer += 2u64
+                let dict_node_off: u64 = ARRAY_BYTES * next_child_node
+                next_child_node += 1u64
+                let dict_buffers_off: u64 = buffers_off + next_buffer * 8u64
+                put_node_word(mut mem, node_off, ARRAY_DICTIONARY_OFF, base + dict_node_off)
+                put_node_word(mut mem, dict_node_off, ARRAY_BUFFERS_OFF, base + dict_buffers_off)
+                match d.values() {
+                    .Binary(b) => {
+                        let bnv = b.nulls_view()
+                        let used = fill_binary_node(
+                            mut mem, dict_node_off, dict_buffers_off,
+                            b.len(), b.null_count(), b.offset(),
+                            bnv.has_bitmap(), bnv.raw_bytes(), b.offsets_bytes(), b.data_bytes(), child_rel,
+                        )
+                        next_buffer += used
+                    }
+                    _ => fail FfiErr { code: FFI_ERR_UNSUPPORTED },
+                }
+            }
+            .Binary(b) => {
+                let bnv = b.nulls_view()
+                let used = fill_binary_node(
+                    mut mem, node_off, col_buffers_off,
+                    b.len(), b.null_count(), b.offset(),
+                    bnv.has_bitmap(), bnv.raw_bytes(), b.offsets_bytes(), b.data_bytes(), child_rel,
+                )
+                next_buffer += used
+            }
+            _ => fail FfiErr { code: FFI_ERR_UNSUPPORTED },
+        }
+    }
+    ArrayHold { mem: move mem, batch: move batch }
+}
+
+fn inflate_huf() -> Vec<u8> fails { FfiErr } {
+    try {
+        std.compress.deflate.inflate_zlib(HUF_ZLIB, std.compress.deflate.Options.default())?
+    } catch {
+        _ => fail FfiErr { code: FFI_ERR_PARSE }
+    }
+}
+
+fn embedded_huf() -> Vec<u8> needs { HufCacheSlot } fails { FfiErr } {
+    let handle = HufCacheSlot.load()
+    if handle != 0u64 {
+        let cached = std.hot.try_with_box<HufCache, Vec<u8>>(handle) { cache => cache.bytes.clone() }
+        if cached is .Some(bytes) {
+            return bytes
+        }
+    }
+    let inflated = inflate_huf()?
+    match std.hot.try_box_new_shared(HufCache { bytes: inflated.clone() }) {
+        .Ok(candidate) => {
+            if HufCacheSlot.store_if_empty(candidate) == 0 {
+                let _ = std.hot.try_box_drop<HufCache>(candidate)
+            }
+        }
+        .Err(_) => {}
+    }
+    inflated
+}
+
+fn parse_batch(demo: [u8]) -> arrow.RecordBatch needs { HufCacheSlot } fails { FfiErr } {
+    let huf = embedded_huf()?
+    let res = try {
+        parse_restricted_demo(demo, huf.view_of())?
+    } catch {
+        _ => fail FfiErr { code: FFI_ERR_PARSE }
+    }
+    try {
+        res.stream.into_batch()?
+    } catch {
+        _ => fail FfiErr { code: FFI_ERR_ENCODE }
+    }
+}
+
+fn parse_ipc(demo: [u8]) -> std.bytes.Bytes needs { HufCacheSlot } fails { FfiErr } {
+    let batch = parse_batch(demo)?
+    try {
+        encode_sparse_ipc(batch, ipc_options(arrow.IpcCompression.None))?
+    } catch {
+        _ => fail FfiErr { code: FFI_ERR_ENCODE }
+    }
+}
+
+@export("blood_ffi_parse_restricted")
+pub fn blood_ffi_parse_restricted(demo: [u8], mut out_buf: [u8], mut out_len: u64) -> i32 {
+    provide { HufCacheSlot } {
+        let wire = try {
+            parse_ipc(demo)?
+        } catch {
+            FfiErr { code } => return code
+        }
+        let need: u64 = wire.len()
+        out_len = need
+        if out_buf.len() < need {
+            return FFI_ERR_TOO_SMALL
+        }
+        if need > 0u64 {
+            let copied = std.slice.copy_bytes(mut out_buf, wire.view_of())
+            if copied != need {
+                return FFI_ERR_BAD_ARG
+            }
+        }
+        FFI_OK
+    }
+}
+
+@export("blood_ffi_parse_stream")
+pub fn blood_ffi_parse_stream(demo: [u8], out: std.ffi.Ptr<ArrowArrayStream>) -> i32 {
+    provide { HufCacheSlot } {
+        let batch = try {
+            parse_batch(demo)?
+        } catch {
+            FfiErr { code } => return code
+        }
+        let schema: arrow.Schema = batch.schema().to_owned()
+        let state = StreamHold { schema: move schema, batch: .Some(move batch) }
+        let handle: u64 = std.hot.box_new(move state)
+        if handle == 0u64 {
+            return FFI_ERR_ALLOC
+        }
+        provide { ExportedSymbols } {
+            provide { std.Unsafe } {
+                let stream = ArrowArrayStream {
+                    get_schema: ExportedSymbols.stream_get_schema()
+                    get_next: ExportedSymbols.stream_get_next()
+                    get_last_error: ExportedSymbols.stream_last_error()
+                    release: ExportedSymbols.stream_release()
+                    private_data: std.ffi.Ptr<u8>.from_raw(handle)
+                }
+                std.ffi.MutPtr<ArrowArrayStream>.from_raw(out.raw()).write(stream)
+            }
+        }
+        FFI_OK
+    }
+}
+
+@c_fn("blood_ffi_stream_get_schema")
+fn stream_get_schema(stream: std.ffi.Ptr<ArrowArrayStream>, out: std.ffi.Ptr<ArrowSchema>) -> i32 {
+    provide { SliceProbe, ExportedSymbols } {
+        provide { std.Unsafe } {
+            let handle = read_word(stream.raw(), STREAM_PRIVATE_OFF)
+            if handle == 0u64 {
+                return FFI_ERR_BAD_ARG
+            }
+            let .Some(state) = std.hot.try_box_take<StreamHold>(handle) else {
+                return FFI_ERR_BAD_ARG
+            }
+            let built_result: Result<SchemaHold, FfiErr> = try {
+                .Ok(build_schema_hold(state.schema)?)
+            } catch {
+                FfiErr { code } => .Err(FfiErr { code })
+            }
+            if std.hot.try_box_put(handle, move state) is .Some(_) {
+                return FFI_ERR_BAD_ARG
+            }
+            let built = match built_result {
+                .Ok(value) => value
+                .Err(FfiErr { code }) => return code
+            }
+            copy_words(built.mem.view_of(), out.raw(), SCHEMA_BYTES / 8u64)
+            let root_handle = std.hot.box_new(move built)
+            if root_handle == 0u64 {
+                return FFI_ERR_ALLOC
+            }
+            write_word(out.raw(), SCHEMA_PRIVATE_OFF, root_handle)
+        }
+    }
+    FFI_OK
+}
+
+@c_fn("blood_ffi_stream_get_next")
+fn stream_get_next(stream: std.ffi.Ptr<ArrowArrayStream>, out: std.ffi.Ptr<ArrowArray>) -> i32 {
+    provide { SliceProbe, ExportedSymbols } {
+        provide { std.Unsafe } {
+            let handle = read_word(stream.raw(), STREAM_PRIVATE_OFF)
+            if handle == 0u64 {
+                return FFI_ERR_BAD_ARG
+            }
+            let .Some(state) = std.hot.try_box_take<StreamHold>(handle) else {
+                return FFI_ERR_BAD_ARG
+            }
+            let batch_opt: Option<arrow.RecordBatch> = std.mem.take(mut state.batch)
+            if std.hot.try_box_put(handle, move state) is .Some(_) {
+                return FFI_ERR_BAD_ARG
+            }
+            let .Some(batch) = batch_opt else {
+                write_word(out.raw(), ARRAY_RELEASE_OFF, 0u64)
+                return FFI_OK
+            }
+            let built = try {
+                build_array_hold(move batch)?
+            } catch {
+                FfiErr { code } => return code
+            }
+            copy_words(built.mem.view_of(), out.raw(), ARRAY_BYTES / 8u64)
+            let root_handle = std.hot.box_new(move built)
+            if root_handle == 0u64 {
+                return FFI_ERR_ALLOC
+            }
+            write_word(out.raw(), ARRAY_PRIVATE_OFF, root_handle)
+        }
+    }
+    FFI_OK
+}
+
+@c_fn("blood_ffi_stream_last_error")
+fn stream_last_error(_stream: std.ffi.Ptr<ArrowArrayStream>) -> std.ffi.Ptr<u8> {
+    std.ffi.Ptr<u8>.null()
+}
+
+@c_fn("blood_ffi_stream_release")
+fn stream_release(stream: std.ffi.Ptr<ArrowArrayStream>) {
+    provide { std.Unsafe } {
+        let p = stream.raw()
+        let handle = read_word(p, STREAM_PRIVATE_OFF)
+        write_word(p, STREAM_RELEASE_OFF, 0u64)
+        write_word(p, STREAM_PRIVATE_OFF, 0u64)
+        if handle != 0u64 {
+            let _ = std.hot.try_box_drop<StreamHold>(handle)
+        }
+    }
+}
+
+@c_fn("blood_ffi_schema_release")
+fn schema_release(schema: std.ffi.Ptr<ArrowSchema>) {
+    provide { std.Unsafe } {
+        let p = schema.raw()
+        let handle = read_word(p, SCHEMA_PRIVATE_OFF)
+        write_word(p, SCHEMA_RELEASE_OFF, 0u64)
+        write_word(p, SCHEMA_PRIVATE_OFF, 0u64)
+        if handle != 0u64 {
+            let _ = std.hot.try_box_drop<SchemaHold>(handle)
+        }
+    }
+}
+
+@c_fn("blood_ffi_schema_release_child")
+fn schema_release_child(schema: std.ffi.Ptr<ArrowSchema>) {
+    provide { std.Unsafe } {
+        write_word(schema.raw(), SCHEMA_RELEASE_OFF, 0u64)
+    }
+}
+
+@c_fn("blood_ffi_array_release")
+fn array_release(array: std.ffi.Ptr<ArrowArray>) {
+    provide { std.Unsafe } {
+        let p = array.raw()
+        let handle = read_word(p, ARRAY_PRIVATE_OFF)
+        write_word(p, ARRAY_RELEASE_OFF, 0u64)
+        write_word(p, ARRAY_PRIVATE_OFF, 0u64)
+        if handle != 0u64 {
+            let _ = std.hot.try_box_drop<ArrayHold>(handle)
+        }
+    }
+}
+
+@c_fn("blood_ffi_array_release_child")
+fn array_release_child(array: std.ffi.Ptr<ArrowArray>) {
+    provide { std.Unsafe } {
+        write_word(array.raw(), ARRAY_RELEASE_OFF, 0u64)
+    }
+}
+
+test "exports: C data struct sizes match the ABI" {
+    assert std.mem.size_of<ArrowSchema>() == SCHEMA_BYTES
+    assert std.mem.size_of<ArrowArray>() == ARRAY_BYTES
+    assert std.mem.size_of<ArrowArrayStream>() == STREAM_BYTES
+}

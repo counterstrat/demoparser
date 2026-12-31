@@ -700,3 +700,114 @@ Canonical measurements (`SPIKE_SINKS_BENCH=1 blood test --release -k 'sinks benc
 
 - Schema growth accounts for the size changes: IPC `.None` +996,216 B (~4 B/row plus little schema framing), JSON sparse/dense +~14.1 B/row (`,"entity_id":N`). Dense forward-fill median is 11.938 ms (3.95% of the #50 Rust dense-collection median 302.344 ms; cross-session, directional only). JSON sparse median moved from 26.418 ms to 46.707 ms while bytes rose 11.6%, reflecting the extra per-row field and the output buffer crossing the ~32 MiB allocator threshold (capacity 39.8 MB); JSON dense moved 84.970 ms -> 91.598 ms (+7.8%, bytes +11.7%). Host variance/outliers remain as in #50 (IPC `.None` still bimodal; dense max 20.319 ms).
 - `SPIKE_ENTITIES_BENCH=1 blood test --release -k 'entities benchmark' --show-output` re-measured with composite keying and retired-player pruning: median parse 188.733 ms (batch 0.193 ms, helper rehydrate 6.633 ms, total 195.744 ms), **6,699 heap allocations and 475 buffer copies per parse** (vs #49's 6,684 allocs / 475 copies — +15 allocs from the `entity_ids` builder growth), 968,475 decode calls, 249,023 sparse rows, 579,700 dense rows.
+
+## Task #51: cdylib export and Python C Data Interface smoke test (gate 6)
+
+Date: 2026-12-31 (review fixes applied). Blood `0.0.20` (`#46d1449e`), same host as #49/#50/#57; Rust dev-only oracle additions only (no shipping parser changes).
+
+### Files and layout
+
+- `spike/blood-parser/src/exports.blood` — C ABI `@export` surface plus `@repr(C)` `ArrowSchema`, `ArrowArray`, and `ArrowArrayStream` structs. Exports:
+  - `blood_ffi_parse_restricted(demo_ptr, demo_len, out_buf_ptr, out_buf_len, out_len_ptr) -> i32`: parses restricted entities with the embedded huffman table, encodes the sparse Arrow IPC stream, and writes it into the caller-allocated buffer. Returns `FFI_OK=0`, `FFI_ERR_BAD_ARG=1`, `FFI_ERR_PARSE=2`, `FFI_ERR_ENCODE=3`, `FFI_ERR_TOO_SMALL=4` (with the required byte count written to `*out_len`), `FFI_ERR_UNSUPPORTED=5`, `FFI_ERR_ALLOC=6`, `FFI_ERR_STREAM_END=7` (reserved, unused).
+  - `blood_ffi_parse_stream(demo_ptr, demo_len, ArrowArrayStream* out) -> i32`: fills an `ArrowArrayStream` with Blood `@c_fn` callbacks wired through `@c_symbol` and a thread-pinned `std.hot` state box. `get_schema` emits a `+s` struct schema with 8 fields (`name` as dictionary `I`/key + `u`/Utf8 value) and restores the `StreamHold` to the hot box before returning an error (so a later `get_next` still works); `get_next` emits one struct `ArrowArray` for the sparse batch with column buffers borrowed directly from Blood `arrow` buffers; `release` callbacks drop their `std.hot` holds (`ArrayHold`/`SchemaHold`/`StreamHold`).
+  - All 64-bit C pointer fields use `std.ffi.Ptr` types or `std.ffi.CFn` function-pointer fields; `--emit-header` includes all three structs because the stream's callback field types reference `ArrowSchema`/`ArrowArray`.
+- `spike/blood-parser/src/huf_table.blood` — generated zlib level-9 compressed bytes of `src/parser/src/second_pass/huf.b` (1,585 B blob) with a generation note in the file naming the source file and how to regenerate. Blood has no `include_bytes!`; an uncompressed byte-array const hit `invalid_const_expression: const bake visit limit`, so the compressed const is inflated on first use. There is no runtime expected-length constant: zlib decompression (including Adler-32) rejects corrupt/truncated input, and `exports_tests.blood` does the authoritative byte-for-byte comparison against the real `src/parser/src/second_pass/huf.b` (which fails automatically if that file changes and the blob is not regenerated). `parse_restricted` therefore takes only the demo bytes, with no huf parameter.
+- `spike/blood-parser/src/huf_cache.c` — tiny C slot helper (`blood_huf_cache_load`, `blood_huf_cache_store_if_empty`, using `__atomic` load/CAS) providing the process-wide once-state handle for the cached inflated table, because Blood has no mutable globals. `exports.blood` stores a `std.hot.box_new_shared(HufCache { bytes })` handle in that slot on first use; steady-state `embedded_huf()` clones the cached decompressed byte vector instead of re-inflating. Measured separately in a fresh native `blood test` (`inflate_huf()`): 702,828 ns cold, then 435,050 / 438,752 ns (≈0.44 ms one-time inflate cost; well inside parse noise).
+- `spike/blood-parser/src/exports_tests.blood` — embedded huf equals `huf.b` byte-for-byte (and repeated calls agree via cache); IPC bytes equal the file-huf canonical `encode_sparse_ipc` output on `test_demo`; synthetic sparse batch C Data schema/array hold layout checks; bad-magic / truncated / malformed frame error paths through both `blood_ffi_parse_restricted` and `blood_ffi_parse_stream`; grow-retry edges (`cap == 0`, exact needed length, `needed - 1`, initial `out_len` untouched on parse error); stream callback lifecycle (schema → get_next → end-of-stream with release 0 → releases, plus double-release checks); failed `get_schema` restores stream state so `get_next` still succeeds.
+- `spike/blood_parser.h` — generated header (`blood build blood_parser --emit cdylib --emit-header ../blood_parser.h -o ../libblood_parser.so`); C static asserts pin struct sizes `ArrowSchema=72`, `ArrowArray=80`, `ArrowArrayStream=40`; header passes `clang -fsyntax-only -x c`.
+- `spike/python_ctypes.py` — ctypes `ArrowSchema`/`ArrowArray`/`ArrowArrayStream` declarations (`GetLastError` returns `c_void_p` matching the header's `const uint8_t *`), `BloodStream.__arrow_c_stream__` capsule shim (`ctypes.pythonapi.PyCapsule_New` with `arrow_array_stream`), capsule destructor using `PyCapsule_GetPointer` and a Python owner registry so the capsule retains the `BloodStream`/ctypes stream until destruction and cleans up/releases an unconsumed stream on destruction; Rust sparse-oracle loader, independent Rust dense-oracle (`BDEMPD01`) cross-check, frame assertions, capsule keep-alive/cleanup self-checks, and timing harness. Accepts `--lib` (default sibling `spike/libblood_parser.so`), `--demo NAME=DEMO=ORACLE=DENSE` (repeatable), `--runs N`.
+- `src/parser/src/bin/spike_golden_dump.rs` — dev-only added mode `entities_sparse <demo> <out.bin>` (uncommitted; no shipping parser edits): runs the restricted parse through public `Parser::preparse` + `SecondPassParser`, verifies the per-tick ordering assumption and unique derived identity keys (including `steamid == 0` collisions, failing loudly with a clear error), derives the sparse change rows from Rust's restricted dense output with the `#57` composite identity `(steamid, controller entity_id)`, and writes `BSPR0001`. The existing `entities <demo> <out_dir>` mode writes the direct `BDEMPD01` dense oracle (`dense.bin`). The sparse oracle is a dev-only derivation, not a committed golden fixture.
+- `spike/blood-parser/package.blood` — `ffi: Ffi { symbols: ["blood_ffi_*", "blood_huf_cache_*", "memset"], common: Link { c_sources: ["src/huf_cache.c"] } }` (`memset` is the slice-pointer probe described below).
+
+### Python environment and commands
+
+Venv outside the repo: `/tmp/opencode/venv` (Python 3.12.3).
+
+```sh
+python3 -m venv /tmp/opencode/venv
+/tmp/opencode/venv/bin/pip install polars pyarrow
+# polars 2.2.0, pyarrow 27.0.0
+```
+
+Build and oracle commands (from repo root):
+
+```sh
+cd spike/blood-parser
+blood build blood_parser --emit cdylib --emit-header ../blood_parser.h -o ../libblood_parser.so
+cd ../..
+cargo build -q -p counterstrat-demoparser --release --bin spike_golden_dump
+target/release/spike_golden_dump entities_sparse src/parser/test_demo.dem /tmp/opencode/sparse_test_demo.bin
+target/release/spike_golden_dump entities_sparse \
+  ~/Downloads/iem-cologne-major-2026-spirit-vs-falcons-bo3-wEPPcZigNVs8eZdF9kjqcz/spirit-vs-falcons-m2-mirage.dem \
+  /tmp/opencode/sparse_large.bin
+target/release/spike_golden_dump entities src/parser/test_demo.dem /tmp/opencode/dense_test_demo
+target/release/spike_golden_dump entities \
+  ~/Downloads/iem-cologne-major-2026-spirit-vs-falcons-bo3-wEPPcZigNVs8eZdF9kjqcz/spirit-vs-falcons-m2-mirage.dem \
+  /tmp/opencode/dense_large
+/tmp/opencode/venv/bin/python -u spike/python_ctypes.py --runs 5
+```
+
+### Demos and oracle comparison
+
+Demo substitution recorded: `de_ancient` and the NaVi nuke demo are absent on this machine; per the task clarification the human-authorized `spirit-vs-falcons-m2-mirage.dem` (453,977,283 B, IEM Cologne Major 2026 Spirit vs Falcons map 2 mirage) is reused as the large real demo. The large demo bytes and `/tmp/opencode` oracles are not committed; the script exercised `test_demo.dem` and the large substitute (the only two available demos; the other two named demos could not be run).
+
+All four import paths produced frames identical to the Rust restricted sparse oracle on both demos:
+
+| Demo | Sparse oracle rows | Categories | Dtypes | Categorical category order | Frame equality |
+|---|---:|---:|---|---|---|
+| `test_demo.dem` | 249,023 | 10 | `tick: UInt32, steamid: UInt64, entity_id: Int32, name: Categorical, X/Y/Z: Float32, health: Int32` | identical (`name.dtype.categories.to_dict()`) | all 4 paths `.equals` oracle |
+| `spirit-vs-falcons-m2-mirage.dem` | 822,320 | 10 | same | identical | all 4 paths `.equals` oracle |
+
+Independent dense-oracle cross-check (`spike_golden_dump entities`, `BDEMPD01`): Blood's sparse frame was forward-filled in Python into dense rows and compared cell-for-cell against `dense.bin` on both demos, including row counts, per-row flags, tick, steamid, golden name code against the `dense.bin` names list, X/Y/Z bits, and health:
+
+| Demo | Dense rows | Players | Ticks | Dense cross-check |
+|---|---:|---:|---:|---|
+| `test_demo.dem` | 579,700 | 10 | 57,970 | cell-for-cell equal |
+| `spirit-vs-falcons-m2-mirage.dem` | 1,963,810 | 10 | 196,381 | cell-for-cell equal |
+
+Paths checked for each demo: C Data native capsule (`pl.DataFrame(BloodStream(stream))`), C Data pyarrow fallback (`pa.RecordBatchReader._import_from_c_capsule` -> `pl.from_arrow(reader)`), IPC bytes via polars (`pl.read_ipc_stream(bytes)`), and IPC bytes via pyarrow (`pa.ipc.open_stream(bytes).read_all()` -> `pl.from_arrow`). Values include null masks and exact dictionary codes; `entity_id`, names/categories, coordinates, and health match the Rust restricted oracles. The capsule keep-alive check drops the `BloodStream` local before consuming the capsule and still imports a valid frame; a second check deletes an unconsumed capsule and verifies its destructor drops the owner and releases the stream. Grow-and-retry was exercised with a 1 MiB initial buffer: `test_demo` returned `FFI_ERR_TOO_SMALL` with required length 9,090,912 B; large demo returned it with required length 29,605,008 B; retry succeeded.
+
+### Import-path wall times
+
+Same-session `--runs 5`, Python 3.12.3, polars 2.2.0, pyarrow 27.0.0; all times are ms, median (min–max). `parse` for `c_*` is `blood_ffi_parse_stream` (restricted parse + Arrow state setup); `parse` for `ipc_*` is `blood_ffi_parse_restricted` writing into a preallocated out buffer. `import` for `c_*` is capsule/fallback import into polars; `import` for `ipc_*` includes the ctypes out-buffer -> Python bytes copy plus IPC decode. Total = parse + import. The cached huf table removes the one-time-per-process ~0.44 ms inflate from every steady-state parse median; that effect is small relative to parse time and within session-to-session noise. `test_demo.dem` (60,601,900 B):
+
+| Path | parse median (min–max) | import median (min–max) | total median (min–max) |
+|---|---:|---:|---:|
+| C Data native capsule -> polars | 183.188 (182.244–190.372) | 0.524 (0.508–0.936) | 184.124 (182.770–190.885) |
+| C Data pyarrow fallback -> polars | 189.917 (183.189–192.021) | 1.106 (0.811–1.928) | 190.857 (185.073–193.949) |
+| IPC bytes -> polars `read_ipc_stream` | 191.929 (191.836–199.070) | 4.090 (3.235–7.795) | 195.925 (195.164–206.865) |
+| IPC bytes -> pyarrow IPC reader | 191.828 (189.376–193.530) | 2.124 (2.016–2.425) | 193.952 (191.392–195.600) |
+
+Large substitute `spirit-vs-falcons-m2-mirage.dem` (453,977,283 B):
+
+| Path | parse median (min–max) | import median (min–max) | total median (min–max) |
+|---|---:|---:|---:|
+| C Data native capsule -> polars | 995.515 (992.686–1008.170) | 1.543 (1.388–2.782) | 997.644 (994.183–1010.951) |
+| C Data pyarrow fallback -> polars | 997.536 (987.741–1016.198) | 3.655 (2.107–4.188) | 1001.251 (989.848–1020.385) |
+| IPC bytes -> polars `read_ipc_stream` | 1051.677 (1032.469–1063.443) | 47.477 (36.260–47.830) | 1099.507 (1072.107–1106.403) |
+| IPC bytes -> pyarrow IPC reader | 1039.938 (1021.683–1042.677) | 7.324 (5.390–18.146) | 1047.262 (1027.073–1060.823) |
+
+The full 5-run both-demo script took 37.76 s wall and peaked at 1,050,992 KiB RSS (includes the 454 MB demo mmap, `mmap.ACCESS_COPY` without a Python bytes copy, the oracle frames, the dense.bin cross-check data, and decoded IPC/polars frames). The C Data path moves zero-copy buffer references into polars/pyarrow (import ~0.5–1.5 ms native, ~1–3.7 ms pyarrow fallback), while the IPC bytes path pays serialization + decode (~2–47 ms import depending on codec/demo/run). These are single-session host measurements, not a performance conclusion.
+
+### Version constraints / findings
+
+- polars 2.2.0 supports Arrow C stream natively: `pl.DataFrame(obj)` consumes `obj.__arrow_c_stream__()` with no pyarrow fallback needed. The fallback path was still measured explicitly via `pyarrow.RecordBatchReader._import_from_c_capsule(...)`, which works with pyarrow 27.0.0.
+- Polars 2.x removed `Series.cat.get_categories()` (`AttributeRemovedError`); category inspection uses `df["name"].dtype.categories.to_dict()` / `.to_series()`. `pl.from_arrow` preserves dictionary value order, so the exact category mapping can be compared.
+- `pl.read_ipc_stream(bytes)` accepts `bytes` directly in polars 2.2.0; pyarrow IPC reader is `pa.ipc.open_stream(...).read_all()`.
+
+### Blood limitations encountered (all worked around in `exports.blood`)
+
+- No compile-time file inclusion (`include_bytes!` equivalent); compressed const + cached runtime zlib inflate used as described above.
+- No public address-of / slice-to-pointer API in Blood 0.0.20 (`rt_slice_ptr` is a std-private intrinsic). To point Arrow C Data buffers at Blood-owned `arrow` buffers without copying, `slice_addr` calls libc `memset(slice, len, 0)` (declared through an `extern service` with the slice as a parameter, so Blood passes `(data_ptr, len)` and `memset` receives `(data_ptr, len, 0)`) and takes the returned non-null pointer; zero length means no write. This is a spike workaround and should be replaced if/when a public slice-pointer API exists; `memset` is declared in the manifest `ffi.symbols`.
+- No mutable globals: the process-wide once-state huf cache handle lives in the tiny `src/huf_cache.c` slot (`__atomic` load/CAS) and the cached bytes live in a `std.hot` shared box; the handle is intentionally process-lifetime (never dropped).
+- `@export` functions cannot take/return non-flat records by value, so the C entry points take `std.ffi.Ptr<...>` out pointers; callbacks are defined with `@c_fn` and their addresses are taken with `@c_symbol`, avoiding a C shim for callbacks. Pointer fields in the emitted header are `uint8_t *`/pointer-to-pointer/`CFn` typedefs rather than `void *`/`char *` spellings; struct sizes and ABI match (`clang -fsyntax-only` and Python ctypes agree).
+- Because `std.hot` holds are thread-pinned, a consumer that releases/finalizes the stream, schema, or array on a non-owning thread can have the release drop refused, leaking that stream's hot-box holds and batch buffers; the follow-up binding task should evaluate `blood_thread_enter`/`blood_thread_leave` around foreign-thread entry/exit. Cross-thread release is untested here.
+- Header provider quirk: `@export` scalar out params (`mut out_len: u64`) correctly lower to `uint64_t *out_len`; passing `std.ffi.MutPtr<Record>` in an export signature generated an extra pointer level in the header, so the export takes `Ptr<...>` and writes via `std.ffi.MutPtr.from_raw` under `provide { std.Unsafe }`.
+- `std.hot.box_new_shared` / C slot atomics make the huf cache safe for concurrent first-use setup, but the rest of the stream state remains thread-pinned; no cross-thread release tests were added.
+
+### Verification
+
+- In `spike/blood-parser/` (bare, no env vars): `blood test` -> `ok listed=0 picked=66 executed=65 passed=66 failed=0 skipped=0 refused=0 cached=1`; `blood check` -> `ok: check`; `blood lint` -> exit 0, only the two pre-existing external advice findings (`proto.Reader large_copy_struct`, `arrow.SchemaBudget unmarked_copy`); no `blood_parser` findings.
+- `clang -fsyntax-only -x c spike/blood_parser.h` -> clean; `cargo build -q -p counterstrat-demoparser --release --bin spike_golden_dump` -> clean.
+- Python script output: both demos passed sparse-oracle frame equality across all four paths, dense-oracle cell-for-cell comparison (`test_demo`: 579,700 rows / 10 players / 57,970 ticks; large: 1,963,810 rows / 10 players / 196,381 ticks), capsule keep-alive/cleanup checks, and grow-retry; timing tables above.
+- Caveat: Blood is pre-alpha with no back-compat before 1.0 and no published native speed numbers vs Rust; all timings are single-session local host measurements with run-to-run variance (see per-run min/max above), and this task does not make a performance or build-vs-Rust verdict.

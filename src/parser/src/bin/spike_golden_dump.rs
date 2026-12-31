@@ -2497,6 +2497,258 @@ fn capture_replay_context(demo: &[u8], huf: &Vec<(u8, u8)>) -> Result<(Vec<u8>, 
     Ok((out, entries.len()))
 }
 
+
+struct SparseOracleRow {
+    flags: u8,
+    tick: u32,
+    steamid: u64,
+    entity_id: i32,
+    name_code: u32,
+    x_bits: u32,
+    y_bits: u32,
+    z_bits: u32,
+    health: i32,
+}
+
+fn write_entities_sparse_oracle(out_path: &str, demo_path: &str) -> Result<(), String> {
+    let bytes = fs::read(demo_path).map_err(|e| format!("read demo: {}", e))?;
+    let huf = create_huffman_lookup_table();
+    let friendly: Vec<String> = vec!["X", "Y", "Z", "health"]
+        .into_iter()
+        .map(|s| s.to_string())
+        .collect();
+    let pre_settings = restricted_inputs(&huf, &friendly);
+    let parser = Parser::new(pre_settings, ParsingMode::ForceSingleThreaded);
+    let shared = parser
+        .preparse(&bytes)
+        .map_err(|e| format!("restricted preparse failed: {:?}", e))?;
+    let settings = restricted_inputs(&huf, &friendly);
+    let mut sp = SecondPassParser::new(&shared, &settings, 16, true, None)
+        .map_err(|e| format!("second pass init failed: {:?}", e))?;
+    sp.start(&bytes)
+        .map_err(|e| format!("restricted parse failed: {:?}", e))?;
+
+    let mut ordered_players: Vec<(u64, i32)> = Vec::new();
+    let mut identity_keys: std::collections::HashSet<(u64, i32)> = std::collections::HashSet::new();
+    let mut zero_identities: std::collections::HashSet<i32> = std::collections::HashSet::new();
+    for p in sp.players.values() {
+        let sid = p.steamid.unwrap_or(0);
+        let eid = p.controller_entid.or(p.player_entity_id).unwrap_or(-1);
+        let key = (sid, eid);
+        if !identity_keys.insert(key) {
+            return Err(format!(
+                "duplicate derived identity key (steamid={}, entity_id={}); sparse oracle derivation is ambiguous",
+                sid, eid
+            ));
+        }
+        if sid == 0 && !zero_identities.insert(eid) {
+            return Err(format!(
+                "duplicate derived identity key for steamid == 0 (entity_id={}); sparse oracle derivation is ambiguous",
+                eid
+            ));
+        }
+        ordered_players.push(key);
+    }
+    if ordered_players.is_empty() {
+        return Err("no players in restricted parse; sparse oracle derivation cannot verify ordering".to_string());
+    }
+
+    let out = &sp.output;
+    let want_health_name = "CCSPlayerPawn.m_iHealth";
+    let health_id = sp
+        .prop_controller
+        .prop_infos
+        .iter()
+        .find(|p| p.prop_name == want_health_name || p.prop_friendly_name == "health")
+        .map(|p| p.id)
+        .ok_or_else(|| "health prop id missing".to_string())?;
+    let tick_col = out.get(&TICK_ID);
+    let rows = col_len(tick_col);
+    let tick = col_i32(tick_col, rows, "tick");
+    let steamid_col = out.get(&STEAMID_ID);
+    let steamid = col_u64(steamid_col, rows, "steamid");
+    let x = col_f32(out.get(&PLAYER_X_ID), rows, "X");
+    let y = col_f32(out.get(&PLAYER_Y_ID), rows, "Y");
+    let z = col_f32(out.get(&PLAYER_Z_ID), rows, "Z");
+    let (health, health_variant) = col_health(out.get(&health_id), rows);
+    if health_variant != "i32" {
+        return Err(format!("unsupported health variant {}", health_variant));
+    }
+    let name = col_name(out.get(&NAME_ID), rows);
+
+    let n_players = ordered_players.len();
+    let mut expected_tick: Option<i32> = None;
+    let mut row_in_tick: usize = 0;
+    let mut prev_tick: Option<i32> = None;
+    for i in 0..rows {
+        let t = tick[i].ok_or_else(|| format!("missing tick at row {}", i))?;
+        if let Some(pt) = prev_tick {
+            if t < pt {
+                return Err(format!(
+                    "per-tick ordering assumption failed: tick decreases from {} to {} at row {}",
+                    pt, t, i
+                ));
+            }
+        }
+        if expected_tick != Some(t) {
+            if let Some(pt) = expected_tick {
+                if row_in_tick != n_players {
+                    return Err(format!(
+                        "per-tick ordering assumption failed: tick {} had {} rows, expected {}",
+                        pt, row_in_tick, n_players
+                    ));
+                }
+            }
+            expected_tick = Some(t);
+            row_in_tick = 0;
+        }
+        if row_in_tick >= n_players {
+            return Err(format!(
+                "per-tick ordering assumption failed: tick {} has more than {} rows",
+                t, n_players
+            ));
+        }
+        let sid = steamid[i].unwrap_or(0);
+        let (expected_sid, _) = ordered_players[row_in_tick];
+        if sid != expected_sid {
+            return Err(format!(
+                "per-tick ordering assumption failed at row {} (tick {}, offset {}): steamid {} != expected {}",
+                i, t, row_in_tick, sid, expected_sid
+            ));
+        }
+        row_in_tick += 1;
+        prev_tick = Some(t);
+    }
+    if expected_tick.is_some() && row_in_tick != n_players {
+        return Err(format!(
+            "per-tick ordering assumption failed: final tick had {} rows, expected {}",
+            row_in_tick, n_players
+        ));
+    }
+
+    let mut names: Vec<String> = Vec::new();
+    let mut name_index: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+    let mut name_codes: Vec<u32> = Vec::with_capacity(rows);
+    for n in &name {
+        match n {
+            Some(s) => {
+                let code = *name_index.entry(s.clone()).or_insert_with(|| {
+                    let c = names.len() as u32;
+                    names.push(s.clone());
+                    c
+                });
+                name_codes.push(code);
+            }
+            None => name_codes.push(u32::MAX),
+        }
+    }
+
+    let mut states: std::collections::HashMap<(u64, i32), (u8, u32, u32, u32, u32, i32)> =
+        std::collections::HashMap::new();
+    let mut records: Vec<SparseOracleRow> = Vec::new();
+    let mut deriv_tick: Option<i32> = None;
+    let mut deriv_row_in_tick: usize = 0;
+    for i in 0..rows {
+        let t = tick[i].unwrap_or(0);
+        if deriv_tick != Some(t) {
+            deriv_tick = Some(t);
+            deriv_row_in_tick = 0;
+        }
+        if deriv_row_in_tick >= ordered_players.len() {
+            return Err(format!(
+                "per-tick ordering assumption failed during derivation at row {} (tick {})",
+                i, t
+            ));
+        }
+        let sid = steamid[i].unwrap_or(0);
+        let (expected_sid, eid) = ordered_players[deriv_row_in_tick];
+        if sid != expected_sid {
+            return Err(format!(
+                "per-tick ordering assumption failed during derivation at row {} (tick {}, offset {}): steamid {} != expected {}",
+                i, t, deriv_row_in_tick, sid, expected_sid
+            ));
+        }
+        deriv_row_in_tick += 1;
+        let tick_u = t as u32;
+        let mut flags: u8 = 0;
+        let name_code = if name[i].is_some() {
+            flags |= 1;
+            name_codes[i]
+        } else {
+            u32::MAX
+        };
+        let x_bits = if x[i].is_some() {
+            flags |= 2;
+            x[i].unwrap().to_bits()
+        } else {
+            0
+        };
+        let y_bits = if y[i].is_some() {
+            flags |= 4;
+            y[i].unwrap().to_bits()
+        } else {
+            0
+        };
+        let z_bits = if z[i].is_some() {
+            flags |= 8;
+            z[i].unwrap().to_bits()
+        } else {
+            0
+        };
+        let h_val = if health[i].is_some() {
+            flags |= 16;
+            health[i].unwrap()
+        } else {
+            0
+        };
+        let key = (sid, eid);
+        let state = (flags, name_code, x_bits, y_bits, z_bits, h_val);
+        if states.get(&key) == Some(&state) {
+            continue;
+        }
+        states.insert(key, state);
+        records.push(SparseOracleRow {
+            flags,
+            tick: tick_u,
+            steamid: sid,
+            entity_id: eid,
+            name_code,
+            x_bits,
+            y_bits,
+            z_bits,
+            health: h_val,
+        });
+    }
+
+    let mut out_bytes = Vec::new();
+    out_bytes.extend_from_slice(b"BSPR0001");
+    out_bytes.extend_from_slice(&(records.len() as u64).to_le_bytes());
+    out_bytes.extend_from_slice(&(names.len() as u32).to_le_bytes());
+    for n in &names {
+        out_bytes.extend_from_slice(&(n.len() as u32).to_le_bytes());
+        out_bytes.extend_from_slice(n.as_bytes());
+    }
+    for r in &records {
+        out_bytes.push(r.flags);
+        out_bytes.extend_from_slice(&r.tick.to_le_bytes());
+        out_bytes.extend_from_slice(&r.steamid.to_le_bytes());
+        out_bytes.extend_from_slice(&r.entity_id.to_le_bytes());
+        out_bytes.extend_from_slice(&r.name_code.to_le_bytes());
+        out_bytes.extend_from_slice(&r.x_bits.to_le_bytes());
+        out_bytes.extend_from_slice(&r.y_bits.to_le_bytes());
+        out_bytes.extend_from_slice(&r.z_bits.to_le_bytes());
+        out_bytes.extend_from_slice(&r.health.to_le_bytes());
+    }
+    fs::write(out_path, &out_bytes).map_err(|e| format!("write sparse oracle: {}", e))?;
+    eprintln!(
+        "wrote entities sparse oracle: {} rows, {} names -> {}",
+        records.len(),
+        names.len(),
+        out_path
+    );
+    Ok(())
+}
+
 fn write_entities_golden(out_dir: &std::path::Path, demo_path: &str) -> Result<(), String> {
     let bytes = fs::read(demo_path).map_err(|e| format!("read demo: {}", e))?;
     let huf = create_huffman_lookup_table();
@@ -2740,6 +2992,15 @@ fn main() {
         let demo = args.get(2).map(|s| s.as_str()).unwrap_or("src/parser/test_demo.dem");
         let out_dir = args.get(3).map(|s| s.as_str()).unwrap_or("spike/golden/entities");
         if let Err(e) = write_entities_golden(std::path::Path::new(out_dir), demo) {
+            eprintln!("error: {}", e);
+            std::process::exit(1);
+        }
+        return;
+    }
+    if args.len() > 1 && args[1] == "entities_sparse" {
+        let demo = args.get(2).map(|s| s.as_str()).unwrap_or("src/parser/test_demo.dem");
+        let out_path = args.get(3).map(|s| s.as_str()).unwrap_or("/tmp/opencode/entities_sparse.bin");
+        if let Err(e) = write_entities_sparse_oracle(out_path, demo) {
             eprintln!("error: {}", e);
             std::process::exit(1);
         }
