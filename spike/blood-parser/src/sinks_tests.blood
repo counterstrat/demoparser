@@ -629,7 +629,7 @@ test "sinks ipc: stream writer round-trips sparse batch for plain, lz4, and zstd
             ipc_options(arrow.IpcCompression.Zstd),
         ]
         for ci in 0u64..3u64 {
-            let wire = encode_sparse_ipc(batch, configs[ci])?
+            let wire = encode_batch_ipc(batch, configs[ci])?
             assert wire.len() > 0u64
             let (schema, batches) = arrow.read_stream(wire.view_of())?
             assert schema == want_schema
@@ -791,7 +791,7 @@ test "sinks json: dense output matches Rust restricted dense frame cell-for-cell
 fn sink_bench_ipc(mut b: std.perf.Bencher, options: arrow.IpcWriteOptions) -> u64 {
     let fx = try { sink_fixture()? } catch { _ => { assert false; return 0u64 } }
     let size = try {
-        let probe = encode_sparse_ipc(fx.batch, options)?
+        let probe = encode_batch_ipc(fx.batch, options)?
         probe.len()
     } catch {
         _ => { assert false; return 0u64 }
@@ -799,7 +799,7 @@ fn sink_bench_ipc(mut b: std.perf.Bencher, options: arrow.IpcWriteOptions) -> u6
     b.set_bytes_per_iter(size)
     let acc: u64 = 0u64
     while b.step() {
-        let out = try { encode_sparse_ipc(fx.batch, options)? } catch { _ => { assert false; return 0u64 } }
+        let out = try { encode_batch_ipc(fx.batch, options)? } catch { _ => { assert false; return 0u64 } }
         if out.len() == 0u64 {
             return 0u64
         }
@@ -914,7 +914,7 @@ test "sinks benchmark: canonical restricted batch encode, dense fill, and json" 
             let size: u64 = 0u64
             for _ in 0u64..5u64 {
                 let t0: u64 = std.perf.now_ns()
-                let out = try { encode_sparse_ipc(batch, configs[ci])? } catch { _ => {
+                let out = try { encode_batch_ipc(batch, configs[ci])? } catch { _ => {
                     assert false
                     return
                 } }

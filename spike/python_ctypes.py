@@ -107,6 +107,10 @@ def load_library(path):
         ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint64),
     ]
     lib.blood_ffi_parse_restricted.restype = ctypes.c_int32
+    lib.blood_ffi_parse_dense_ipc.argtypes = [
+        ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint64),
+    ]
+    lib.blood_ffi_parse_dense_ipc.restype = ctypes.c_int32
     return lib
 
 
@@ -131,6 +135,21 @@ def parse_ipc_exact(lib, demo_ptr, demo_len, size):
     rc, needed = parse_ipc(lib, demo_ptr, demo_len, out_buffer)
     if rc != FFI_OK:
         raise RuntimeError(f"blood_ffi_parse_restricted failed with {rc} (needed {needed}, size {size})")
+    return out_buffer, needed
+
+def parse_dense_ipc(lib, demo_ptr, demo_len, out_buffer):
+    needed = ctypes.c_uint64(0)
+    cap = len(out_buffer)
+    out_ptr = ctypes.addressof(out_buffer) if cap else 0
+    rc = lib.blood_ffi_parse_dense_ipc(demo_ptr, demo_len, out_ptr, cap, ctypes.byref(needed))
+    return rc, needed.value
+
+
+def parse_dense_ipc_exact(lib, demo_ptr, demo_len, size):
+    out_buffer = ctypes.create_string_buffer(size)
+    rc, needed = parse_dense_ipc(lib, demo_ptr, demo_len, out_buffer)
+    if rc != FFI_OK:
+        raise RuntimeError(f"blood_ffi_parse_dense_ipc failed with {rc} (needed {needed}, size {size})")
     return out_buffer, needed
 
 
@@ -253,161 +272,115 @@ def load_dense_oracle(path):
     return names, off, nrows, data
 
 
-def compare_sparse_frame_to_dense_oracle(label, sparse_df, dense_path):
+def f32_is_nan_bits(bits):
+    return (bits & 0x7FFFFFFF) > 0x7F800000
+
+
+def f32_bits_equal(actual_bits, expected_bits):
+    if actual_bits == expected_bits:
+        return True
+    return f32_is_nan_bits(actual_bits) and f32_is_nan_bits(expected_bits)
+
+
+def compare_dense_export_to_dense_oracle(label, dense_df, dense_path, sparse_df):
     names, rows_off, golden_rows, dense_data = load_dense_oracle(dense_path)
-    rows_view = memoryview(dense_data)[rows_off:]
-
-    golden_ticks = []
-    golden_counts = []
-    prev_tick = None
-    for rec in _DENSE_ROW.iter_unpack(rows_view):
-        gtick = rec[1]
-        if gtick < 0:
-            raise AssertionError(f"{label}/dense: negative golden tick {gtick}")
-        if gtick != prev_tick:
-            golden_ticks.append(gtick)
-            golden_counts.append(0)
-            prev_tick = gtick
-        golden_counts[-1] += 1
-    if sum(golden_counts) != golden_rows:
-        raise AssertionError(f"{label}/dense: count sum {sum(golden_counts)} != {golden_rows}")
-    tick_to_index = {tick: i for i, tick in enumerate(golden_ticks)}
-
-    categories = list(sparse_df["name"].dtype.categories.to_dict().keys())
+    if dense_df.height != golden_rows:
+        raise AssertionError(f"{label}/dense: row count {dense_df.height} != golden {golden_rows}")
+    categories = list(dense_df["name"].dtype.categories.to_dict().keys())
     if categories != names:
-        raise AssertionError(f"{label}/dense: sparse categories {categories} != dense names {names}")
+        raise AssertionError(f"{label}/dense: categories {categories} != golden names {names}")
     golden_name_index = {name: i for i, name in enumerate(names)}
 
-    ticks = sparse_df["tick"].to_list()
-    steamids = sparse_df["steamid"].to_list()
-    entity_ids = sparse_df["entity_id"].to_list()
-    name_values = sparse_df["name"].to_list()
-    xs = sparse_df["X"].to_list()
-    ys = sparse_df["Y"].to_list()
-    zs = sparse_df["Z"].to_list()
-    hs = sparse_df["health"].to_list()
-    if not (len(ticks) == len(steamids) == len(entity_ids) == len(name_values) == len(xs) == len(ys) == len(zs) == len(hs)):
-        raise AssertionError(f"{label}/dense: inconsistent sparse column lengths")
+    identity_events = {}
+    for tick, steamid, entity_id in sparse_df.select(["tick", "steamid", "entity_id"]).iter_rows():
+        events = identity_events.setdefault(steamid, [])
+        if events and tick < events[-1][0]:
+            raise AssertionError(f"{label}/dense: sparse oracle identity ticks are not sorted for steamid {steamid}")
+        if not events or events[-1][1] != entity_id:
+            events.append((tick, entity_id))
+
+    rows_view = memoryview(dense_data)[rows_off:]
+    golden_iter = _DENSE_ROW.iter_unpack(rows_view)
+    columns = dense_df.select(["tick", "steamid", "entity_id", "name", "X", "Y", "Z", "health"]).iter_rows()
 
     def f32_bits(v):
         return struct.unpack("<I", struct.pack("<f", v))[0]
 
-    slots = []
-    slot_of = {}
-    act_tick = []
-    evt_tick = array.array("I")
-    evt_slot = array.array("I")
-    evt_flags = array.array("B")
-    evt_name = array.array("I")
-    evt_x = array.array("I")
-    evt_y = array.array("I")
-    evt_z = array.array("I")
-    evt_h = array.array("i")
-    last_tick = -1
-    for i in range(len(ticks)):
-        tick = ticks[i]
-        ti = tick_to_index.get(tick)
-        if ti is None:
-            raise AssertionError(f"{label}/dense: sparse tick {tick} not present in dense oracle")
-        if tick < last_tick:
-            raise AssertionError(f"{label}/dense: sparse ticks are not sorted at row {i}")
-        last_tick = tick
-        key = (steamids[i], entity_ids[i])
-        slot = slot_of.get(key)
-        if slot is None:
-            slot = len(slots)
-            slot_of[key] = slot
-            slots.append(key)
-            act_tick.append(ti)
-        evt_tick.append(ti)
-        evt_slot.append(slot)
+    identity_pos = {}
+    identity_current = {}
+    checked = 0
+    for i, (row, golden) in enumerate(zip(columns, golden_iter)):
+        tick, steamid, entity_id, name, x, y, z, h = row
+        gflags, gtick, gsid, gname, gx, gy, gz, gh = golden
+        events = identity_events.get(steamid)
+        if events is None:
+            raise AssertionError(
+                f"{label}/dense: row {i} (tick {tick}, steamid {steamid}) has no sparse oracle identity"
+            )
+        pos = identity_pos.get(steamid, 0)
+        current = identity_current.get(steamid)
+        while pos < len(events) and events[pos][0] <= tick:
+            current = events[pos][1]
+            pos += 1
+        identity_pos[steamid] = pos
+        if current is not None:
+            identity_current[steamid] = current
+        expected_entity_id = identity_current.get(steamid)
+        if expected_entity_id is None:
+            raise AssertionError(
+                f"{label}/dense: row {i} (tick {tick}, steamid {steamid}) has no sparse oracle identity at or before tick"
+            )
+        if entity_id != expected_entity_id:
+            raise AssertionError(
+                f"{label}/dense: row {i} (tick {tick}, steamid {steamid}) entity_id mismatch: "
+                f"expected {expected_entity_id}, got {entity_id}"
+            )
         flags = 0
-        if name_values[i] is not None:
+        if name is not None:
             flags |= 1
-            name_code = golden_name_index.get(name_values[i])
-            if name_code is None:
-                raise AssertionError(f"{label}/dense: name {name_values[i]!r} not in dense names list")
+            code = golden_name_index.get(name)
+            if code is None:
+                raise AssertionError(f"{label}/dense: row {i} name {name!r} not in golden names list")
         else:
-            name_code = NAME_NONE
-        if xs[i] is not None:
+            code = NAME_NONE
+        if x is not None:
             flags |= 2
-            x_bits = f32_bits(xs[i])
+            x_bits = f32_bits(x)
         else:
             x_bits = 0
-        if ys[i] is not None:
+        if y is not None:
             flags |= 4
-            y_bits = f32_bits(ys[i])
+            y_bits = f32_bits(y)
         else:
             y_bits = 0
-        if zs[i] is not None:
+        if z is not None:
             flags |= 8
-            z_bits = f32_bits(zs[i])
+            z_bits = f32_bits(z)
         else:
             z_bits = 0
-        if hs[i] is not None:
+        if h is not None:
             flags |= 16
-            h_val = hs[i]
+            h_val = h
         else:
             h_val = 0
-        evt_flags.append(flags)
-        evt_name.append(name_code)
-        evt_x.append(x_bits)
-        evt_y.append(y_bits)
-        evt_z.append(z_bits)
-        evt_h.append(h_val)
-
-    if any(act_tick[i] > act_tick[i + 1] for i in range(len(act_tick) - 1)):
-        raise AssertionError(f"{label}/dense: activation ticks are not non-decreasing in slot order")
-
-    state_flags = bytearray(len(slots))
-    state_name = array.array("I", [NAME_NONE]) * len(slots)
-    state_x = array.array("I", [0]) * len(slots)
-    state_y = array.array("I", [0]) * len(slots)
-    state_z = array.array("I", [0]) * len(slots)
-    state_h = array.array("i", [0]) * len(slots)
-
-    row_iter = _DENSE_ROW.iter_unpack(rows_view)
-    event_i = 0
-    next_slot = 0
-    golden_i = 0
-    for ti, tick in enumerate(golden_ticks):
-        while next_slot < len(slots) and act_tick[next_slot] <= ti:
-            next_slot += 1
-        active = next_slot
-        if active != golden_counts[ti]:
+        got_core = (flags, tick, steamid, code, h_val)
+        want_core = (gflags, gtick, gsid, gname, gh)
+        if got_core != want_core:
             raise AssertionError(
-                f"{label}/dense: dense row count mismatch at tick {tick}: sparse active {active}, dense {golden_counts[ti]}"
+                f"{label}/dense: row {i} mismatch: got {got_core}, want {want_core}"
             )
-        while event_i < len(evt_tick) and evt_tick[event_i] == ti:
-            slot = evt_slot[event_i]
-            flags = evt_flags[event_i]
-            state_flags[slot] = flags
-            if flags & 1:
-                state_name[slot] = evt_name[event_i]
-            else:
-                state_name[slot] = NAME_NONE
-            state_x[slot] = evt_x[event_i] if (flags & 2) else 0
-            state_y[slot] = evt_y[event_i] if (flags & 4) else 0
-            state_z[slot] = evt_z[event_i] if (flags & 8) else 0
-            state_h[slot] = evt_h[event_i] if (flags & 16) else 0
-            event_i += 1
-        for slot in range(active):
-            g = next(row_iter)
-            gflags, gtick, gsid, gname, gx, gy, gz, gh = g
-            got = (state_flags[slot], tick, slots[slot][0], state_name[slot], state_x[slot], state_y[slot], state_z[slot], state_h[slot])
-            want = (gflags, gtick, gsid, gname, gx, gy, gz, gh)
-            if got != want:
+        for field_name, got_bits, want_bits in (("X", x_bits, gx), ("Y", y_bits, gy), ("Z", z_bits, gz)):
+            if not f32_bits_equal(got_bits, want_bits):
                 raise AssertionError(
-                    f"{label}/dense: row {golden_i} mismatch at tick {tick} slot {slot}: got {got}, want {want}"
+                    f"{label}/dense: row {i} {field_name} bits mismatch: "
+                    f"got {got_bits:#010x}, want {want_bits:#010x}"
                 )
-            golden_i += 1
-    if event_i != len(evt_tick):
-        raise AssertionError(f"{label}/dense: {len(evt_tick) - event_i} sparse events were not applied")
-    if golden_i != golden_rows:
-        raise AssertionError(f"{label}/dense: compared {golden_i} rows != golden {golden_rows}")
-    if next(row_iter, None) is not None:
+        checked += 1
+    if checked != golden_rows:
+        raise AssertionError(f"{label}/dense: checked {checked} rows != golden {golden_rows}")
+    if next(golden_iter, None) is not None:
         raise AssertionError(f"{label}/dense: dense oracle has trailing rows")
-    return golden_rows, len(slots), len(golden_ticks)
+    return golden_rows, len(names)
 
 
 def assert_frame_matches(label, actual, expected):
@@ -529,16 +502,23 @@ def run_demo(lib, name, demo_path, oracle_path, dense_path, runs):
 
         check_capsule_keepalive(lib, name, demo_ptr, demo_len, expected)
 
-        dense_stream = parse_stream(lib, demo_ptr, demo_len)
-        dense_df = import_c_native(dense_stream)
-        release_stream_if_live(dense_stream)
-        dense_rows, dense_players, dense_ticks = compare_sparse_frame_to_dense_oracle(
-            name, dense_df, dense_path
-        )
-        del dense_df
+        dense_small = ctypes.create_string_buffer(1 << 20)
+        rc_dense_small, dense_needed = parse_dense_ipc(lib, demo_ptr, demo_len, dense_small)
+        if rc_dense_small != FFI_ERR_TOO_SMALL:
+            raise AssertionError(f"{name}/dense: expected grow-and-retry too-small code, got {rc_dense_small}")
+        if dense_needed <= len(dense_small):
+            raise AssertionError(f"{name}/dense: expected needed {dense_needed} > initial 1 MiB buffer")
+        dense_buffer, _ = parse_dense_ipc_exact(lib, demo_ptr, demo_len, dense_needed)
+        dense_bytes = dense_buffer.raw[:dense_needed]
+        dense_df = import_ipc_polars(dense_bytes)
+        if dense_df.schema != expected.schema:
+            raise AssertionError(f"{name}/dense: schema {dense_df.schema} != {expected.schema}")
+        dense_rows, dense_names_count = compare_dense_export_to_dense_oracle(name, dense_df, dense_path, expected)
+        del dense_df, dense_bytes, dense_buffer, dense_small
         gc.collect()
         print(
-            f"{name}/dense: {dense_rows} rows, {dense_players} players, {dense_ticks} ticks match {dense_path}",
+            f"{name}/dense: {dense_rows} rows, {dense_names_count} names match {dense_path} "
+            f"(grow-retry needed {dense_needed} bytes)",
             flush=True,
         )
 

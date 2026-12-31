@@ -281,3 +281,83 @@ pub fn DenseFrame.from_sparse(
 pub fn DenseFrame.num_rows(f: DenseFrame) -> u64 {
     f.flags.len()
 }
+
+pub fn DenseFrame.to_batch(f: DenseFrame) -> arrow.RecordBatch fails { arrow.Error } {
+    let rows: u64 = f.flags.len()
+    let ticks: arrow.UInt32Builder = arrow.UInt32Builder.with_capacity(rows)
+    let steamids: arrow.UInt64Builder = arrow.UInt64Builder.with_capacity(rows)
+    let entity_ids: arrow.Int32Builder = arrow.Int32Builder.with_capacity(rows)
+    let name_codes: arrow.UInt32Builder = arrow.UInt32Builder.with_capacity(rows)
+    let xs: arrow.Float32Builder = arrow.Float32Builder.with_capacity(rows)
+    let ys: arrow.Float32Builder = arrow.Float32Builder.with_capacity(rows)
+    let zs: arrow.Float32Builder = arrow.Float32Builder.with_capacity(rows)
+    let healths: arrow.Int32Builder = arrow.Int32Builder.with_capacity(rows)
+    for i in 0u64..rows {
+        let flags: u8 = f.flags[i]
+        ticks.append(f.ticks[i])
+        steamids.append(f.steamids[i])
+        entity_ids.append(f.entity_ids[i])
+        if (flags & 1u8) != 0u8 {
+            name_codes.append(f.name_codes[i])
+        } else {
+            name_codes.append_null()
+        }
+        if (flags & 2u8) != 0u8 {
+            xs.append(f.xs[i])
+        } else {
+            xs.append_null()
+        }
+        if (flags & 4u8) != 0u8 {
+            ys.append(f.ys[i])
+        } else {
+            ys.append_null()
+        }
+        if (flags & 8u8) != 0u8 {
+            zs.append(f.zs[i])
+        } else {
+            zs.append_null()
+        }
+        if (flags & 16u8) != 0u8 {
+            healths.append(f.healths[i])
+        } else {
+            healths.append_null()
+        }
+    }
+    let name_values: arrow.Array = arrow.Array.from_strs(f.names.view_of())?
+    let codes_arr: arrow.Array = name_codes.finish()
+    let keys: arrow.PrimitiveArray = match codes_arr {
+        .Primitive(p) => move p
+        _ => fail arrow.Error.TypeMismatch
+    }
+    let dict_arr: arrow.Array = arrow.Array.Dictionary(arrow.DictionaryArray.from_parts(
+        arrow.DictKeyType.UInt32,
+        false,
+        move keys,
+        move name_values,
+    )?)
+    let dict_type: arrow.DataType = arrow.DataType.Dictionary {
+        key_type: arrow.DictKeyType.UInt32
+        value_type: Box.new(arrow.DataType.Utf8)
+        ordered: false
+    }
+    let schema: arrow.Schema = arrow.Schema.new([
+        arrow.Field.new("tick", arrow.DataType.UInt32, false),
+        arrow.Field.new("steamid", arrow.DataType.UInt64, false),
+        arrow.Field.new("entity_id", arrow.DataType.Int32, false),
+        arrow.Field.new_dict("name", move dict_type, true, 1i64),
+        arrow.Field.new("X", arrow.DataType.Float32, true),
+        arrow.Field.new("Y", arrow.DataType.Float32, true),
+        arrow.Field.new("Z", arrow.DataType.Float32, true),
+        arrow.Field.new("health", arrow.DataType.Int32, true),
+    ])
+    arrow.RecordBatch.new(move schema, [
+        ticks.finish(),
+        steamids.finish(),
+        entity_ids.finish(),
+        dict_arr,
+        xs.finish(),
+        ys.finish(),
+        zs.finish(),
+        healths.finish(),
+    ])?
+}

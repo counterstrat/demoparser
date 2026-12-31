@@ -456,10 +456,55 @@ fn parse_batch(demo: [u8]) -> arrow.RecordBatch needs { HufCacheSlot } fails { F
 fn parse_ipc(demo: [u8]) -> std.bytes.Bytes needs { HufCacheSlot } fails { FfiErr } {
     let batch = parse_batch(demo)?
     try {
-        encode_sparse_ipc(batch, ipc_options(arrow.IpcCompression.None))?
+        encode_batch_ipc(batch, ipc_options(arrow.IpcCompression.None))?
     } catch {
         _ => fail FfiErr { code: FFI_ERR_ENCODE }
     }
+}
+
+fn parse_dense_ipc(demo: [u8]) -> std.bytes.Bytes needs { HufCacheSlot } fails { FfiErr } {
+    let huf = embedded_huf()?
+    let res = try {
+        parse_restricted_demo(demo, huf.view_of())?
+    } catch {
+        _ => fail FfiErr { code: FFI_ERR_PARSE }
+    }
+    let ticks = res.ticks
+    let sparse_batch = try {
+        res.stream.into_batch()?
+    } catch {
+        _ => fail FfiErr { code: FFI_ERR_ENCODE }
+    }
+    let frame = try {
+        DenseFrame.from_sparse(sparse_batch, ticks)?
+    } catch {
+        _ => fail FfiErr { code: FFI_ERR_ENCODE }
+    }
+    let batch = try {
+        frame.to_batch()?
+    } catch {
+        _ => fail FfiErr { code: FFI_ERR_ENCODE }
+    }
+    try {
+        encode_batch_ipc(batch, ipc_options(arrow.IpcCompression.None))?
+    } catch {
+        _ => fail FfiErr { code: FFI_ERR_ENCODE }
+    }
+}
+
+fn copy_ipc_to_out(wire: std.bytes.Bytes, mut out_buf: [u8], mut out_len: u64) -> i32 {
+    let need: u64 = wire.len()
+    out_len = need
+    if out_buf.len() < need {
+        return FFI_ERR_TOO_SMALL
+    }
+    if need > 0u64 {
+        let copied = std.slice.copy_bytes(mut out_buf, wire.view_of())
+        if copied != need {
+            return FFI_ERR_BAD_ARG
+        }
+    }
+    FFI_OK
 }
 
 @export("blood_ffi_parse_restricted")
@@ -470,18 +515,19 @@ pub fn blood_ffi_parse_restricted(demo: [u8], mut out_buf: [u8], mut out_len: u6
         } catch {
             FfiErr { code } => return code
         }
-        let need: u64 = wire.len()
-        out_len = need
-        if out_buf.len() < need {
-            return FFI_ERR_TOO_SMALL
+        copy_ipc_to_out(wire, mut out_buf, mut out_len)
+    }
+}
+
+@export("blood_ffi_parse_dense_ipc")
+pub fn blood_ffi_parse_dense_ipc(demo: [u8], mut out_buf: [u8], mut out_len: u64) -> i32 {
+    provide { HufCacheSlot } {
+        let wire = try {
+            parse_dense_ipc(demo)?
+        } catch {
+            FfiErr { code } => return code
         }
-        if need > 0u64 {
-            let copied = std.slice.copy_bytes(mut out_buf, wire.view_of())
-            if copied != need {
-                return FFI_ERR_BAD_ARG
-            }
-        }
-        FFI_OK
+        copy_ipc_to_out(wire, mut out_buf, mut out_len)
     }
 }
 

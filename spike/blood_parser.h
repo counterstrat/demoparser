@@ -94,6 +94,7 @@ _Static_assert(_Alignof(blood_parser_ArrowArrayStream) == 8, "blood_parser_Arrow
 
 extern void blood_ffi_array_release(const blood_parser_ArrowArray *array);
 extern void blood_ffi_array_release_child(const blood_parser_ArrowArray *array);
+extern int32_t blood_ffi_parse_dense_ipc(const uint8_t *demo_ptr, size_t demo_len, uint8_t *out_buf_ptr, size_t out_buf_len, uint64_t *out_len);
 extern int32_t blood_ffi_parse_restricted(const uint8_t *demo_ptr, size_t demo_len, uint8_t *out_buf_ptr, size_t out_buf_len, uint64_t *out_len);
 extern int32_t blood_ffi_parse_stream(const uint8_t *demo_ptr, size_t demo_len, const blood_parser_ArrowArrayStream *out);
 extern void blood_ffi_schema_release(const blood_parser_ArrowSchema *schema);

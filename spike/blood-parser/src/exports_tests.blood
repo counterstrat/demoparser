@@ -16,7 +16,7 @@ test "exports: ipc bytes match the file-huf canonical encode on test_demo" {
         let demo = ent_read_demo()?
         let huf = ent_read_huf()?
         let res = parse_restricted_demo(demo.view_of(), huf.view_of())?
-        let want = encode_sparse_ipc(res.stream.into_batch()?, ipc_options(arrow.IpcCompression.None))?
+        let want = encode_batch_ipc(res.stream.into_batch()?, ipc_options(arrow.IpcCompression.None))?
         let got = parse_ipc(demo.view_of())?
         assert got.len() == 9090912u64
         assert std.slice.eq(got.view_of(), want.view_of())
@@ -187,5 +187,103 @@ test "exports: failed get_schema restores stream state for get_next" {
             array_release(array_ptr)
             stream_release(stream_ptr)
         }
+    }
+}
+
+test "exports: dense frame batch maps flags to nullable columns and round-trips IPC" {
+    let s = EntitySparseStream.new()
+    s.emit_row(1u32, 10u64, 3i32, .Some("a"), .Some(1.5f32), .None, .Some(-2.0f32), .Some(100i32))
+    s.emit_row(2u32, 10u64, 3i32, .None, .None, .Some(2.0f32), .None, .None)
+    let ticks: Vec<u32> = [1u32, 2u32]
+    let frame = DenseFrame.from_sparse(s.into_batch()?, ticks)?
+    let batch = frame.to_batch()?
+    assert batch.num_rows() == 2u64 && batch.num_columns() == 8u64
+    let tick_col = dense_prim_col(batch, 0u64)?
+    assert tick_col.is_valid(0u64) && tick_col.is_valid(1u64)
+    assert tick_col.u32_at(0u64) == 1u32 && tick_col.u32_at(1u64) == 2u32
+    let steam_col = dense_prim_col(batch, 1u64)?
+    assert steam_col.is_valid(0u64) && steam_col.is_valid(1u64)
+    assert steam_col.u64_at(0u64) == 10u64 && steam_col.u64_at(1u64) == 10u64
+    let entity_col = dense_prim_col(batch, 2u64)?
+    assert entity_col.is_valid(0u64) && entity_col.is_valid(1u64)
+    assert entity_col.i32_at(0u64) == 3i32 && entity_col.i32_at(1u64) == 3i32
+    let name_col = dense_dict_col(batch, 3u64)?
+    assert name_col.is_valid(0u64) && !name_col.is_valid(1u64)
+    assert name_col.key_index(0u64) == 0u64
+    let name_vals = name_col.values()
+    if name_vals is .Binary(bv) {
+        assert bv.len() == 1u64
+        assert bv.get_str(0u64)? is .Some(nm) && nm == "a"
+    } else {
+        assert false
+    }
+    let x_col = dense_prim_col(batch, 4u64)?
+    assert x_col.is_valid(0u64) && !x_col.is_valid(1u64)
+    assert x_col.f32_at(0u64).to_bits() == 1.5f32.to_bits()
+    let y_col = dense_prim_col(batch, 5u64)?
+    assert !y_col.is_valid(0u64) && y_col.is_valid(1u64)
+    assert y_col.f32_at(1u64).to_bits() == 2.0f32.to_bits()
+    let z_col = dense_prim_col(batch, 6u64)?
+    assert z_col.is_valid(0u64) && !z_col.is_valid(1u64)
+    assert z_col.f32_at(0u64).to_bits() == (-2.0f32).to_bits()
+    let h_col = dense_prim_col(batch, 7u64)?
+    assert h_col.is_valid(0u64) && !h_col.is_valid(1u64)
+    assert h_col.i32_at(0u64) == 100i32
+    let wire = encode_batch_ipc(batch, ipc_options(arrow.IpcCompression.None))?
+    let (got_schema, batches) = arrow.read_stream(wire.view_of())?
+    assert got_schema.fields.len() == 8u64
+    assert batches.len() == 1u64
+    for b in move batches {
+        assert b.num_rows() == 2u64
+        let got_x = dense_prim_col(b, 4u64)?
+        assert got_x.is_valid(0u64) && !got_x.is_valid(1u64)
+        let got_y = dense_prim_col(b, 5u64)?
+        assert !got_y.is_valid(0u64) && got_y.is_valid(1u64)
+        let got_name = dense_dict_col(b, 3u64)?
+        assert got_name.is_valid(0u64) && !got_name.is_valid(1u64)
+    }
+}
+
+test "exports: dense export rejects bad input and grows on small buffers" {
+    let bad_magic: [u8; 16] = [0u8; 16]
+    let truncated: [u8; 8] = [80u8, 66u8, 68u8, 69u8, 77u8, 83u8, 50u8, 0u8]
+    let malformed_frame: [u8; 19] = [
+        80u8, 66u8, 68u8, 69u8, 77u8, 83u8, 50u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        19u8, 0u8, 0u8,
+    ]
+    let empty_buf: [u8; 0] = []
+    let bad_len: u64 = 123u64
+    assert blood_ffi_parse_dense_ipc(bad_magic, mut empty_buf, mut bad_len) == FFI_ERR_PARSE
+    assert bad_len == 123u64
+    let bad_len2: u64 = 0u64
+    assert blood_ffi_parse_dense_ipc(truncated, mut empty_buf, mut bad_len2) == FFI_ERR_PARSE
+    let bad_len3: u64 = 0u64
+    assert blood_ffi_parse_dense_ipc(malformed_frame, mut empty_buf, mut bad_len3) == FFI_ERR_PARSE
+    provide { std.sys.Host, HufCacheSlot } {
+        let demo = ent_read_demo()?
+        let zero_buf: [u8; 0] = []
+        let need: u64 = 0u64
+        let rc0 = blood_ffi_parse_dense_ipc(demo.view_of(), mut zero_buf, mut need)
+        assert rc0 == FFI_ERR_TOO_SMALL
+        assert need > 0u64
+        let exact = std.bytes.Bytes.zeroed(need)
+        let out_len: u64 = 0u64
+        let rc1 = blood_ffi_parse_dense_ipc(demo.view_of(), mut exact.slice_mut(0u64, need), mut out_len)
+        assert rc1 == FFI_OK
+        assert out_len == need
+        let (schema, batches) = arrow.read_stream(exact.view_of())?
+        assert schema.fields.len() == 8u64
+        assert batches.len() == 1u64
+        for b in move batches {
+            assert b.num_rows() == 579700u64
+            assert dense_names(b)?.len() == 10u64
+        }
+        let short_len: u64 = need - 1u64
+        let short = std.bytes.Bytes.zeroed(short_len)
+        let short_out: u64 = 0u64
+        let rc2 = blood_ffi_parse_dense_ipc(demo.view_of(), mut short.slice_mut(0u64, short_len), mut short_out)
+        assert rc2 == FFI_ERR_TOO_SMALL
+        assert short_out == need
     }
 }

@@ -29,7 +29,7 @@ pub fn ipc_options(compression: arrow.IpcCompression) -> arrow.IpcWriteOptions {
     arrow.IpcWriteOptions { alignment: 8u64, compression }
 }
 
-pub fn encode_sparse_ipc(
+pub fn encode_batch_ipc(
     batch: arrow.RecordBatch,
     options: arrow.IpcWriteOptions
 ) -> std.bytes.Bytes fails { arrow.Error } {
