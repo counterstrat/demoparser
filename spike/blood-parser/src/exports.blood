@@ -89,22 +89,14 @@ extern service HufCacheSlot {
 }
 
 extern service ExportedSymbols {
-    @c_symbol("blood_ffi_stream_get_schema")
-    fn stream_get_schema() -> std.ffi.CFn<fn(std.ffi.Ptr<ArrowArrayStream>, std.ffi.Ptr<ArrowSchema>) -> i32>;
-    @c_symbol("blood_ffi_stream_get_next")
-    fn stream_get_next() -> std.ffi.CFn<fn(std.ffi.Ptr<ArrowArrayStream>, std.ffi.Ptr<ArrowArray>) -> i32>;
-    @c_symbol("blood_ffi_stream_last_error")
-    fn stream_last_error() -> std.ffi.CFn<fn(std.ffi.Ptr<ArrowArrayStream>) -> std.ffi.Ptr<u8>>;
-    @c_symbol("blood_ffi_stream_release")
-    fn stream_release() -> std.ffi.CFn<fn(std.ffi.Ptr<ArrowArrayStream>) -> ()>;
-    @c_symbol("blood_ffi_schema_release")
-    fn schema_release() -> std.ffi.CFn<fn(std.ffi.Ptr<ArrowSchema>) -> ()>;
-    @c_symbol("blood_ffi_schema_release_child")
-    fn schema_release_child() -> std.ffi.CFn<fn(std.ffi.Ptr<ArrowSchema>) -> ()>;
-    @c_symbol("blood_ffi_array_release")
-    fn array_release() -> std.ffi.CFn<fn(std.ffi.Ptr<ArrowArray>) -> ()>;
-    @c_symbol("blood_ffi_array_release_child")
-    fn array_release_child() -> std.ffi.CFn<fn(std.ffi.Ptr<ArrowArray>) -> ()>;
+    fn stream_get_schema() -> u64 = "blood_ffi_cb_stream_get_schema"
+    fn stream_get_next() -> u64 = "blood_ffi_cb_stream_get_next"
+    fn stream_last_error() -> u64 = "blood_ffi_cb_stream_last_error"
+    fn stream_release() -> u64 = "blood_ffi_cb_stream_release"
+    fn schema_release() -> u64 = "blood_ffi_cb_schema_release"
+    fn schema_release_child() -> u64 = "blood_ffi_cb_schema_release_child"
+    fn array_release() -> u64 = "blood_ffi_cb_array_release"
+    fn array_release_child() -> u64 = "blood_ffi_cb_array_release_child"
 }
 
 @derive(Copy)
@@ -200,7 +192,7 @@ fn key_format_ptr(k: arrow.DictKeyType) -> u64 {
     }
 }
 
-fn build_schema_hold(schema: arrow.Schema) -> SchemaHold needs { SliceProbe, ExportedSymbols } fails { FfiErr } {
+fn build_schema_hold(schema: arrow.Schema) -> SchemaHold needs { SliceProbe, ExportedSymbols, std.Unsafe } fails { FfiErr } {
     let n_fields: u64 = schema.fields.len()
     let names_len: u64 = 0u64
     let dict_nodes: u64 = 0u64
@@ -221,8 +213,8 @@ fn build_schema_hold(schema: arrow.Schema) -> SchemaHold needs { SliceProbe, Exp
     if base == 0u64 {
         fail FfiErr { code: FFI_ERR_ALLOC }
     }
-    let root_rel = ExportedSymbols.schema_release().raw()
-    let child_rel = ExportedSymbols.schema_release_child().raw()
+    let root_rel = std.ffi.CFn<fn(std.ffi.Ptr<ArrowSchema>) -> ()>.from_raw(ExportedSymbols.schema_release()).raw()
+    let child_rel = std.ffi.CFn<fn(std.ffi.Ptr<ArrowSchema>) -> ()>.from_raw(ExportedSymbols.schema_release_child()).raw()
     let empty_name = std.ffi.cstr_static("").as_ptr()
     put_node_word(mut mem, 0u64, SCHEMA_FORMAT_OFF, std.ffi.cstr_static("+s").as_ptr())
     put_node_word(mut mem, 0u64, SCHEMA_NAME_OFF, empty_name)
@@ -313,7 +305,7 @@ fn fill_binary_node(
     3u64
 }
 
-fn build_array_hold(move batch: arrow.RecordBatch) -> ArrayHold needs { SliceProbe, ExportedSymbols } fails { FfiErr } {
+fn build_array_hold(move batch: arrow.RecordBatch) -> ArrayHold needs { SliceProbe, ExportedSymbols, std.Unsafe } fails { FfiErr } {
     let n_cols: u64 = batch.num_columns()
     let dict_cols: u64 = 0u64
     for i in 0u64..n_cols {
@@ -333,8 +325,8 @@ fn build_array_hold(move batch: arrow.RecordBatch) -> ArrayHold needs { SlicePro
     if base == 0u64 {
         fail FfiErr { code: FFI_ERR_ALLOC }
     }
-    let root_rel = ExportedSymbols.array_release().raw()
-    let child_rel = ExportedSymbols.array_release_child().raw()
+    let root_rel = std.ffi.CFn<fn(std.ffi.Ptr<ArrowArray>) -> ()>.from_raw(ExportedSymbols.array_release()).raw()
+    let child_rel = std.ffi.CFn<fn(std.ffi.Ptr<ArrowArray>) -> ()>.from_raw(ExportedSymbols.array_release_child()).raw()
     let rows: u64 = batch.num_rows()
     put_node_word(mut mem, 0u64, ARRAY_LENGTH_OFF, rows)
     put_node_word(mut mem, 0u64, ARRAY_NULL_COUNT_OFF, 0u64)
@@ -548,10 +540,10 @@ pub fn blood_ffi_parse_stream(demo: [u8], out: std.ffi.Ptr<ArrowArrayStream>) ->
         provide { ExportedSymbols } {
             provide { std.Unsafe } {
                 let stream = ArrowArrayStream {
-                    get_schema: ExportedSymbols.stream_get_schema()
-                    get_next: ExportedSymbols.stream_get_next()
-                    get_last_error: ExportedSymbols.stream_last_error()
-                    release: ExportedSymbols.stream_release()
+                    get_schema: std.ffi.CFn<fn(std.ffi.Ptr<ArrowArrayStream>, std.ffi.Ptr<ArrowSchema>) -> i32>.from_raw(ExportedSymbols.stream_get_schema())
+                    get_next: std.ffi.CFn<fn(std.ffi.Ptr<ArrowArrayStream>, std.ffi.Ptr<ArrowArray>) -> i32>.from_raw(ExportedSymbols.stream_get_next())
+                    get_last_error: std.ffi.CFn<fn(std.ffi.Ptr<ArrowArrayStream>) -> std.ffi.Ptr<u8>>.from_raw(ExportedSymbols.stream_last_error())
+                    release: std.ffi.CFn<fn(std.ffi.Ptr<ArrowArrayStream>) -> ()>.from_raw(ExportedSymbols.stream_release())
                     private_data: std.ffi.Ptr<u8>.from_raw(handle)
                 }
                 std.ffi.MutPtr<ArrowArrayStream>.from_raw(out.raw()).write(stream)

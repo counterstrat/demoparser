@@ -1,6 +1,6 @@
 namespace blood_parser
 
-pub fn greet() -> str {
+priv fn greet() -> str {
     "hello from blood_parser\n"
 }
 

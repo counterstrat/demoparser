@@ -1,5 +1,20 @@
 namespace blood_parser
 
+extern service ArrowStreamIndirect {
+    @indirect
+    fn get_schema(fp: u64, stream: std.ffi.Ptr<ArrowArrayStream>, out: std.ffi.Ptr<ArrowSchema>) -> i32;
+    @indirect
+    fn get_next(fp: u64, stream: std.ffi.Ptr<ArrowArrayStream>, out: std.ffi.Ptr<ArrowArray>) -> i32;
+    @indirect
+    fn get_last_error(fp: u64, stream: std.ffi.Ptr<ArrowArrayStream>) -> std.ffi.Ptr<u8>;
+    @indirect
+    fn stream_release(fp: u64, stream: std.ffi.Ptr<ArrowArrayStream>) -> ();
+    @indirect
+    fn schema_release(fp: u64, schema: std.ffi.Ptr<ArrowSchema>) -> ();
+    @indirect
+    fn array_release(fp: u64, array: std.ffi.Ptr<ArrowArray>) -> ();
+}
+
 test "exports: embedded huf matches huf.b" {
     provide { std.sys.Host, HufCacheSlot } {
         let want = ent_read_huf()?
@@ -29,7 +44,7 @@ test "exports: C data schema and array holds cover the sparse batch layout" {
     s.emit_row(7u32, 0u64, 43i32, .None, .None, .Some(2.0f32), .Some(3.0f32), .None)
     let batch = s.into_batch()?
     let schema = batch.schema().to_owned()
-    provide { SliceProbe, ExportedSymbols } {
+    provide { SliceProbe, ExportedSymbols, std.Unsafe } {
         let sh = build_schema_hold(schema)?
         let g = sh.mem.view_of()
         assert std.bytes.load_u64_le(g, 0u64) == std.ffi.cstr_static("+s").as_ptr()
@@ -158,6 +173,68 @@ test "exports: stream callback lifecycle emits schema, batch, end-of-stream, and
             assert std.bytes.load_u64_le(stream_mem.view_of(), STREAM_RELEASE_OFF) == 0u64
             assert std.bytes.load_u64_le(stream_mem.view_of(), STREAM_PRIVATE_OFF) == 0u64
             stream_release(stream_ptr)
+        }
+    }
+}
+
+test "exports: shim callback addresses are distinct and parse_stream drives them indirectly" {
+    provide { std.sys.Host, ExportedSymbols } {
+        let addrs: [u64; 8] = [
+            ExportedSymbols.stream_get_schema(),
+            ExportedSymbols.stream_get_next(),
+            ExportedSymbols.stream_last_error(),
+            ExportedSymbols.stream_release(),
+            ExportedSymbols.schema_release(),
+            ExportedSymbols.schema_release_child(),
+            ExportedSymbols.array_release(),
+            ExportedSymbols.array_release_child(),
+        ]
+        for i in 0u64..8u64 {
+            assert addrs[i] != 0u64
+            for j in i + 1u64..8u64 {
+                assert addrs[i] != addrs[j]
+            }
+        }
+        let demo = ent_read_demo()?
+        provide { SliceProbe, ArrowStreamIndirect, std.Unsafe } {
+            let stream_mem = std.bytes.Bytes.zeroed(STREAM_BYTES)
+            let stream_addr = slice_addr(stream_mem.view_of())
+            let stream_ptr = std.ffi.Ptr<ArrowArrayStream>.from_raw(stream_addr)
+            assert blood_ffi_parse_stream(demo.view_of(), stream_ptr) == FFI_OK
+            let get_schema_fp = std.bytes.load_u64_le(stream_mem.view_of(), 0u64)
+            let get_next_fp = std.bytes.load_u64_le(stream_mem.view_of(), 8u64)
+            let get_last_error_fp = std.bytes.load_u64_le(stream_mem.view_of(), 16u64)
+            let stream_release_fp = std.bytes.load_u64_le(stream_mem.view_of(), 24u64)
+            assert get_schema_fp == addrs[0]
+            assert get_next_fp == addrs[1]
+            assert get_last_error_fp == addrs[2]
+            assert stream_release_fp == addrs[3]
+            let schema_mem = std.bytes.Bytes.zeroed(SCHEMA_BYTES)
+            let schema_ptr = std.ffi.Ptr<ArrowSchema>.from_raw(slice_addr(schema_mem.view_of()))
+            assert ArrowStreamIndirect.get_schema(get_schema_fp, stream_ptr, schema_ptr) == FFI_OK
+            assert std.bytes.load_u64_le(schema_mem.view_of(), SCHEMA_N_CHILDREN_OFF) == 8u64
+            let schema_release_fp = std.bytes.load_u64_le(schema_mem.view_of(), SCHEMA_RELEASE_OFF)
+            assert schema_release_fp == addrs[4]
+            ArrowStreamIndirect.schema_release(schema_release_fp, schema_ptr)
+            assert std.bytes.load_u64_le(schema_mem.view_of(), SCHEMA_RELEASE_OFF) == 0u64
+            assert std.bytes.load_u64_le(schema_mem.view_of(), SCHEMA_PRIVATE_OFF) == 0u64
+            let array_mem = std.bytes.Bytes.zeroed(ARRAY_BYTES)
+            let array_ptr = std.ffi.Ptr<ArrowArray>.from_raw(slice_addr(array_mem.view_of()))
+            assert ArrowStreamIndirect.get_next(get_next_fp, stream_ptr, array_ptr) == FFI_OK
+            assert std.bytes.load_u64_le(array_mem.view_of(), ARRAY_LENGTH_OFF) == 249023u64
+            assert std.bytes.load_u64_le(array_mem.view_of(), ARRAY_N_CHILDREN_OFF) == 8u64
+            let array_release_fp = std.bytes.load_u64_le(array_mem.view_of(), ARRAY_RELEASE_OFF)
+            assert array_release_fp == addrs[6]
+            ArrowStreamIndirect.array_release(array_release_fp, array_ptr)
+            assert std.bytes.load_u64_le(array_mem.view_of(), ARRAY_RELEASE_OFF) == 0u64
+            assert std.bytes.load_u64_le(array_mem.view_of(), ARRAY_PRIVATE_OFF) == 0u64
+            let eos_mem = std.bytes.Bytes.zeroed(ARRAY_BYTES)
+            let eos_ptr = std.ffi.Ptr<ArrowArray>.from_raw(slice_addr(eos_mem.view_of()))
+            assert ArrowStreamIndirect.get_next(get_next_fp, stream_ptr, eos_ptr) == FFI_OK
+            assert std.bytes.load_u64_le(eos_mem.view_of(), ARRAY_RELEASE_OFF) == 0u64
+            ArrowStreamIndirect.stream_release(stream_release_fp, stream_ptr)
+            assert std.bytes.load_u64_le(stream_mem.view_of(), STREAM_RELEASE_OFF) == 0u64
+            assert std.bytes.load_u64_le(stream_mem.view_of(), STREAM_PRIVATE_OFF) == 0u64
         }
     }
 }

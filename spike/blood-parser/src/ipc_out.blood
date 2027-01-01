@@ -7,12 +7,12 @@ pub struct IpcSink {
 
 pub fn IpcSink.new(move schema: arrow.Schema, options: arrow.IpcWriteOptions) -> IpcSink fails { arrow.Error } {
     IpcSink {
-        writer: arrow.StreamWriter.with_options(move schema, options)?
+        writer: arrow.StreamWriter.new(move schema, options)?
         rows: 0u64
     }
 }
 
-pub fn IpcSink.rows(s: IpcSink) -> u64 {
+priv fn ipc_sink_rows(s: IpcSink) -> u64 {
     s.rows
 }
 
@@ -26,7 +26,7 @@ pub fn IpcSink.finish(move s: IpcSink) -> std.bytes.Bytes {
 }
 
 pub fn ipc_options(compression: arrow.IpcCompression) -> arrow.IpcWriteOptions {
-    arrow.IpcWriteOptions { alignment: 8u64, compression }
+    arrow.IpcWriteOptions { alignment: arrow.IpcAlignment.Align8, compression }
 }
 
 pub fn encode_batch_ipc(

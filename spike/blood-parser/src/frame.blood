@@ -121,7 +121,7 @@ pub struct WalkStats {
     pub fullpacket_packet_data_bytes: u64
 }
 
-fn empty_frames() -> FrameCounts {
+priv fn empty_frames() -> FrameCounts {
     FrameCounts {
         dem_stop: 0, dem_file_header: 0, dem_file_info: 0, dem_sync_tick: 0,
         dem_send_tables: 0, dem_class_info: 0, dem_string_tables: 0,
@@ -132,7 +132,7 @@ fn empty_frames() -> FrameCounts {
     }
 }
 
-fn empty_header() -> HeaderFields {
+priv fn empty_header() -> HeaderFields {
     HeaderFields {
         demo_file_stamp: ""
         patch_version: 0
@@ -150,18 +150,18 @@ fn empty_header() -> HeaderFields {
     }
 }
 
-fn empty_file_info() -> FileInfoFields {
+priv fn empty_file_info() -> FileInfoFields {
     FileInfoFields { playback_ticks: 0, playback_frames: 0 }
 }
 
-fn empty_net() -> NetMessageCounts {
+priv fn empty_net() -> NetMessageCounts {
     NetMessageCounts {
         total: 0, total_bytes: 0, create_string_table: 0, update_string_table: 0,
         clear_all_string_tables: 0, packet_entities: 0, game_event_list: 0, other: 0,
     }
 }
 
-fn empty_stringtables() -> StringTableCounts {
+priv fn empty_stringtables() -> StringTableCounts {
     StringTableCounts {
         create_tables: 0, update_tables: 0, create_entries: 0, update_entries: 0,
         create_key_bytes: 0, create_value_bytes: 0, update_key_bytes: 0, update_value_bytes: 0,
@@ -173,14 +173,14 @@ fn empty_stringtables() -> StringTableCounts {
     }
 }
 
-fn empty_demo_string_tables() -> DemoStringTablesCounts {
+priv fn empty_demo_string_tables() -> DemoStringTablesCounts {
     DemoStringTablesCounts {
         tables: 0, items: 0, clientside_items: 0, item_str_bytes: 0,
         item_data_bytes: 0, clientside_str_bytes: 0, clientside_data_bytes: 0,
     }
 }
 
-fn empty_walk_stats() -> WalkStats {
+priv fn empty_walk_stats() -> WalkStats {
     WalkStats {
         file_len: 0, header_u32_at_8: 0, header_u32_at_12: 0, end_ptr: 0,
         total_frames: 0, stopped_by_dem_stop: false, frames: empty_frames(),
@@ -215,7 +215,7 @@ struct ProtoField {
     len: u64
 }
 
-fn bytes_equal_range(d: [u8], at: u64, magic: [u8]) -> bool {
+priv fn bytes_equal_range(d: [u8], at: u64, magic: [u8]) -> bool {
     if at + magic.len() > d.len() {
         return false
     }
@@ -227,7 +227,7 @@ fn bytes_equal_range(d: [u8], at: u64, magic: [u8]) -> bool {
     true
 }
 
-pub fn outer_header_len(bytes: [u8]) -> u64 fails { FrameError } {
+priv fn outer_header_len(bytes: [u8]) -> u64 fails { FrameError } {
     if bytes.len() < 16 {
         fail .ShortHeader
     }
@@ -240,7 +240,7 @@ pub fn outer_header_len(bytes: [u8]) -> u64 fails { FrameError } {
     fail .UnknownFile
 }
 
-fn read_u32_le(d: [u8], at: u64) -> u32 {
+priv fn read_u32_le(d: [u8], at: u64) -> u32 {
     let b0 = d[at].to_u32()
     let b1 = d[at + 1].to_u32()
     let b2 = d[at + 2].to_u32()
@@ -248,19 +248,19 @@ fn read_u32_le(d: [u8], at: u64) -> u32 {
     b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
 }
 
-fn decompress_snappy(src: [u8], max_out: u64) -> Vec<u8> fails { FrameError } {
+priv fn decompress_snappy(src: [u8], max_out: u64) -> Vec<u8> fails { FrameError } {
     try { snappy.decompress(src, max_out)? } catch { _e => fail .BadSnappy }
 }
 
-fn decompress_snappy_into(src: [u8], mut out: Vec<u8>) -> u64 fails { FrameError } {
+priv fn decompress_snappy_into(src: [u8], mut out: Vec<u8>) -> u64 fails { FrameError } {
     try { snappy.decompress_into(src, snappy.DEFAULT_MAX_OUT, mut out)? } catch { _e => fail .BadSnappy }
 }
 
-fn mul8_u32(v: u32) -> u32 {
+priv fn mul8_u32(v: u32) -> u32 {
     v.wrapping_mul(8)
 }
 
-fn pb_read_varint(bytes: [u8], mut pos: u64) -> u64 fails { FrameError } {
+priv fn pb_read_varint(bytes: [u8], mut pos: u64) -> u64 fails { FrameError } {
     loop (result: u64 = 0, i: u64 = 0) {
         if i >= 10 {
             fail .BadProtobuf
@@ -278,7 +278,7 @@ fn pb_read_varint(bytes: [u8], mut pos: u64) -> u64 fails { FrameError } {
     }
 }
 
-fn pb_next(bytes: [u8], mut pos: u64) -> ProtoField fails { FrameError } {
+priv fn pb_next(bytes: [u8], mut pos: u64) -> ProtoField fails { FrameError } {
     let tag = pb_read_varint(bytes, mut pos)?
     let field = (tag >> 3).to_u32()
     let wire = (tag & 7).to_u32()
@@ -312,13 +312,13 @@ fn pb_next(bytes: [u8], mut pos: u64) -> ProtoField fails { FrameError } {
     }
 }
 
-fn require_wire(f: ProtoField, wire: u32) fails { FrameError } {
+priv fn require_wire(f: ProtoField, wire: u32) fails { FrameError } {
     if f.wire != wire {
         fail .BadProtobuf
     }
 }
 
-fn parse_file_header(bytes: [u8], mut out: HeaderFields) fails { FrameError } {
+priv fn parse_file_header(bytes: [u8], mut out: HeaderFields) fails { FrameError } {
     let pos: u64 = 0
     while pos < bytes.len() {
         let f = pb_next(bytes, mut pos)?
@@ -367,7 +367,7 @@ fn parse_file_header(bytes: [u8], mut out: HeaderFields) fails { FrameError } {
     }
 }
 
-fn parse_file_info(bytes: [u8], mut out: FileInfoFields) fails { FrameError } {
+priv fn parse_file_info(bytes: [u8], mut out: FileInfoFields) fails { FrameError } {
     let pos: u64 = 0
     while pos < bytes.len() {
         let f = pb_next(bytes, mut pos)?
@@ -383,7 +383,7 @@ fn parse_file_info(bytes: [u8], mut out: FileInfoFields) fails { FrameError } {
     }
 }
 
-fn parse_sendtables(bytes: [u8]) -> u64 fails { FrameError } {
+priv fn parse_sendtables(bytes: [u8]) -> u64 fails { FrameError } {
     let pos: u64 = 0
     let total: u64 = 0
     while pos < bytes.len() {
@@ -396,7 +396,7 @@ fn parse_sendtables(bytes: [u8]) -> u64 fails { FrameError } {
     total
 }
 
-fn parse_class_info(bytes: [u8]) -> u64 fails { FrameError } {
+priv fn parse_class_info(bytes: [u8]) -> u64 fails { FrameError } {
     let pos: u64 = 0
     let count: u64 = 0
     while pos < bytes.len() {
@@ -419,7 +419,7 @@ fn parse_class_info(bytes: [u8]) -> u64 fails { FrameError } {
     count
 }
 
-fn parse_items_t(bytes: [u8], mut out: DemoStringTablesCounts, clientside: bool) fails { FrameError } {
+priv fn parse_items_t(bytes: [u8], mut out: DemoStringTablesCounts, clientside: bool) fails { FrameError } {
     let pos: u64 = 0
     while pos < bytes.len() {
         let f = pb_next(bytes, mut pos)?
@@ -441,7 +441,7 @@ fn parse_items_t(bytes: [u8], mut out: DemoStringTablesCounts, clientside: bool)
     }
 }
 
-fn parse_table_t(bytes: [u8], mut out: DemoStringTablesCounts) fails { FrameError } {
+priv fn parse_table_t(bytes: [u8], mut out: DemoStringTablesCounts) fails { FrameError } {
     out.tables += 1
     let pos: u64 = 0
     while pos < bytes.len() {
@@ -462,7 +462,7 @@ fn parse_table_t(bytes: [u8], mut out: DemoStringTablesCounts) fails { FrameErro
     }
 }
 
-fn parse_demo_string_tables(bytes: [u8], mut out: DemoStringTablesCounts) fails { FrameError } {
+priv fn parse_demo_string_tables(bytes: [u8], mut out: DemoStringTablesCounts) fails { FrameError } {
     let pos: u64 = 0
     while pos < bytes.len() {
         let f = pb_next(bytes, mut pos)?
@@ -473,7 +473,7 @@ fn parse_demo_string_tables(bytes: [u8], mut out: DemoStringTablesCounts) fails 
     }
 }
 
-fn parse_packet_data_range(bytes: [u8]) -> ByteRange fails { FrameError } {
+priv fn parse_packet_data_range(bytes: [u8]) -> ByteRange fails { FrameError } {
     let pos: u64 = 0
     let range = ByteRange { start: 0, len: 0 }
     while pos < bytes.len() {
@@ -487,7 +487,7 @@ fn parse_packet_data_range(bytes: [u8]) -> ByteRange fails { FrameError } {
     range
 }
 
-fn parse_full_packet(bytes: [u8], mut stats: WalkStats) fails { FrameError } {
+priv fn parse_full_packet(bytes: [u8], mut stats: WalkStats) fails { FrameError } {
     let pos: u64 = 0
     while pos < bytes.len() {
         let f = pb_next(bytes, mut pos)?
@@ -503,7 +503,7 @@ fn parse_full_packet(bytes: [u8], mut stats: WalkStats) fails { FrameError } {
     }
 }
 
-fn read_string_len(mut r: Bitreader) -> u64 {
+priv fn read_string_len(mut r: Bitreader) -> u64 {
     loop (len: u64 = 0) {
         let c = r.read_nbits(8)
         if c == 0 {
@@ -513,7 +513,7 @@ fn read_string_len(mut r: Bitreader) -> u64 {
     }
 }
 
-fn parse_stringtable_entries(
+priv fn parse_stringtable_entries(
     data: [u8],
     n_updates: i32,
     meta: TableMeta,
@@ -595,7 +595,7 @@ fn parse_stringtable_entries(
     }
 }
 
-fn parse_create_stringtable(
+priv fn parse_create_stringtable(
     bytes: [u8],
     mut stats: WalkStats,
     mut tables: Vec<TableMeta>,
@@ -658,7 +658,7 @@ fn parse_create_stringtable(
     tables.push(meta)
 }
 
-fn parse_update_stringtable(
+priv fn parse_update_stringtable(
     bytes: [u8],
     mut stats: WalkStats,
     tables: Vec<TableMeta>,
@@ -691,7 +691,7 @@ fn parse_update_stringtable(
     parse_stringtable_entries(raw, num_changed_entries, meta, false, mut stats)?
 }
 
-fn skip_n_bytes(mut r: Bitreader, n: u64) fails { FrameError } {
+priv fn skip_n_bytes(mut r: Bitreader, n: u64) fails { FrameError } {
     let remaining = r.bits_remaining()
     if n > std.u64.MAX / 8 {
         fail .BadNetMessage { msg: "net message size overflow" }
@@ -708,7 +708,7 @@ fn skip_n_bytes(mut r: Bitreader, n: u64) fails { FrameError } {
     r.skip(bits.to_u32())
 }
 
-fn walk_packet(
+priv fn walk_packet(
     payload: [u8],
     mut stats: WalkStats,
     mut tables: Vec<TableMeta>,
@@ -746,7 +746,7 @@ fn walk_packet(
     }
 }
 
-fn read_outer_header_varint(bytes: [u8], mut ptr: u64) -> Option<u32> fails { DemoParserError } {
+priv fn read_outer_header_varint(bytes: [u8], mut ptr: u64) -> Option<u32> fails { DemoParserError } {
     let out: Option<u32> = try {
         .Some(read_varint(bytes, mut ptr)?)
     } catch {
@@ -756,7 +756,7 @@ fn read_outer_header_varint(bytes: [u8], mut ptr: u64) -> Option<u32> fails { De
     out
 }
 
-pub fn walk_demo_bytes(bytes: [u8]) -> WalkStats fails { FrameError, DemoParserError } {
+priv fn walk_demo_bytes(bytes: [u8]) -> WalkStats fails { FrameError, DemoParserError } {
     let header_len = outer_header_len(bytes)?
     let stats = empty_walk_stats()
     stats.file_len = bytes.len()

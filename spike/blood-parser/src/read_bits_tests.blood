@@ -295,7 +295,7 @@ test "property: read_nbits matches direct extraction across byte boundaries" (se
         assert r.has_bits_remaining() == (r.bits_remaining() > 0)
         let r2 = Bitreader.new(data)
         r2.skip(start.to_u32())
-        let got2 = r2.read_bits(width)
+        let got2 = read_bits(mut r2, width)
         assert got2 == expected
         assert r2.bit_pos() == r.bit_pos()
     }

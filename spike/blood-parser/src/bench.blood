@@ -185,12 +185,44 @@ pub fn main() -> u8 {
             }
             true
         } catch {
-            _ => {
-                std.sys.Stdio.eprintln("bench_blood: run failed")
+            DemoParserError.OutOfBytesError
+            | DemoParserError.MalformedMessage
+            | DemoParserError.FailedByteRead { .. }
+            | DemoParserError.IllegalPathOp
+            | DemoParserError.FieldNoDecoder
+            | DemoParserError.EntityNotFound
+            | DemoParserError.ClassNotFound
+            | DemoParserError.UnknownPathOp
+            | DemoParserError.StringTableNotFound => {
+                std.sys.Stdio.eprintln("bench_blood: run failed (DemoParserError)")
+                false
+            }
+            arrow.Error.UnexpectedEof
+            | arrow.Error.InvalidMagic
+            | arrow.Error.InvalidFlatBuffer
+            | arrow.Error.InvalidHeader
+            | arrow.Error.InvalidSchema
+            | arrow.Error.InvalidBatch
+            | arrow.Error.InvalidBuffer
+            | arrow.Error.InvalidUtf8
+            | arrow.Error.InvalidOffset
+            | arrow.Error.TypeMismatch
+            | arrow.Error.ColumnCountMismatch
+            | arrow.Error.LengthMismatch
+            | arrow.Error.OutOfBounds
+            | arrow.Error.UnsupportedType
+            | arrow.Error.UnsupportedCompression
+            | arrow.Error.CompressionFailed
+            | arrow.Error.DictionaryNotFound
+            | arrow.Error.SizeLimit
+            | arrow.Error.DepthLimit
+            | arrow.Error.IntegerOverflow
+            | arrow.Error.NullabilityViolation => {
+                std.sys.Stdio.eprintln("bench_blood: run failed (arrow.Error)")
                 false
             }
         }
-        let close_ok = try { std.ReadMap.close(move map)?; true } catch { _ => false }
+        let close_ok = try { std.ReadMap.close(move map)?; true } catch { std.os.Errno { .. } => false }
         if !close_ok {
             std.sys.Stdio.eprintln("bench_blood: mmap close failed")
             return 1u8

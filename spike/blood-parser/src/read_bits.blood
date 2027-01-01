@@ -162,7 +162,7 @@ pub fn Bitreader.read_nbits(mut r: Bitreader, n: u32) -> u32 {
     b.to_u32()
 }
 
-pub fn Bitreader.read_bits(mut r: Bitreader, n: u32) -> u32 {
+priv fn read_bits(mut r: Bitreader, n: u32) -> u32 {
     r.read_nbits(n)
 }
 

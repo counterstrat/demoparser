@@ -284,14 +284,14 @@ pub fn DenseFrame.num_rows(f: DenseFrame) -> u64 {
 
 pub fn DenseFrame.to_batch(f: DenseFrame) -> arrow.RecordBatch fails { arrow.Error } {
     let rows: u64 = f.flags.len()
-    let ticks: arrow.UInt32Builder = arrow.UInt32Builder.with_capacity(rows)
-    let steamids: arrow.UInt64Builder = arrow.UInt64Builder.with_capacity(rows)
-    let entity_ids: arrow.Int32Builder = arrow.Int32Builder.with_capacity(rows)
-    let name_codes: arrow.UInt32Builder = arrow.UInt32Builder.with_capacity(rows)
-    let xs: arrow.Float32Builder = arrow.Float32Builder.with_capacity(rows)
-    let ys: arrow.Float32Builder = arrow.Float32Builder.with_capacity(rows)
-    let zs: arrow.Float32Builder = arrow.Float32Builder.with_capacity(rows)
-    let healths: arrow.Int32Builder = arrow.Int32Builder.with_capacity(rows)
+    let ticks: arrow.PrimitiveBuilder<u32> = arrow.PrimitiveBuilder.with_capacity<u32>(rows)
+    let steamids: arrow.PrimitiveBuilder<u64> = arrow.PrimitiveBuilder.with_capacity<u64>(rows)
+    let entity_ids: arrow.PrimitiveBuilder<i32> = arrow.PrimitiveBuilder.with_capacity<i32>(rows)
+    let name_codes: arrow.PrimitiveBuilder<u32> = arrow.PrimitiveBuilder.with_capacity<u32>(rows)
+    let xs: arrow.PrimitiveBuilder<f32> = arrow.PrimitiveBuilder.with_capacity<f32>(rows)
+    let ys: arrow.PrimitiveBuilder<f32> = arrow.PrimitiveBuilder.with_capacity<f32>(rows)
+    let zs: arrow.PrimitiveBuilder<f32> = arrow.PrimitiveBuilder.with_capacity<f32>(rows)
+    let healths: arrow.PrimitiveBuilder<i32> = arrow.PrimitiveBuilder.with_capacity<i32>(rows)
     for i in 0u64..rows {
         let flags: u8 = f.flags[i]
         ticks.append(f.ticks[i])
@@ -344,7 +344,7 @@ pub fn DenseFrame.to_batch(f: DenseFrame) -> arrow.RecordBatch fails { arrow.Err
         arrow.Field.new("tick", arrow.DataType.UInt32, false),
         arrow.Field.new("steamid", arrow.DataType.UInt64, false),
         arrow.Field.new("entity_id", arrow.DataType.Int32, false),
-        arrow.Field.new_dict("name", move dict_type, true, 1i64),
+        arrow.Field.new("name", move dict_type, true, .Some(1i64)),
         arrow.Field.new("X", arrow.DataType.Float32, true),
         arrow.Field.new("Y", arrow.DataType.Float32, true),
         arrow.Field.new("Z", arrow.DataType.Float32, true),

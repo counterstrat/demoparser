@@ -239,7 +239,7 @@ fn pack_validity(valid: [u8], rows: u64, nulls: u64) -> arrow.NullBuffer fails {
         }
         i += 1u64
     }
-    arrow.NullBuffer.from_parts(arrow.Buffer.from_bytes(move bits), 0u64, rows, nulls)?
+    arrow.NullBuffer.from_parts(arrow.Buffer.from_bytes(move bits), 0u64, rows, .Some(nulls))?
 }
 
 fn raw_prim_array(
@@ -296,7 +296,7 @@ pub fn sparse_columns_into_batch(move c: SparseColumnSet) -> arrow.RecordBatch f
         arrow.Field.new("tick", arrow.DataType.UInt32, false),
         arrow.Field.new("steamid", arrow.DataType.UInt64, false),
         arrow.Field.new("entity_id", arrow.DataType.Int32, false),
-        arrow.Field.new_dict("name", move dict_type, true, 1i64),
+        arrow.Field.new("name", move dict_type, true, .Some(1i64)),
         arrow.Field.new("X", arrow.DataType.Float32, true),
         arrow.Field.new("Y", arrow.DataType.Float32, true),
         arrow.Field.new("Z", arrow.DataType.Float32, true),

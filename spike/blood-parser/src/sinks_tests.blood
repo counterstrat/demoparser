@@ -604,7 +604,7 @@ test "sinks ipc: IpcSink streams multiple batches in order" {
     let sink: IpcSink = IpcSink.new(move schema, ipc_options(arrow.IpcCompression.None))?
     sink.write_batch(b1)?
     sink.write_batch(b2)?
-    assert sink.rows() == 3u64
+    assert ipc_sink_rows(sink) == 3u64
     let wire = sink.finish()
 
     let (got_schema, batches) = arrow.read_stream(wire.view_of())?
