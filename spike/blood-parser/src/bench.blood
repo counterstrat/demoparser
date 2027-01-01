@@ -1,0 +1,235 @@
+namespace blood_parser
+
+@derive(Copy)
+struct BenchRun {
+    parse_ns: u64
+    batch_ns: u64
+    total_ns: u64
+    rows: u64
+    ticks: u64
+}
+
+fn bench_resolve(env_name: str, candidates: Vec<str>) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var(env_name) is .Some(v) {
+        if v.len() > 0u64 {
+            return .Some(v)
+        }
+    }
+    for p in candidates {
+        let exists = try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
+        if exists {
+            return .Some(p.clone())
+        }
+    }
+    .None
+}
+
+fn bench_read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.read(path)?
+}
+
+fn st_once(demo: [u8], huf: [u8]) -> BenchRun fails { DemoParserError, arrow.Error } {
+    let t0: u64 = std.perf.now_ns()
+    let out = parse_restricted_demo(demo, huf)?
+    let t1: u64 = std.perf.now_ns()
+    let rows: u64 = out.stats.sparse_rows
+    let ticks: u64 = out.ticks.len()
+    let batch = out.stream.into_batch()?
+    let batch_rows: u64 = batch.num_rows()
+    assert batch_rows == rows
+    let bb = batch_rows.black_box()
+    let _ = bb
+    let t2: u64 = std.perf.now_ns()
+    BenchRun { parse_ns: t1 - t0, batch_ns: t2 - t1, total_ns: t2 - t0, rows, ticks }
+}
+
+fn mt_once(demo: [u8], huf: [u8]) -> BenchRun needs { std.tasks.Tasks } fails { DemoParserError, arrow.Error } {
+    let t0: u64 = std.perf.now_ns()
+    let out = parse_restricted_demo_mt(demo, huf)?
+    let t1: u64 = std.perf.now_ns()
+    let rows: u64 = out.stats.sparse_rows
+    let ticks: u64 = out.ticks.len()
+    let batch = out.stream.into_batch()?
+    let batch_rows: u64 = batch.num_rows()
+    assert batch_rows == rows
+    let bb = batch_rows.black_box()
+    let _ = bb
+    let t2: u64 = std.perf.now_ns()
+    BenchRun { parse_ns: t1 - t0, batch_ns: t2 - t1, total_ns: t2 - t0, rows, ticks }
+}
+
+fn report_run(mode: str, idx: i64, r: BenchRun) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("bench_blood: mode=$mode run=$idx parse_ns=${r.parse_ns} batch_ns=${r.batch_ns} total_ns=${r.total_ns} rows=${r.rows} ticks=${r.ticks}")
+}
+
+fn median_of(mut times: Vec<u64>) -> u64 {
+    times.sort()
+    times[times.len() / 2u64]
+}
+
+fn run_st_bench(demo: [u8], huf: [u8], warmup: u64, iters: u64) needs { std.sys.Stdio } fails { DemoParserError, arrow.Error } {
+    for _ in 0u64..warmup {
+        let r = st_once(demo, huf)?
+        report_run("ST-warm", -1i64, r)
+    }
+    let parse_times: Vec<u64> = Vec.with_capacity(iters)
+    let batch_times: Vec<u64> = Vec.with_capacity(iters)
+    let total_times: Vec<u64> = Vec.with_capacity(iters)
+    for i in 0u64..iters {
+        let r = st_once(demo, huf)?
+        report_run("ST", i.to_i64(), r)
+        parse_times.push(r.parse_ns)
+        batch_times.push(r.batch_ns)
+        total_times.push(r.total_ns)
+    }
+    if iters > 0u64 {
+        std.sys.Stdio.eprintln("bench_blood_st: median_parse_ns=${median_of(mut parse_times)} median_batch_ns=${median_of(mut batch_times)} median_total_ns=${median_of(mut total_times)}")
+    }
+}
+
+fn run_mt_bench(demo: [u8], huf: [u8], warmup: u64, iters: u64) needs { std.tasks.Tasks, std.sys.Stdio } fails { DemoParserError, arrow.Error } {
+    for _ in 0u64..warmup {
+        let r = mt_once(demo, huf)?
+        report_run("MT-warm", -1i64, r)
+    }
+    let parse_times: Vec<u64> = Vec.with_capacity(iters)
+    let batch_times: Vec<u64> = Vec.with_capacity(iters)
+    let total_times: Vec<u64> = Vec.with_capacity(iters)
+    for i in 0u64..iters {
+        let r = mt_once(demo, huf)?
+        report_run("MT", i.to_i64(), r)
+        parse_times.push(r.parse_ns)
+        batch_times.push(r.batch_ns)
+        total_times.push(r.total_ns)
+    }
+    if iters > 0u64 {
+        std.sys.Stdio.eprintln("bench_blood_mt: median_parse_ns=${median_of(mut parse_times)} median_batch_ns=${median_of(mut batch_times)} median_total_ns=${median_of(mut total_times)}")
+    }
+}
+
+fn run_dense_bench(demo: [u8], huf: [u8], warmup: u64, iters: u64) needs { std.sys.Stdio } fails { DemoParserError, arrow.Error } {
+    let prep = parse_restricted_demo(demo, huf)?
+    let ticks = prep.ticks
+    let batch = prep.stream.into_batch()?
+    std.sys.Stdio.eprintln("bench_dense: sparse_rows=${batch.num_rows()} ticks=${ticks.len()}")
+    for _ in 0u64..warmup {
+        let f = DenseFrame.from_sparse(batch, ticks)?
+        let bb = f.num_rows().black_box()
+        let _ = bb
+    }
+    let times: Vec<u64> = Vec.with_capacity(iters)
+    let dense_rows: u64 = 0u64
+    for i in 0u64..iters {
+        let t0: u64 = std.perf.now_ns()
+        let f = DenseFrame.from_sparse(batch, ticks)?
+        let t1: u64 = std.perf.now_ns()
+        dense_rows = f.num_rows()
+        let last: u64 = dense_rows - 1u64
+        let keep: u64 = f.flags[last].to_u64() ^ f.xs[last].to_bits().to_u64() ^ f.healths[last].to_u64()
+        let bb = keep.black_box()
+        let _ = bb
+        std.sys.Stdio.eprintln("bench_dense: run=$i ns=${t1 - t0} dense_rows=$dense_rows")
+        times.push(t1 - t0)
+    }
+    if iters > 0u64 {
+        std.sys.Stdio.eprintln("bench_dense: median_ns=${median_of(mut times)} dense_rows=$dense_rows")
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let mode = std.sys.Env.var("SPIKE_MODE") ?? "st"
+        if !(mode == "st" || mode == "mt" || mode == "both" || mode == "dense") {
+            std.sys.Stdio.eprintln("bench_blood: unknown SPIKE_MODE '$mode' (accepted: st, mt, both, dense)")
+            return 1u8
+        }
+        let warmup_s: str = std.sys.Env.var("SPIKE_WARMUP") ?? "1"
+        let iters_s: str = std.sys.Env.var("SPIKE_ITERS") ?? "5"
+        let warmup: u64 = std.num.parse_u64(warmup_s) ?? 1u64
+        let iters: u64 = std.num.parse_u64(iters_s) ?? 5u64
+        let demo_candidates: Vec<str> = ["../../src/parser/test_demo.dem", "src/parser/test_demo.dem", "../src/parser/test_demo.dem"]
+        let huf_candidates: Vec<str> = ["../../src/parser/src/second_pass/huf.b", "src/parser/src/second_pass/huf.b", "../src/parser/src/second_pass/huf.b"]
+        let demo_path_opt = bench_resolve("SPIKE_DEMO", demo_candidates)
+        let huf_path_opt = bench_resolve("SPIKE_HUF", huf_candidates)
+        if demo_path_opt is .None || huf_path_opt is .None {
+            std.sys.Stdio.eprintln("bench_blood: missing demo or huf path")
+            return 1u8
+        }
+        let demo_path = demo_path_opt ?? ""
+        let huf_path = huf_path_opt ?? ""
+        let huf = try { bench_read_bytes(huf_path)? } catch {
+            _ => {
+                std.sys.Stdio.eprintln("bench_blood: failed to read huf")
+                return 1u8
+            }
+        }
+        let map = try { std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(demo_path))? } catch {
+            _ => {
+                std.sys.Stdio.eprintln("bench_blood: failed to mmap demo")
+                return 1u8
+            }
+        }
+        let ok = try {
+            let demo = map.view_of()
+            std.sys.Stdio.eprintln("bench_blood: demo=$demo_path bytes=${demo.len()} huf=$huf_path huf_bytes=${huf.len()} mode=$mode warmup=$warmup iters=$iters")
+            if mode == "st" || mode == "both" {
+                run_st_bench(demo, huf.view_of(), warmup, iters)?
+            }
+            if mode == "mt" || mode == "both" {
+                provide { std.tasks.PoolTasks } {
+                    run_mt_bench(demo, huf.view_of(), warmup, iters)?
+                }
+            }
+            if mode == "dense" {
+                run_dense_bench(demo, huf.view_of(), warmup, iters)?
+            }
+            true
+        } catch {
+            DemoParserError.OutOfBytesError
+            | DemoParserError.MalformedMessage
+            | DemoParserError.FailedByteRead { .. }
+            | DemoParserError.IllegalPathOp
+            | DemoParserError.FieldNoDecoder
+            | DemoParserError.EntityNotFound
+            | DemoParserError.ClassNotFound
+            | DemoParserError.UnknownPathOp
+            | DemoParserError.StringTableNotFound => {
+                std.sys.Stdio.eprintln("bench_blood: run failed (DemoParserError)")
+                false
+            }
+            arrow.Error.UnexpectedEof
+            | arrow.Error.InvalidMagic
+            | arrow.Error.InvalidFlatBuffer
+            | arrow.Error.InvalidHeader
+            | arrow.Error.InvalidSchema
+            | arrow.Error.InvalidBatch
+            | arrow.Error.InvalidBuffer
+            | arrow.Error.InvalidUtf8
+            | arrow.Error.InvalidOffset
+            | arrow.Error.TypeMismatch
+            | arrow.Error.ColumnCountMismatch
+            | arrow.Error.LengthMismatch
+            | arrow.Error.OutOfBounds
+            | arrow.Error.UnsupportedType
+            | arrow.Error.UnsupportedCompression
+            | arrow.Error.CompressionFailed
+            | arrow.Error.DictionaryNotFound
+            | arrow.Error.SizeLimit
+            | arrow.Error.DepthLimit
+            | arrow.Error.IntegerOverflow
+            | arrow.Error.NullabilityViolation => {
+                std.sys.Stdio.eprintln("bench_blood: run failed (arrow.Error)")
+                false
+            }
+        }
+        let close_ok = try { std.ReadMap.close(move map)?; true } catch { std.os.Errno { .. } => false }
+        if !close_ok {
+            std.sys.Stdio.eprintln("bench_blood: mmap close failed")
+            return 1u8
+        }
+        if !ok {
+            return 1u8
+        }
+        0u8
+    }
+}

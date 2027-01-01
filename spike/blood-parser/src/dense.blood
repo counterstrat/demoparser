@@ -1,0 +1,363 @@
+namespace blood_parser
+
+@derive(Copy, Eq, Hash)
+struct PlayerKey {
+    steamid: u64
+    entity_id: i32
+}
+
+pub struct DenseFrame {
+    pub ticks: Vec<u32>
+    pub steamids: Vec<u64>
+    pub entity_ids: Vec<i32>
+    pub flags: Vec<u8>
+    pub name_codes: Vec<u32>
+    pub xs: Vec<f32>
+    pub ys: Vec<f32>
+    pub zs: Vec<f32>
+    pub healths: Vec<i32>
+    pub names: Vec<str>
+}
+
+fn dense_prim_col(batch: arrow.RecordBatch, idx: u64) -> view arrow.PrimitiveArray from { batch } fails { arrow.Error } {
+    match batch.column(idx) {
+        .Primitive(p) => p
+        _ => fail arrow.Error.TypeMismatch
+    }
+}
+
+fn dense_dict_col(batch: arrow.RecordBatch, idx: u64) -> view arrow.DictionaryArray from { batch } fails { arrow.Error } {
+    match batch.column(idx) {
+        .Dictionary(d) => d
+        _ => fail arrow.Error.TypeMismatch
+    }
+}
+
+fn dense_names(batch: arrow.RecordBatch) -> Vec<str> from { batch } fails { arrow.Error } {
+    let d: view arrow.DictionaryArray = dense_dict_col(batch, 3u64)?
+    let vals: view arrow.Array = d.values()
+    if vals is .Binary(bv) {
+        let out: Vec<str> = Vec.with_capacity(bv.len())
+        for i in 0u64..bv.len() {
+            if bv.get_str(i)? is .Some(s) {
+                out.push(s)
+            } else {
+                fail arrow.Error.InvalidUtf8
+            }
+        }
+        return out
+    }
+    fail arrow.Error.TypeMismatch
+}
+
+fn fill_dense_name_column(
+    mut flags: Vec<u8>,
+    row_slot: Vec<u32>,
+    row_tick_idx: Vec<u32>,
+    active_counts: Vec<u32>,
+    player_count: u64,
+    name_col: view arrow.DictionaryArray,
+    ticks_len: u64
+) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(flags.len())
+    let states: Vec<u32> = Vec.filled(player_count, NAME_NONE)
+    let present: Vec<u8> = Vec.filled(player_count, 0u8)
+    let events: u64 = row_slot.len()
+    let r: u64 = 0u64
+    let row_idx: u64 = 0u64
+    for t in 0u64..ticks_len {
+        while r < events && row_tick_idx[r].to_u64() == t {
+            let slot: u64 = row_slot[r].to_u64()
+            if name_col.is_valid(r) {
+                states[slot] = name_col.key_index(r).to_u32()
+                present[slot] = 1u8
+            } else {
+                states[slot] = NAME_NONE
+                present[slot] = 0u8
+            }
+            r += 1u64
+        }
+        let active: u64 = active_counts[t].to_u64()
+        for p in 0u64..active {
+            if present[p] != 0u8 {
+                out.push(states[p])
+                flags[row_idx] = flags[row_idx] | 1u8
+            } else {
+                out.push(NAME_NONE)
+            }
+            row_idx += 1u64
+        }
+    }
+    out
+}
+
+fn fill_dense_f32_column(
+    mut flags: Vec<u8>,
+    row_slot: Vec<u32>,
+    row_tick_idx: Vec<u32>,
+    active_counts: Vec<u32>,
+    player_count: u64,
+    col: view arrow.PrimitiveArray,
+    bit: u8,
+    ticks_len: u64
+) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(flags.len())
+    let states: Vec<f32> = Vec.filled(player_count, 0.0f32)
+    let present: Vec<u8> = Vec.filled(player_count, 0u8)
+    let events: u64 = row_slot.len()
+    let r: u64 = 0u64
+    let row_idx: u64 = 0u64
+    for t in 0u64..ticks_len {
+        while r < events && row_tick_idx[r].to_u64() == t {
+            let slot: u64 = row_slot[r].to_u64()
+            if col.is_valid(r) {
+                states[slot] = col.f32_at(r)
+                present[slot] = 1u8
+            } else {
+                states[slot] = 0.0f32
+                present[slot] = 0u8
+            }
+            r += 1u64
+        }
+        let active: u64 = active_counts[t].to_u64()
+        for p in 0u64..active {
+            if present[p] != 0u8 {
+                out.push(states[p])
+                flags[row_idx] = flags[row_idx] | bit
+            } else {
+                out.push(0.0f32)
+            }
+            row_idx += 1u64
+        }
+    }
+    out
+}
+
+fn fill_dense_i32_column(
+    mut flags: Vec<u8>,
+    row_slot: Vec<u32>,
+    row_tick_idx: Vec<u32>,
+    active_counts: Vec<u32>,
+    player_count: u64,
+    col: view arrow.PrimitiveArray,
+    bit: u8,
+    ticks_len: u64
+) -> Vec<i32> {
+    let out: Vec<i32> = Vec.with_capacity(flags.len())
+    let states: Vec<i32> = Vec.filled(player_count, 0i32)
+    let present: Vec<u8> = Vec.filled(player_count, 0u8)
+    let events: u64 = row_slot.len()
+    let r: u64 = 0u64
+    let row_idx: u64 = 0u64
+    for t in 0u64..ticks_len {
+        while r < events && row_tick_idx[r].to_u64() == t {
+            let slot: u64 = row_slot[r].to_u64()
+            if col.is_valid(r) {
+                states[slot] = col.i32_at(r)
+                present[slot] = 1u8
+            } else {
+                states[slot] = 0i32
+                present[slot] = 0u8
+            }
+            r += 1u64
+        }
+        let active: u64 = active_counts[t].to_u64()
+        for p in 0u64..active {
+            if present[p] != 0u8 {
+                out.push(states[p])
+                flags[row_idx] = flags[row_idx] | bit
+            } else {
+                out.push(0i32)
+            }
+            row_idx += 1u64
+        }
+    }
+    out
+}
+
+pub fn DenseFrame.from_sparse(
+    batch: arrow.RecordBatch,
+    ticks: Vec<u32>
+) -> DenseFrame fails { arrow.Error } {
+    let tick_col: view arrow.PrimitiveArray = dense_prim_col(batch, 0u64)?
+    let steam_col: view arrow.PrimitiveArray = dense_prim_col(batch, 1u64)?
+    let entity_col: view arrow.PrimitiveArray = dense_prim_col(batch, 2u64)?
+    let name_col: view arrow.DictionaryArray = dense_dict_col(batch, 3u64)?
+    let x_col: view arrow.PrimitiveArray = dense_prim_col(batch, 4u64)?
+    let y_col: view arrow.PrimitiveArray = dense_prim_col(batch, 5u64)?
+    let z_col: view arrow.PrimitiveArray = dense_prim_col(batch, 6u64)?
+    let h_col: view arrow.PrimitiveArray = dense_prim_col(batch, 7u64)?
+    let names: Vec<str> = dense_names(batch)?
+    let sparse_rows: u64 = batch.num_rows()
+    let tick_count: u64 = ticks.len()
+    for t in 1u64..tick_count {
+        if ticks[t] <= ticks[t - 1u64] {
+            fail arrow.Error.InvalidBatch
+        }
+    }
+
+    let row_slot: Vec<u32> = Vec.with_capacity(sparse_rows)
+    let row_tick_idx: Vec<u32> = Vec.with_capacity(sparse_rows)
+    let player_steamids: Vec<u64> = []
+    let player_entity_ids: Vec<i32> = []
+    let act_tick: Vec<u32> = []
+    let slot_of: Map<PlayerKey, u64> = Map.new<PlayerKey, u64>()
+    let ti: u64 = 0u64
+    for r in 0u64..sparse_rows {
+        let tick: u32 = tick_col.u32_at(r)
+        while ti < tick_count && ticks[ti] < tick {
+            ti += 1u64
+        }
+        if ti >= tick_count || ticks[ti] != tick {
+            fail arrow.Error.InvalidBatch
+        }
+        let sid: u64 = steam_col.u64_at(r)
+        let eid: i32 = entity_col.i32_at(r)
+        let key = PlayerKey { steamid: sid, entity_id: eid }
+        let slot: u64 = match slot_of.lookup(key) {
+            .Some(s) => s
+            .None => {
+                let s: u64 = player_steamids.len()
+                player_steamids.push(sid)
+                player_entity_ids.push(eid)
+                act_tick.push(tick)
+                slot_of.insert(key, s)
+                s
+            }
+        }
+        row_slot.push(slot.to_u32())
+        row_tick_idx.push(ti.to_u32())
+    }
+
+    // First-appearance slots in tick-sorted sparse order have non-decreasing activation ticks,
+    // so active players at any tick form a prefix of player_steamids.
+    let active_counts: Vec<u32> = Vec.with_capacity(tick_count)
+    let total: u64 = 0u64
+    let active: u64 = 0u64
+    for t in 0u64..tick_count {
+        let tick: u32 = ticks[t]
+        while active < act_tick.len() && act_tick[active] <= tick {
+            active += 1u64
+        }
+        active_counts.push(active.to_u32())
+        total += active
+    }
+
+    let dense_ticks: Vec<u32> = Vec.with_capacity(total)
+    let dense_steamids: Vec<u64> = Vec.with_capacity(total)
+    let dense_entity_ids: Vec<i32> = Vec.with_capacity(total)
+    for t in 0u64..tick_count {
+        let tick: u32 = ticks[t]
+        let count: u64 = active_counts[t].to_u64()
+        for p in 0u64..count {
+            dense_ticks.push(tick)
+            dense_steamids.push(player_steamids[p])
+            dense_entity_ids.push(player_entity_ids[p])
+        }
+    }
+
+    let flags: Vec<u8> = Vec.filled(total, 0u8)
+    let player_count: u64 = player_steamids.len()
+    let name_codes: Vec<u32> = fill_dense_name_column(mut flags, row_slot, row_tick_idx, active_counts, player_count, name_col, tick_count)
+    let xs: Vec<f32> = fill_dense_f32_column(mut flags, row_slot, row_tick_idx, active_counts, player_count, x_col, 2u8, tick_count)
+    let ys: Vec<f32> = fill_dense_f32_column(mut flags, row_slot, row_tick_idx, active_counts, player_count, y_col, 4u8, tick_count)
+    let zs: Vec<f32> = fill_dense_f32_column(mut flags, row_slot, row_tick_idx, active_counts, player_count, z_col, 8u8, tick_count)
+    let healths: Vec<i32> = fill_dense_i32_column(mut flags, row_slot, row_tick_idx, active_counts, player_count, h_col, 16u8, tick_count)
+
+    DenseFrame {
+        ticks: dense_ticks
+        steamids: dense_steamids
+        entity_ids: dense_entity_ids
+        flags
+        name_codes
+        xs
+        ys
+        zs
+        healths
+        names
+    }
+}
+
+pub fn DenseFrame.num_rows(f: DenseFrame) -> u64 {
+    f.flags.len()
+}
+
+pub fn DenseFrame.to_batch(f: DenseFrame) -> arrow.RecordBatch fails { arrow.Error } {
+    let rows: u64 = f.flags.len()
+    let ticks: arrow.PrimitiveBuilder<u32> = arrow.PrimitiveBuilder.with_capacity<u32>(rows)
+    let steamids: arrow.PrimitiveBuilder<u64> = arrow.PrimitiveBuilder.with_capacity<u64>(rows)
+    let entity_ids: arrow.PrimitiveBuilder<i32> = arrow.PrimitiveBuilder.with_capacity<i32>(rows)
+    let name_codes: arrow.PrimitiveBuilder<u32> = arrow.PrimitiveBuilder.with_capacity<u32>(rows)
+    let xs: arrow.PrimitiveBuilder<f32> = arrow.PrimitiveBuilder.with_capacity<f32>(rows)
+    let ys: arrow.PrimitiveBuilder<f32> = arrow.PrimitiveBuilder.with_capacity<f32>(rows)
+    let zs: arrow.PrimitiveBuilder<f32> = arrow.PrimitiveBuilder.with_capacity<f32>(rows)
+    let healths: arrow.PrimitiveBuilder<i32> = arrow.PrimitiveBuilder.with_capacity<i32>(rows)
+    for i in 0u64..rows {
+        let flags: u8 = f.flags[i]
+        ticks.append(f.ticks[i])
+        steamids.append(f.steamids[i])
+        entity_ids.append(f.entity_ids[i])
+        if (flags & 1u8) != 0u8 {
+            name_codes.append(f.name_codes[i])
+        } else {
+            name_codes.append_null()
+        }
+        if (flags & 2u8) != 0u8 {
+            xs.append(f.xs[i])
+        } else {
+            xs.append_null()
+        }
+        if (flags & 4u8) != 0u8 {
+            ys.append(f.ys[i])
+        } else {
+            ys.append_null()
+        }
+        if (flags & 8u8) != 0u8 {
+            zs.append(f.zs[i])
+        } else {
+            zs.append_null()
+        }
+        if (flags & 16u8) != 0u8 {
+            healths.append(f.healths[i])
+        } else {
+            healths.append_null()
+        }
+    }
+    let name_values: arrow.Array = arrow.Array.from_strs(f.names.view_of())?
+    let codes_arr: arrow.Array = name_codes.finish()
+    let keys: arrow.PrimitiveArray = match codes_arr {
+        .Primitive(p) => move p
+        _ => fail arrow.Error.TypeMismatch
+    }
+    let dict_arr: arrow.Array = arrow.Array.Dictionary(arrow.DictionaryArray.from_parts(
+        arrow.DictKeyType.UInt32,
+        false,
+        move keys,
+        move name_values,
+    )?)
+    let dict_type: arrow.DataType = arrow.DataType.Dictionary {
+        key_type: arrow.DictKeyType.UInt32
+        value_type: Box.new(arrow.DataType.Utf8)
+        ordered: false
+    }
+    let schema: arrow.Schema = arrow.Schema.new([
+        arrow.Field.new("tick", arrow.DataType.UInt32, false),
+        arrow.Field.new("steamid", arrow.DataType.UInt64, false),
+        arrow.Field.new("entity_id", arrow.DataType.Int32, false),
+        arrow.Field.new("name", move dict_type, true, .Some(1i64)),
+        arrow.Field.new("X", arrow.DataType.Float32, true),
+        arrow.Field.new("Y", arrow.DataType.Float32, true),
+        arrow.Field.new("Z", arrow.DataType.Float32, true),
+        arrow.Field.new("health", arrow.DataType.Int32, true),
+    ])
+    arrow.RecordBatch.new(move schema, [
+        ticks.finish(),
+        steamids.finish(),
+        entity_ids.finish(),
+        dict_arr,
+        xs.finish(),
+        ys.finish(),
+        zs.finish(),
+        healths.finish(),
+    ])?
+}

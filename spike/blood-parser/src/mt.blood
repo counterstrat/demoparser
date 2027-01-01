@@ -1,0 +1,372 @@
+namespace blood_parser
+
+struct SegmentSlot {
+    start: u64
+    end: u64
+    err: Option<DemoParserError>
+    cols: SparseColumnSet
+    ticks: Vec<u32>
+    stats: ParseStats
+}
+
+struct MergeBucket {
+    value_parts: Vec<std.bytes.Bytes>
+    valid_parts: Vec<std.bytes.Bytes>
+    remap_parts: Vec<Vec<u32>>
+    total_bytes: u64
+    total_valid: u64
+    out_values: std.bytes.Bytes
+    out_valid: std.bytes.Bytes
+}
+
+fn empty_stats() -> ParseStats {
+    ParseStats {
+        frames_first: 0u64
+        frames_second: 0u64
+        serializer_count: 0u64
+        class_count: 0u64
+        qf_count: 0u64
+        packet_entity_messages: 0u64
+        packet_entity_entries: 0u64
+        collected_calls: 0u64
+        candidate_rows: 0u64
+        sparse_rows: 0u64
+        skipped_rows: 0u64
+        baselines_count: 0u64
+        string_table_creates: 0u64
+        string_table_updates: 0u64
+        decode_calls: 0u64
+    }
+}
+
+fn make_merge_bucket(
+    move value_parts: Vec<std.bytes.Bytes>,
+    move valid_parts: Vec<std.bytes.Bytes>,
+    move remap_parts: Vec<Vec<u32>>
+) -> MergeBucket {
+    let total_bytes: u64 = 0u64
+    for p in value_parts {
+        total_bytes += p.len()
+    }
+    let total_valid: u64 = 0u64
+    for p in valid_parts {
+        total_valid += p.len()
+    }
+    MergeBucket {
+        value_parts
+        valid_parts
+        remap_parts
+        total_bytes
+        total_valid
+        out_values: std.bytes.Bytes.new()
+        out_valid: std.bytes.Bytes.new()
+    }
+}
+
+fn merge_bucket(mut b: MergeBucket) {
+    let out = std.bytes.Bytes.with_capacity(b.total_bytes)
+    if b.remap_parts.len() > 0u64 {
+        for p in 0u64..b.value_parts.len() {
+            let src = b.value_parts[p].view_of()
+            let map = b.remap_parts[p]
+            if map.len() == 0u64 {
+                out.push_bytes(src)
+            } else {
+                let n: u64 = src.len() / 4u64
+                for i in 0u64..n {
+                    let code: u32 = std.bytes.load_u32_le(src, i * 4u64)
+                    out.push_u32_le(map[code.to_u64()])
+                }
+            }
+        }
+    } else {
+        for p in 0u64..b.value_parts.len() {
+            out.push_bytes(b.value_parts[p].view_of())
+        }
+    }
+    let out_v = std.bytes.Bytes.with_capacity(b.total_valid)
+    for p in 0u64..b.valid_parts.len() {
+        out_v.push_bytes(b.valid_parts[p].view_of())
+    }
+    b.out_values = out
+    b.out_valid = out_v
+}
+
+pub fn parse_restricted_demo_mt(
+    demo: [u8],
+    huf_bytes: [u8]
+) -> RestrictedResult needs { std.tasks.Tasks } fails { DemoParserError } {
+    let shared = parse_restricted_first_pass(demo, huf_bytes)?
+    let offsets: Vec<u64> = Vec.with_capacity(64u64)
+    offsets.push(16u64)
+    for off in shared.fullpacket_offsets {
+        if off != 16u64 {
+            offsets.push(off)
+        }
+    }
+    let nseg: u64 = offsets.len()
+    let slots: Vec<SegmentSlot> = Vec.with_capacity(nseg)
+    for i in 0u64..nseg {
+        let start: u64 = offsets[i]
+        let end: u64 = if i + 1u64 < nseg { offsets[i + 1u64] } else { demo.len() }
+        slots.push(SegmentSlot {
+            start
+            end
+            err: .None
+            cols: SparseColumnSet.empty()
+            ticks: []
+            stats: empty_stats()
+        })
+    }
+
+    let shared_v = shared
+    let demo_v = demo
+    scope {
+        std.tasks.par_for_chunks_mut(mut slots, 1u64, { idx, mut chunk =>
+            let _ = idx
+            let slot_start: u64 = chunk[0].start
+            let slot_end: u64 = chunk[0].end
+            let ok: bool = try {
+                let res = parse_restricted_segment(shared_v, demo_v, slot_start, slot_end)?
+                chunk[0].cols = res.stream.into_columns()
+                chunk[0].ticks = res.ticks
+                chunk[0].stats = res.stats
+                true
+            } catch {
+                e => {
+                    chunk[0].err = .Some(e)
+                    false
+                }
+            }
+            let _ = ok
+        })
+    }
+
+    for i in 0u64..nseg {
+        let err_opt = std.mem.replace(mut slots[i].err, .None)
+        if err_opt is .Some(e) {
+            fail e
+        }
+    }
+
+    let global_names: Vec<str> = []
+    let name_maps: Vec<Vec<u32>> = Vec.with_capacity(nseg)
+    for i in 0u64..nseg {
+        let local_names = slots[i].cols.names
+        let map: Vec<u32> = Vec.with_capacity(local_names.len())
+        for j in 0u64..local_names.len() {
+            let nm = local_names[j]
+            let found: i64 = -1i64
+            for g in 0u64..global_names.len() {
+                if global_names[g] == nm {
+                    found = g.to_i64()
+                    break
+                }
+            }
+            if found < 0i64 {
+                map.push(global_names.len().to_u32())
+                global_names.push(nm.clone())
+            } else {
+                map.push(found.to_u32())
+            }
+        }
+        name_maps.push(map)
+    }
+
+    let tick_parts: Vec<std.bytes.Bytes> = Vec.with_capacity(nseg)
+    let steam_parts: Vec<std.bytes.Bytes> = Vec.with_capacity(nseg)
+    let entity_parts: Vec<std.bytes.Bytes> = Vec.with_capacity(nseg)
+    let name_value_parts: Vec<std.bytes.Bytes> = Vec.with_capacity(nseg)
+    let name_valid_parts: Vec<std.bytes.Bytes> = Vec.with_capacity(nseg)
+    let x_value_parts: Vec<std.bytes.Bytes> = Vec.with_capacity(nseg)
+    let x_valid_parts: Vec<std.bytes.Bytes> = Vec.with_capacity(nseg)
+    let y_value_parts: Vec<std.bytes.Bytes> = Vec.with_capacity(nseg)
+    let y_valid_parts: Vec<std.bytes.Bytes> = Vec.with_capacity(nseg)
+    let z_value_parts: Vec<std.bytes.Bytes> = Vec.with_capacity(nseg)
+    let z_valid_parts: Vec<std.bytes.Bytes> = Vec.with_capacity(nseg)
+    let h_value_parts: Vec<std.bytes.Bytes> = Vec.with_capacity(nseg)
+    let h_valid_parts: Vec<std.bytes.Bytes> = Vec.with_capacity(nseg)
+
+    let stats = ParseStats {
+        frames_first: shared.frames_first
+        frames_second: 0u64
+        serializer_count: shared.ser.defs.len()
+        class_count: if shared.cls_len > 0u32 { shared.cls_len.to_u64() - 1u64 } else { 0u64 }
+        qf_count: shared.ser.qf.len()
+        packet_entity_messages: 0u64
+        packet_entity_entries: 0u64
+        collected_calls: 0u64
+        candidate_rows: 0u64
+        sparse_rows: 0u64
+        skipped_rows: 0u64
+        baselines_count: shared.baselines.len()
+        string_table_creates: shared.string_table_creates
+        string_table_updates: shared.string_table_updates
+        decode_calls: 0u64
+    }
+    let total_ticks: u64 = 0u64
+    for i in 0u64..nseg {
+        total_ticks += slots[i].ticks.len()
+    }
+    let merged_ticks: Vec<u32> = Vec.with_capacity(total_ticks)
+
+    let total_rows: u64 = 0u64
+    let total_skipped: u64 = 0u64
+    let name_nulls: u64 = 0u64
+    let x_nulls: u64 = 0u64
+    let y_nulls: u64 = 0u64
+    let z_nulls: u64 = 0u64
+    let h_nulls: u64 = 0u64
+
+    for i in 0u64..nseg {
+        let st_i = slots[i].stats
+        stats.frames_second += st_i.frames_second
+        stats.packet_entity_messages += st_i.packet_entity_messages
+        stats.packet_entity_entries += st_i.packet_entity_entries
+        stats.collected_calls += st_i.collected_calls
+        stats.candidate_rows += st_i.candidate_rows
+        stats.string_table_creates += st_i.string_table_creates
+        stats.string_table_updates += st_i.string_table_updates
+        stats.decode_calls += st_i.decode_calls
+
+        let ticks_i = std.mem.replace(mut slots[i].ticks, [])
+        for t in ticks_i {
+            merged_ticks.push(t)
+        }
+
+        let cols = std.mem.replace(mut slots[i].cols, SparseColumnSet.empty())
+        total_rows += cols.rows
+        total_skipped += cols.skipped
+        tick_parts.push(cols.ticks)
+        steam_parts.push(cols.steamids)
+        entity_parts.push(cols.entity_ids)
+        name_value_parts.push(cols.name_codes.values)
+        name_valid_parts.push(cols.name_codes.valid)
+        name_nulls += cols.name_codes.nulls
+        x_value_parts.push(cols.xs.values)
+        x_valid_parts.push(cols.xs.valid)
+        x_nulls += cols.xs.nulls
+        y_value_parts.push(cols.ys.values)
+        y_valid_parts.push(cols.ys.valid)
+        y_nulls += cols.ys.nulls
+        z_value_parts.push(cols.zs.values)
+        z_valid_parts.push(cols.zs.valid)
+        z_nulls += cols.zs.nulls
+        h_value_parts.push(cols.healths.values)
+        h_valid_parts.push(cols.healths.valid)
+        h_nulls += cols.healths.nulls
+    }
+    stats.sparse_rows = total_rows
+    stats.skipped_rows = total_skipped
+
+    let buckets: Vec<MergeBucket> = Vec.with_capacity(8u64)
+    buckets.push(make_merge_bucket(move tick_parts, [], []))
+    buckets.push(make_merge_bucket(move steam_parts, [], []))
+    buckets.push(make_merge_bucket(move entity_parts, [], []))
+    buckets.push(make_merge_bucket(move name_value_parts, move name_valid_parts, move name_maps))
+    buckets.push(make_merge_bucket(move x_value_parts, move x_valid_parts, []))
+    buckets.push(make_merge_bucket(move y_value_parts, move y_valid_parts, []))
+    buckets.push(make_merge_bucket(move z_value_parts, move z_valid_parts, []))
+    buckets.push(make_merge_bucket(move h_value_parts, move h_valid_parts, []))
+
+    scope {
+        std.tasks.par_for_chunks_mut(mut buckets, 1u64, { idx, mut chunk =>
+            let _ = idx
+            merge_bucket(mut chunk[0])
+        })
+    }
+
+    let merged_cols = SparseColumnSet {
+        ticks: std.mem.replace(mut buckets[0].out_values, std.bytes.Bytes.new())
+        steamids: std.mem.replace(mut buckets[1].out_values, std.bytes.Bytes.new())
+        entity_ids: std.mem.replace(mut buckets[2].out_values, std.bytes.Bytes.new())
+        names: global_names
+        name_codes: ColumnBucket {
+            values: std.mem.replace(mut buckets[3].out_values, std.bytes.Bytes.new())
+            valid: std.mem.replace(mut buckets[3].out_valid, std.bytes.Bytes.new())
+            nulls: name_nulls
+        }
+        xs: ColumnBucket {
+            values: std.mem.replace(mut buckets[4].out_values, std.bytes.Bytes.new())
+            valid: std.mem.replace(mut buckets[4].out_valid, std.bytes.Bytes.new())
+            nulls: x_nulls
+        }
+        ys: ColumnBucket {
+            values: std.mem.replace(mut buckets[5].out_values, std.bytes.Bytes.new())
+            valid: std.mem.replace(mut buckets[5].out_valid, std.bytes.Bytes.new())
+            nulls: y_nulls
+        }
+        zs: ColumnBucket {
+            values: std.mem.replace(mut buckets[6].out_values, std.bytes.Bytes.new())
+            valid: std.mem.replace(mut buckets[6].out_valid, std.bytes.Bytes.new())
+            nulls: z_nulls
+        }
+        healths: ColumnBucket {
+            values: std.mem.replace(mut buckets[7].out_values, std.bytes.Bytes.new())
+            valid: std.mem.replace(mut buckets[7].out_valid, std.bytes.Bytes.new())
+            nulls: h_nulls
+        }
+        rows: total_rows
+        skipped: total_skipped
+    }
+    let stream = EntitySparseStream.from_columns(move merged_cols)
+    RestrictedResult { stream, ticks: merged_ticks, stats }
+}
+
+fn bench_zero_parts(nseg: u64, total_rows: u64, width: u64) -> Vec<std.bytes.Bytes> {
+    let parts: Vec<std.bytes.Bytes> = Vec.with_capacity(nseg)
+    let base: u64 = total_rows / nseg
+    let rem: u64 = total_rows % nseg
+    for i in 0u64..nseg {
+        let rows: u64 = base + if i < rem { 1u64 } else { 0u64 }
+        parts.push(std.bytes.Bytes.zeroed(rows * width))
+    }
+    parts
+}
+
+fn bench_identity_maps(nseg: u64, n_names: u64) -> Vec<Vec<u32>> {
+    let maps: Vec<Vec<u32>> = Vec.with_capacity(nseg)
+    for _ in 0u64..nseg {
+        let m: Vec<u32> = Vec.with_capacity(n_names)
+        for k in 0u64..n_names {
+            m.push(k.to_u32())
+        }
+        maps.push(m)
+    }
+    maps
+}
+
+pub fn bench_merge_columns(mut b: std.perf.Bencher) -> u64 {
+    let nseg: u64 = 17u64
+    let total_rows: u64 = 249023u64
+    let buckets: Vec<MergeBucket> = Vec.with_capacity(8u64)
+    buckets.push(make_merge_bucket(bench_zero_parts(nseg, total_rows, 4u64), [], []))
+    buckets.push(make_merge_bucket(bench_zero_parts(nseg, total_rows, 8u64), [], []))
+    buckets.push(make_merge_bucket(bench_zero_parts(nseg, total_rows, 4u64), [], []))
+    buckets.push(make_merge_bucket(
+        bench_zero_parts(nseg, total_rows, 4u64),
+        bench_zero_parts(nseg, total_rows, 1u64),
+        bench_identity_maps(nseg, 10u64),
+    ))
+    for _ in 0u64..4u64 {
+        buckets.push(make_merge_bucket(
+            bench_zero_parts(nseg, total_rows, 4u64),
+            bench_zero_parts(nseg, total_rows, 1u64),
+            [],
+        ))
+    }
+    let total_bytes: u64 = total_rows * 41u64
+    b.set_bytes_per_iter(total_bytes)
+    let acc: u64 = 0u64
+    while b.step() {
+        for bucket in mut buckets {
+            merge_bucket(mut bucket)
+        }
+        let sum: u64 = 0u64
+        for i in 0u64..buckets.len() {
+            sum += buckets[i].out_values.len()
+        }
+        acc = acc.wrapping_add(sum)
+    }
+    acc
+}

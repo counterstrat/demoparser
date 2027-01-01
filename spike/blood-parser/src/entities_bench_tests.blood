@@ -1,0 +1,160 @@
+namespace blood_parser
+
+fn bench_read_file(candidates: Vec<str>, what: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio } {
+    for p in candidates {
+        let exists = try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
+        if exists {
+            return std.sys.Fs.read(p) ?? []
+        }
+    }
+    std.sys.Stdio.eprintln("bench_entities: missing $what")
+    []
+}
+
+test "entities benchmark: restricted parse and decode kernel" {
+    provide { std.sys.Host } {
+        let enabled = std.sys.Env.var("SPIKE_ENTITIES_BENCH") is .Some(_)
+        if !enabled {
+            return
+        }
+        let demo = bench_read_file(
+            ["../../src/parser/test_demo.dem", "src/parser/test_demo.dem", "../src/parser/test_demo.dem"],
+            "src/parser/test_demo.dem",
+        )
+        let huf = bench_read_file(
+            ["../../src/parser/src/second_pass/huf.b", "src/parser/src/second_pass/huf.b", "../src/parser/src/second_pass/huf.b"],
+            "src/parser/src/second_pass/huf.b",
+        )
+        if demo.len() == 0u64 || huf.len() == 0u64 {
+            assert false
+                return
+        }
+        let warm = try { parse_restricted_demo(demo.view_of(), huf.view_of())? } catch { e => {
+            std.sys.Stdio.eprintln("bench_entities: warmup parse failed: $e")
+            assert false
+                return
+        } }
+        std.sys.Stdio.eprintln("bench_entities: test_demo bytes=${demo.len()} huf bytes=${huf.len()} rows=${warm.stats.sparse_rows} ticks=${warm.ticks.len()} baseline=${warm.stats.baselines_count}")
+        let result_rows: u64 = warm.stats.sparse_rows.black_box()
+        let _ = result_rows
+        let warm_ticks = warm.ticks
+        let warm_batch = try { warm.stream.into_batch()? } catch { e => {
+            std.sys.Stdio.eprintln("bench_entities: warmup into_batch failed: $e")
+            assert false
+            return
+        } }
+        let warm_dense = try { ent_rehydrate_dense(warm_batch, warm_ticks)? } catch { e => {
+            std.sys.Stdio.eprintln("bench_entities: warmup rehydrate failed: $e")
+            assert false
+            return
+        } }
+        assert warm_dense.len() == 579700u64
+        let times: Vec<u64> = Vec.with_capacity(5u64)
+        let batch_times: Vec<u64> = Vec.with_capacity(5u64)
+        let rehydrate_times: Vec<u64> = Vec.with_capacity(5u64)
+        let total_times: Vec<u64> = Vec.with_capacity(5u64)
+        for i in 0u64..5u64 {
+            let a0: u64 = std.perf.heap_allocs()
+            let c0: u64 = std.perf.buffer_copies()
+            let t0: u64 = std.perf.now_ns()
+            let out = try { parse_restricted_demo(demo.view_of(), huf.view_of())? } catch { e => {
+                std.sys.Stdio.eprintln("bench_entities: parse failed on run $i: $e")
+                assert false
+                return
+            } }
+            let t1: u64 = std.perf.now_ns()
+            let dt: u64 = t1 - t0
+            let a1: u64 = std.perf.heap_allocs()
+            let c1: u64 = std.perf.buffer_copies()
+            let dec_calls: u64 = out.stats.decode_calls
+            let rows = out.stats.sparse_rows.black_box()
+            let ticks = out.ticks
+            let batch = try { out.stream.into_batch()? } catch { e => {
+                std.sys.Stdio.eprintln("bench_entities: into_batch failed on run $i: $e")
+                assert false
+                return
+            } }
+            let t2: u64 = std.perf.now_ns()
+            let dense = try { ent_rehydrate_dense(batch, ticks)? } catch { e => {
+                std.sys.Stdio.eprintln("bench_entities: rehydrate failed on run $i: $e")
+                assert false
+                return
+            } }
+            let t3: u64 = std.perf.now_ns()
+            assert dense.len() == 579700u64
+            let dense_last = dense[dense.len() - 1u64].steamid.black_box()
+            let _ = dense_last
+            let batch_dt: u64 = t2 - t1
+            let rehyd_dt: u64 = t3 - t2
+            let total_dt: u64 = t3 - t0
+            times.push(dt)
+            batch_times.push(batch_dt)
+            rehydrate_times.push(rehyd_dt)
+            total_times.push(total_dt)
+            let _ = rows
+            std.sys.Stdio.eprintln("bench_entities: run=$i parse_ns=$dt batch_ns=$batch_dt rehydrate_ns=$rehyd_dt total_ns=$total_dt allocs=$a1-$a0 copies=$c1-$c0 decode_calls=$dec_calls sparse_rows=$rows dense_rows=579700")
+        }
+        times.sort()
+        batch_times.sort()
+        rehydrate_times.sort()
+        total_times.sort()
+        std.sys.Stdio.eprintln("bench_entities: median_parse_ns=${times[2u64]} median_batch_ns=${batch_times[2u64]} median_rehydrate_ns=${rehydrate_times[2u64]} median_total_ns=${total_times[2u64]}")
+        let nodes: Vec<FieldNode> = []
+        nodes.push(FieldNode { kind: KIND_VALUE, decoder: DecoderKind.Unsigned, qf_idx: 0u32, inner: 0u32, ser_idx: -1i32, var_name: "x" })
+        let first_fields: Vec<u32> = []
+        first_fields.push(0u32)
+        let defs: Vec<SerDef> = []
+        defs.push(SerDef { name: "Test", fields: first_fields })
+        let sers = Serializers { defs, nodes, qf: [], by_name: Map.new<str, i32>() }
+        let entry_path: [i32; 7] = [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32]
+        let entries: Vec<NeededEntry> = []
+        entries.push(NeededEntry { path: entry_path, last: 0u8, slot: SLOT_CELL_X })
+        let needed = NeededClass {
+            has_needed: true
+            bound: PathBound { path: entry_path, len: 1u8 }
+            entries
+        }
+        let paths: Vec<FieldPath> = Vec.with_capacity(64u64)
+        let empty_fp = FieldPath { path: [-1i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], last: 0u8 }
+        for _ in 0u64..64u64 {
+            paths.push(empty_fp)
+        }
+        let data: [u8; 2] = [0x2au8, 0x00u8]
+        let template = Bitreader.new(data)
+        let ent = empty_entity()
+        let r0 = template
+        let warm_out = try { decode_fields_budgeted(mut r0, mut ent, sers, 0i32, needed, mut paths, huf.view_of(), false)? } catch { e => {
+            std.sys.Stdio.eprintln("bench_entities: synthetic warmup failed: $e")
+            assert false
+                return
+        } }
+        if warm_out.n_decoded != 1u32 {
+            std.sys.Stdio.eprintln("bench_entities: synthetic warmup unexpected")
+            assert false
+                return
+        }
+        let sha0: u64 = std.perf.heap_allocs()
+        let sc0: u64 = std.perf.buffer_copies()
+        let st0: u64 = std.perf.now_ns()
+        let iters: u64 = 200000u64
+        let acc: u64 = 0u64
+        for _ in 0u64..iters {
+            let r = template
+            let out = try { decode_fields_budgeted(mut r, mut ent, sers, 0i32, needed, mut paths, huf.view_of(), false)? } catch { e => {
+                std.sys.Stdio.eprintln("bench_entities: synthetic decode failed: $e")
+                assert false
+                return
+            } }
+            acc += out.n_decoded.to_u64()
+        }
+        let sdt: u64 = std.perf.now_ns() - st0
+        let sha1: u64 = std.perf.heap_allocs()
+        let sc1: u64 = std.perf.buffer_copies()
+        let acc_bb = acc.black_box()
+        let _ = acc_bb
+        let val = ent.props[SLOT_CELL_X.to_u64()].u64v.black_box()
+        let _ = val
+        std.sys.Stdio.eprintln("bench_entities: synthetic_decode iters=$iters total_ns=$sdt ns_per_call=${sdt / iters} allocs=${sha1 - sha0} copies=${sc1 - sc0}")
+        assert true
+    }
+}

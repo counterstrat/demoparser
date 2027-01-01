@@ -1,0 +1,366 @@
+namespace blood_parser
+
+extern service ArrowStreamIndirect {
+    @indirect
+    fn get_schema(fp: u64, stream: std.ffi.Ptr<ArrowArrayStream>, out: std.ffi.Ptr<ArrowSchema>) -> i32;
+    @indirect
+    fn get_next(fp: u64, stream: std.ffi.Ptr<ArrowArrayStream>, out: std.ffi.Ptr<ArrowArray>) -> i32;
+    @indirect
+    fn get_last_error(fp: u64, stream: std.ffi.Ptr<ArrowArrayStream>) -> std.ffi.Ptr<u8>;
+    @indirect
+    fn stream_release(fp: u64, stream: std.ffi.Ptr<ArrowArrayStream>) -> ();
+    @indirect
+    fn schema_release(fp: u64, schema: std.ffi.Ptr<ArrowSchema>) -> ();
+    @indirect
+    fn array_release(fp: u64, array: std.ffi.Ptr<ArrowArray>) -> ();
+}
+
+test "exports: embedded huf matches huf.b" {
+    provide { std.sys.Host, HufCacheSlot } {
+        let want = ent_read_huf()?
+        let got = embedded_huf()?
+        let cached = embedded_huf()?
+        assert got.len() == want.len()
+        assert std.slice.eq(want.view_of(), got.view_of())
+        assert std.slice.eq(got.view_of(), cached.view_of())
+    }
+}
+
+test "exports: ipc bytes match the file-huf canonical encode on test_demo" {
+    provide { std.sys.Host, HufCacheSlot } {
+        let demo = ent_read_demo()?
+        let huf = ent_read_huf()?
+        let res = parse_restricted_demo(demo.view_of(), huf.view_of())?
+        let want = encode_batch_ipc(res.stream.into_batch()?, ipc_options(arrow.IpcCompression.None))?
+        let got = parse_ipc(demo.view_of())?
+        assert got.len() == 9090912u64
+        assert std.slice.eq(got.view_of(), want.view_of())
+    }
+}
+
+test "exports: C data schema and array holds cover the sparse batch layout" {
+    let s = EntitySparseStream.new()
+    s.emit_row(7u32, 9007199254740993u64, 42i32, .Some("p"), .Some(1.5f32), .None, .Some(-0.25f32), .Some(100i32))
+    s.emit_row(7u32, 0u64, 43i32, .None, .None, .Some(2.0f32), .Some(3.0f32), .None)
+    let batch = s.into_batch()?
+    let schema = batch.schema().to_owned()
+    provide { SliceProbe, ExportedSymbols, std.Unsafe } {
+        let sh = build_schema_hold(schema)?
+        let g = sh.mem.view_of()
+        assert std.bytes.load_u64_le(g, 0u64) == std.ffi.cstr_static("+s").as_ptr()
+        assert std.bytes.load_u64_le(g, 32u64) == 8u64
+        assert std.bytes.load_u64_le(g, 56u64) != 0u64
+        let tick_node = SCHEMA_BYTES * 1u64
+        assert std.bytes.load_u64_le(g, tick_node) == std.ffi.cstr_static("I").as_ptr()
+        assert std.bytes.load_u64_le(g, tick_node + 24u64) == 0u64
+        assert std.bytes.load_u64_le(g, tick_node + 48u64) == 0u64
+        let name_node = SCHEMA_BYTES * 4u64
+        assert std.bytes.load_u64_le(g, name_node) == std.ffi.cstr_static("I").as_ptr()
+        assert std.bytes.load_u64_le(g, name_node + 24u64) == 2u64
+        let dict_node = SCHEMA_BYTES * 9u64
+        assert std.bytes.load_u64_le(g, name_node + 48u64) == slice_addr(sh.mem.view_of()) + dict_node
+        assert std.bytes.load_u64_le(g, dict_node) == std.ffi.cstr_static("u").as_ptr()
+        let ah = build_array_hold(move batch)?
+        let a = ah.mem.view_of()
+        assert std.bytes.load_u64_le(a, 0u64) == 2u64
+        assert std.bytes.load_u64_le(a, 32u64) == 8u64
+        assert std.bytes.load_u64_le(a, 24u64) == 1u64
+        assert std.bytes.load_u64_le(a, 64u64) != 0u64
+        let buffers_off = 10u64 * ARRAY_BYTES
+        let children_off = buffers_off + 41u64 * 8u64
+        assert std.bytes.load_u64_le(a, 40u64) == slice_addr(ah.mem.view_of()) + buffers_off
+        assert std.bytes.load_u64_le(a, 48u64) == slice_addr(ah.mem.view_of()) + children_off
+        assert std.bytes.load_u64_le(a, buffers_off) == 0u64
+        let name_node = ARRAY_BYTES * 4u64
+        assert std.bytes.load_u64_le(a, children_off + 3u64 * 8u64) == slice_addr(ah.mem.view_of()) + name_node
+        assert std.bytes.load_u64_le(a, name_node + 56u64) != 0u64
+        let health_node = ARRAY_BYTES * 8u64
+        assert std.bytes.load_u64_le(a, health_node + 8u64) == 1u64
+        assert std.bytes.load_u64_le(a, health_node + 16u64) == 0u64
+    }
+}
+
+test "exports: parse exports reject bad magic and malformed or truncated demos" {
+    let bad_magic: [u8; 16] = [0u8; 16]
+    let truncated: [u8; 8] = [80u8, 66u8, 68u8, 69u8, 77u8, 83u8, 50u8, 0u8]
+    let malformed_frame: [u8; 19] = [
+        80u8, 66u8, 68u8, 69u8, 77u8, 83u8, 50u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        19u8, 0u8, 0u8,
+    ]
+    let out_buf: [u8; 0] = []
+    let out_len: u64 = 777u64
+    assert blood_ffi_parse_restricted(bad_magic, mut out_buf, mut out_len) == FFI_ERR_PARSE
+    assert out_len == 777u64
+    let out_len2: u64 = 0u64
+    assert blood_ffi_parse_restricted(truncated, mut out_buf, mut out_len2) == FFI_ERR_PARSE
+    let out_len3: u64 = 0u64
+    assert blood_ffi_parse_restricted(malformed_frame, mut out_buf, mut out_len3) == FFI_ERR_PARSE
+    provide { SliceProbe } {
+        provide { std.Unsafe } {
+            let stream_mem = std.bytes.Bytes.zeroed(STREAM_BYTES)
+            let stream_ptr = std.ffi.Ptr<ArrowArrayStream>.from_raw(slice_addr(stream_mem.view_of()))
+            assert blood_ffi_parse_stream(bad_magic, stream_ptr) == FFI_ERR_PARSE
+            assert std.bytes.load_u64_le(stream_mem.view_of(), STREAM_PRIVATE_OFF) == 0u64
+            assert blood_ffi_parse_stream(truncated, stream_ptr) == FFI_ERR_PARSE
+            assert blood_ffi_parse_stream(malformed_frame, stream_ptr) == FFI_ERR_PARSE
+        }
+    }
+}
+
+test "exports: ipc export grow-retry edges" {
+    provide { std.sys.Host, HufCacheSlot } {
+        let demo = ent_read_demo()?
+        let zero_buf: [u8; 0] = []
+        let need: u64 = 0u64
+        let rc0 = blood_ffi_parse_restricted(demo.view_of(), mut zero_buf, mut need)
+        assert rc0 == FFI_ERR_TOO_SMALL
+        assert need > 0u64
+        let exact = std.bytes.Bytes.zeroed(need)
+        let out_len: u64 = 0u64
+        let rc1 = blood_ffi_parse_restricted(demo.view_of(), mut exact.slice_mut(0u64, need), mut out_len)
+        assert rc1 == FFI_OK
+        assert out_len == need
+        let out = exact.view_of()
+        assert out[0u64] == 255u8 && out[1u64] == 255u8 && out[2u64] == 255u8 && out[3u64] == 255u8
+        let short_len: u64 = need - 1u64
+        let short = std.bytes.Bytes.zeroed(short_len)
+        let short_out_len: u64 = 0u64
+        let rc2 = blood_ffi_parse_restricted(demo.view_of(), mut short.slice_mut(0u64, short_len), mut short_out_len)
+        assert rc2 == FFI_ERR_TOO_SMALL
+        assert short_out_len == need
+    }
+}
+
+test "exports: stream callback lifecycle emits schema, batch, end-of-stream, and releases" {
+    let s = EntitySparseStream.new()
+    s.emit_row(1u32, 1u64, 5i32, .Some("a"), .Some(1.0f32), .None, .None, .Some(100i32))
+    s.emit_row(2u32, 1u64, 5i32, .Some("b"), .None, .Some(2.0f32), .None, .None)
+    let batch = s.into_batch()?
+    let schema = batch.schema().to_owned()
+    provide { SliceProbe, ExportedSymbols } {
+        provide { std.Unsafe } {
+            let state = StreamHold { schema: move schema, batch: .Some(move batch) }
+            let handle = std.hot.box_new(move state)
+            let stream_mem = std.bytes.Bytes.zeroed(STREAM_BYTES)
+            let stream_addr = slice_addr(stream_mem.view_of())
+            put_u64(mut stream_mem, STREAM_PRIVATE_OFF, handle)
+            let stream_ptr = std.ffi.Ptr<ArrowArrayStream>.from_raw(stream_addr)
+            let schema_mem = std.bytes.Bytes.zeroed(SCHEMA_BYTES)
+            let schema_ptr = std.ffi.Ptr<ArrowSchema>.from_raw(slice_addr(schema_mem.view_of()))
+            assert stream_get_schema(stream_ptr, schema_ptr) == FFI_OK
+            assert std.bytes.load_u64_le(schema_mem.view_of(), SCHEMA_N_CHILDREN_OFF) == 8u64
+            assert std.bytes.load_u64_le(schema_mem.view_of(), SCHEMA_RELEASE_OFF) != 0u64
+            schema_release(schema_ptr)
+            assert std.bytes.load_u64_le(schema_mem.view_of(), SCHEMA_RELEASE_OFF) == 0u64
+            schema_release(schema_ptr)
+            let array_mem = std.bytes.Bytes.zeroed(ARRAY_BYTES)
+            let array_addr = slice_addr(array_mem.view_of())
+            let array_ptr = std.ffi.Ptr<ArrowArray>.from_raw(array_addr)
+            assert stream_get_next(stream_ptr, array_ptr) == FFI_OK
+            assert std.bytes.load_u64_le(array_mem.view_of(), ARRAY_LENGTH_OFF) == 2u64
+            assert std.bytes.load_u64_le(array_mem.view_of(), ARRAY_N_CHILDREN_OFF) == 8u64
+            assert std.bytes.load_u64_le(array_mem.view_of(), ARRAY_RELEASE_OFF) != 0u64
+            let eos_mem = std.bytes.Bytes.zeroed(ARRAY_BYTES)
+            let eos_ptr = std.ffi.Ptr<ArrowArray>.from_raw(slice_addr(eos_mem.view_of()))
+            assert stream_get_next(stream_ptr, eos_ptr) == FFI_OK
+            assert std.bytes.load_u64_le(eos_mem.view_of(), ARRAY_RELEASE_OFF) == 0u64
+            array_release(array_ptr)
+            assert std.bytes.load_u64_le(array_mem.view_of(), ARRAY_RELEASE_OFF) == 0u64
+            assert std.bytes.load_u64_le(array_mem.view_of(), ARRAY_PRIVATE_OFF) == 0u64
+            array_release(array_ptr)
+            stream_release(stream_ptr)
+            assert std.bytes.load_u64_le(stream_mem.view_of(), STREAM_RELEASE_OFF) == 0u64
+            assert std.bytes.load_u64_le(stream_mem.view_of(), STREAM_PRIVATE_OFF) == 0u64
+            stream_release(stream_ptr)
+        }
+    }
+}
+
+test "exports: shim callback addresses are distinct and parse_stream drives them indirectly" {
+    provide { std.sys.Host, ExportedSymbols } {
+        let addrs: [u64; 8] = [
+            ExportedSymbols.stream_get_schema(),
+            ExportedSymbols.stream_get_next(),
+            ExportedSymbols.stream_last_error(),
+            ExportedSymbols.stream_release(),
+            ExportedSymbols.schema_release(),
+            ExportedSymbols.schema_release_child(),
+            ExportedSymbols.array_release(),
+            ExportedSymbols.array_release_child(),
+        ]
+        for i in 0u64..8u64 {
+            assert addrs[i] != 0u64
+            for j in i + 1u64..8u64 {
+                assert addrs[i] != addrs[j]
+            }
+        }
+        let demo = ent_read_demo()?
+        provide { SliceProbe, ArrowStreamIndirect, std.Unsafe } {
+            let stream_mem = std.bytes.Bytes.zeroed(STREAM_BYTES)
+            let stream_addr = slice_addr(stream_mem.view_of())
+            let stream_ptr = std.ffi.Ptr<ArrowArrayStream>.from_raw(stream_addr)
+            assert blood_ffi_parse_stream(demo.view_of(), stream_ptr) == FFI_OK
+            let get_schema_fp = std.bytes.load_u64_le(stream_mem.view_of(), 0u64)
+            let get_next_fp = std.bytes.load_u64_le(stream_mem.view_of(), 8u64)
+            let get_last_error_fp = std.bytes.load_u64_le(stream_mem.view_of(), 16u64)
+            let stream_release_fp = std.bytes.load_u64_le(stream_mem.view_of(), 24u64)
+            assert get_schema_fp == addrs[0]
+            assert get_next_fp == addrs[1]
+            assert get_last_error_fp == addrs[2]
+            assert stream_release_fp == addrs[3]
+            let schema_mem = std.bytes.Bytes.zeroed(SCHEMA_BYTES)
+            let schema_ptr = std.ffi.Ptr<ArrowSchema>.from_raw(slice_addr(schema_mem.view_of()))
+            assert ArrowStreamIndirect.get_schema(get_schema_fp, stream_ptr, schema_ptr) == FFI_OK
+            assert std.bytes.load_u64_le(schema_mem.view_of(), SCHEMA_N_CHILDREN_OFF) == 8u64
+            let schema_release_fp = std.bytes.load_u64_le(schema_mem.view_of(), SCHEMA_RELEASE_OFF)
+            assert schema_release_fp == addrs[4]
+            ArrowStreamIndirect.schema_release(schema_release_fp, schema_ptr)
+            assert std.bytes.load_u64_le(schema_mem.view_of(), SCHEMA_RELEASE_OFF) == 0u64
+            assert std.bytes.load_u64_le(schema_mem.view_of(), SCHEMA_PRIVATE_OFF) == 0u64
+            let array_mem = std.bytes.Bytes.zeroed(ARRAY_BYTES)
+            let array_ptr = std.ffi.Ptr<ArrowArray>.from_raw(slice_addr(array_mem.view_of()))
+            assert ArrowStreamIndirect.get_next(get_next_fp, stream_ptr, array_ptr) == FFI_OK
+            assert std.bytes.load_u64_le(array_mem.view_of(), ARRAY_LENGTH_OFF) == 249023u64
+            assert std.bytes.load_u64_le(array_mem.view_of(), ARRAY_N_CHILDREN_OFF) == 8u64
+            let array_release_fp = std.bytes.load_u64_le(array_mem.view_of(), ARRAY_RELEASE_OFF)
+            assert array_release_fp == addrs[6]
+            ArrowStreamIndirect.array_release(array_release_fp, array_ptr)
+            assert std.bytes.load_u64_le(array_mem.view_of(), ARRAY_RELEASE_OFF) == 0u64
+            assert std.bytes.load_u64_le(array_mem.view_of(), ARRAY_PRIVATE_OFF) == 0u64
+            let eos_mem = std.bytes.Bytes.zeroed(ARRAY_BYTES)
+            let eos_ptr = std.ffi.Ptr<ArrowArray>.from_raw(slice_addr(eos_mem.view_of()))
+            assert ArrowStreamIndirect.get_next(get_next_fp, stream_ptr, eos_ptr) == FFI_OK
+            assert std.bytes.load_u64_le(eos_mem.view_of(), ARRAY_RELEASE_OFF) == 0u64
+            ArrowStreamIndirect.stream_release(stream_release_fp, stream_ptr)
+            assert std.bytes.load_u64_le(stream_mem.view_of(), STREAM_RELEASE_OFF) == 0u64
+            assert std.bytes.load_u64_le(stream_mem.view_of(), STREAM_PRIVATE_OFF) == 0u64
+        }
+    }
+}
+
+test "exports: failed get_schema restores stream state for get_next" {
+    let s = EntitySparseStream.new()
+    s.emit_row(3u32, 2u64, 6i32, .Some("x"), .Some(1.0f32), .Some(2.0f32), .Some(3.0f32), .Some(50i32))
+    let batch = s.into_batch()?
+    let bad_schema = arrow.Schema.new([
+        arrow.Field.new("bad", arrow.DataType.FixedSizeBinary { byte_width: 4i32 }, true),
+    ])
+    provide { SliceProbe, ExportedSymbols } {
+        provide { std.Unsafe } {
+            let state = StreamHold { schema: move bad_schema, batch: .Some(move batch) }
+            let handle = std.hot.box_new(move state)
+            let stream_mem = std.bytes.Bytes.zeroed(STREAM_BYTES)
+            let stream_ptr = std.ffi.Ptr<ArrowArrayStream>.from_raw(slice_addr(stream_mem.view_of()))
+            put_u64(mut stream_mem, STREAM_PRIVATE_OFF, handle)
+            let schema_mem = std.bytes.Bytes.zeroed(SCHEMA_BYTES)
+            let schema_ptr = std.ffi.Ptr<ArrowSchema>.from_raw(slice_addr(schema_mem.view_of()))
+            assert stream_get_schema(stream_ptr, schema_ptr) == FFI_ERR_UNSUPPORTED
+            assert std.bytes.load_u64_le(schema_mem.view_of(), SCHEMA_RELEASE_OFF) == 0u64
+            let array_mem = std.bytes.Bytes.zeroed(ARRAY_BYTES)
+            let array_ptr = std.ffi.Ptr<ArrowArray>.from_raw(slice_addr(array_mem.view_of()))
+            assert stream_get_next(stream_ptr, array_ptr) == FFI_OK
+            assert std.bytes.load_u64_le(array_mem.view_of(), ARRAY_LENGTH_OFF) == 1u64
+            array_release(array_ptr)
+            stream_release(stream_ptr)
+        }
+    }
+}
+
+test "exports: dense frame batch maps flags to nullable columns and round-trips IPC" {
+    let s = EntitySparseStream.new()
+    s.emit_row(1u32, 10u64, 3i32, .Some("a"), .Some(1.5f32), .None, .Some(-2.0f32), .Some(100i32))
+    s.emit_row(2u32, 10u64, 3i32, .None, .None, .Some(2.0f32), .None, .None)
+    let ticks: Vec<u32> = [1u32, 2u32]
+    let frame = DenseFrame.from_sparse(s.into_batch()?, ticks)?
+    let batch = frame.to_batch()?
+    assert batch.num_rows() == 2u64 && batch.num_columns() == 8u64
+    let tick_col = dense_prim_col(batch, 0u64)?
+    assert tick_col.is_valid(0u64) && tick_col.is_valid(1u64)
+    assert tick_col.u32_at(0u64) == 1u32 && tick_col.u32_at(1u64) == 2u32
+    let steam_col = dense_prim_col(batch, 1u64)?
+    assert steam_col.is_valid(0u64) && steam_col.is_valid(1u64)
+    assert steam_col.u64_at(0u64) == 10u64 && steam_col.u64_at(1u64) == 10u64
+    let entity_col = dense_prim_col(batch, 2u64)?
+    assert entity_col.is_valid(0u64) && entity_col.is_valid(1u64)
+    assert entity_col.i32_at(0u64) == 3i32 && entity_col.i32_at(1u64) == 3i32
+    let name_col = dense_dict_col(batch, 3u64)?
+    assert name_col.is_valid(0u64) && !name_col.is_valid(1u64)
+    assert name_col.key_index(0u64) == 0u64
+    let name_vals = name_col.values()
+    if name_vals is .Binary(bv) {
+        assert bv.len() == 1u64
+        assert bv.get_str(0u64)? is .Some(nm) && nm == "a"
+    } else {
+        assert false
+    }
+    let x_col = dense_prim_col(batch, 4u64)?
+    assert x_col.is_valid(0u64) && !x_col.is_valid(1u64)
+    assert x_col.f32_at(0u64).to_bits() == 1.5f32.to_bits()
+    let y_col = dense_prim_col(batch, 5u64)?
+    assert !y_col.is_valid(0u64) && y_col.is_valid(1u64)
+    assert y_col.f32_at(1u64).to_bits() == 2.0f32.to_bits()
+    let z_col = dense_prim_col(batch, 6u64)?
+    assert z_col.is_valid(0u64) && !z_col.is_valid(1u64)
+    assert z_col.f32_at(0u64).to_bits() == (-2.0f32).to_bits()
+    let h_col = dense_prim_col(batch, 7u64)?
+    assert h_col.is_valid(0u64) && !h_col.is_valid(1u64)
+    assert h_col.i32_at(0u64) == 100i32
+    let wire = encode_batch_ipc(batch, ipc_options(arrow.IpcCompression.None))?
+    let (got_schema, batches) = arrow.read_stream(wire.view_of())?
+    assert got_schema.fields.len() == 8u64
+    assert batches.len() == 1u64
+    for b in move batches {
+        assert b.num_rows() == 2u64
+        let got_x = dense_prim_col(b, 4u64)?
+        assert got_x.is_valid(0u64) && !got_x.is_valid(1u64)
+        let got_y = dense_prim_col(b, 5u64)?
+        assert !got_y.is_valid(0u64) && got_y.is_valid(1u64)
+        let got_name = dense_dict_col(b, 3u64)?
+        assert got_name.is_valid(0u64) && !got_name.is_valid(1u64)
+    }
+}
+
+test "exports: dense export rejects bad input and grows on small buffers" {
+    let bad_magic: [u8; 16] = [0u8; 16]
+    let truncated: [u8; 8] = [80u8, 66u8, 68u8, 69u8, 77u8, 83u8, 50u8, 0u8]
+    let malformed_frame: [u8; 19] = [
+        80u8, 66u8, 68u8, 69u8, 77u8, 83u8, 50u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        19u8, 0u8, 0u8,
+    ]
+    let empty_buf: [u8; 0] = []
+    let bad_len: u64 = 123u64
+    assert blood_ffi_parse_dense_ipc(bad_magic, mut empty_buf, mut bad_len) == FFI_ERR_PARSE
+    assert bad_len == 123u64
+    let bad_len2: u64 = 0u64
+    assert blood_ffi_parse_dense_ipc(truncated, mut empty_buf, mut bad_len2) == FFI_ERR_PARSE
+    let bad_len3: u64 = 0u64
+    assert blood_ffi_parse_dense_ipc(malformed_frame, mut empty_buf, mut bad_len3) == FFI_ERR_PARSE
+    provide { std.sys.Host, HufCacheSlot } {
+        let demo = ent_read_demo()?
+        let zero_buf: [u8; 0] = []
+        let need: u64 = 0u64
+        let rc0 = blood_ffi_parse_dense_ipc(demo.view_of(), mut zero_buf, mut need)
+        assert rc0 == FFI_ERR_TOO_SMALL
+        assert need > 0u64
+        let exact = std.bytes.Bytes.zeroed(need)
+        let out_len: u64 = 0u64
+        let rc1 = blood_ffi_parse_dense_ipc(demo.view_of(), mut exact.slice_mut(0u64, need), mut out_len)
+        assert rc1 == FFI_OK
+        assert out_len == need
+        let (schema, batches) = arrow.read_stream(exact.view_of())?
+        assert schema.fields.len() == 8u64
+        assert batches.len() == 1u64
+        for b in move batches {
+            assert b.num_rows() == 579700u64
+            assert dense_names(b)?.len() == 10u64
+        }
+        let short_len: u64 = need - 1u64
+        let short = std.bytes.Bytes.zeroed(short_len)
+        let short_out: u64 = 0u64
+        let rc2 = blood_ffi_parse_dense_ipc(demo.view_of(), mut short.slice_mut(0u64, short_len), mut short_out)
+        assert rc2 == FFI_ERR_TOO_SMALL
+        assert short_out == need
+    }
+}

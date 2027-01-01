@@ -1,0 +1,10 @@
+Package {
+    name: "blood_parser"
+    version: "0.1.0"
+    toolchain: "0.0.29"
+    deps: [Dep { name: "snappy", source: .Blood }, Dep { name: "proto", source: .Blood }, Dep { name: "arrow", source: .Blood }]
+    ffi: Ffi {
+        symbols: ["blood_ffi_*", "blood_huf_cache_*", "memset", "@indirect"]
+        common: Link { c_sources: ["src/huf_cache.c", "src/ffi_cb_shim.c"] }
+    }
+}

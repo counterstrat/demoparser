@@ -1,0 +1,19 @@
+# Generated native and WASM library/binary outputs
+*.so
+*.so.*
+*.dylib
+*.dll
+*.a
+*.wasm
+*.exe
+*.o
+*.obj
+*.pdb
+*.lib
+*.exp
+
+# Python local artifacts
+__pycache__/
+*.pyc
+.venv/
+venv/

@@ -1,0 +1,330 @@
+namespace blood_parser
+
+pub const TK_OTHER: u8 = 0u8
+pub const TK_INSTANCEBASELINE: u8 = 1u8
+pub const TK_USERINFO: u8 = 2u8
+
+@derive(Copy)
+pub struct TableMetaEntry {
+    pub kind: u8
+    pub user_data_fixed: bool
+    pub user_data_size: i32
+    pub flags: i32
+    pub var_bit_counts: bool
+}
+
+pub struct BaselineStore {
+    priv map: Map<u32, Vec<u8>>
+}
+
+pub fn BaselineStore.new() -> BaselineStore {
+    BaselineStore { map: Map.new<u32, Vec<u8>>() }
+}
+
+pub fn BaselineStore.set(mut store: BaselineStore, key: u32, move value: Vec<u8>) {
+    store.map.insert(key, move value)
+}
+
+pub fn BaselineStore.get_cloned(store: BaselineStore, key: u32) -> Option<Vec<u8>> {
+    match store.map.lookup(key) {
+        .Some(v) => .Some(v)
+        .None => .None
+    }
+}
+
+pub fn BaselineStore.len(store: BaselineStore) -> u64 {
+    store.map.len()
+}
+
+pub fn table_kind(name: str) -> u8 {
+    if name == "instancebaseline" {
+        TK_INSTANCEBASELINE
+    } else if name == "userinfo" {
+        TK_USERINFO
+    } else {
+        TK_OTHER
+    }
+}
+
+fn parse_ascii_u32(bytes: [u8]) -> Option<u32> {
+    if bytes.len() == 0u64 {
+        return .None
+    }
+    let acc: u64 = 0u64
+    for i in 0u64..bytes.len() {
+        let b: u8 = bytes[i]
+        if b < '0' || b > '9' {
+            return .None
+        }
+        acc = acc * 10u64 + (b - '0').to_u64()
+        if acc > 0xffff_ffffu64 {
+            return .None
+        }
+    }
+    .Some(acc.to_u32())
+}
+
+fn read_string_bytes(mut r: Bitreader) -> Vec<u8> {
+    let out: Vec<u8> = []
+    loop {
+        let c: u8 = r.read_nbits(8u32).to_u8()
+        if c == 0u8 {
+            break
+        }
+        out.push(c)
+    }
+    out
+}
+
+pub fn parse_string_table_entries(
+    data: [u8],
+    n_updates: i32,
+    meta: TableMetaEntry,
+    mut baselines: BaselineStore
+) fails { DemoParserError } {
+    if n_updates <= 0i32 {
+        return
+    }
+    let r = Bitreader.new(data)
+    let keys: Vec<Vec<u8>> = []
+    for _ in 0u64..n_updates.to_u64() {
+        let key: Vec<u8> = []
+        if !r.read_boolean() {
+            let _ = r.read_varint()
+        }
+        if r.read_boolean() {
+            let history: bool = r.read_boolean()
+            if !history {
+                let tail = read_string_bytes(mut r)
+                key.push_bytes(tail.view_of())
+            } else {
+                let position: u64 = r.read_nbits(5u32).to_u64()
+                let length: u64 = r.read_nbits(5u32).to_u64()
+                if position >= keys.len() {
+                    let tail = read_string_bytes(mut r)
+                    key.push_bytes(tail.view_of())
+                } else {
+                    let s = keys[position]
+                    let sv: [u8] = s.view_of()
+                    let prefix_len: u64 = if length > sv.len() { sv.len() } else { length }
+                    if prefix_len > 0u64 {
+                        key.push_bytes(sv[0u64..prefix_len])
+                    }
+                    let tail = read_string_bytes(mut r)
+                    key.push_bytes(tail.view_of())
+                }
+            }
+            if keys.len() >= 32u64 {
+                keys.drop_front(1u64)
+            }
+            keys.push(key.clone())
+            if r.read_boolean() {
+                let bits: u32 = 0u32
+                let compressed: bool = false
+                if meta.user_data_fixed {
+                    bits = meta.user_data_size.to_u32()
+                } else {
+                    if (meta.flags & 1i32) != 0i32 {
+                        compressed = r.read_boolean()
+                    }
+                    if meta.var_bit_counts {
+                        bits = r.read_u_bit_var().wrapping_mul(8u32)
+                    } else {
+                        bits = r.read_nbits(17u32).wrapping_mul(8u32)
+                    }
+                }
+                let nbytes: u64 = (bits / 8u32).to_u64()
+                let raw: Vec<u8> = r.read_n_bytes(nbytes)?
+                let value: Vec<u8> = if compressed {
+                    try { snappy.decompress(raw.view_of(), snappy.DEFAULT_MAX_OUT)? } catch { _e => fail DemoParserError.MalformedMessage }
+                } else {
+                    raw
+                }
+                if meta.kind == TK_INSTANCEBASELINE {
+                    if parse_ascii_u32(key.view_of()) is .Some(cls_id) {
+                        baselines.set(cls_id, move value)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@derive(Copy)
+pub struct DataRange {
+    pub start: u64
+    pub len: u64
+}
+
+@derive(Copy)
+pub struct WireField {
+    pub field: u32
+    pub wire: u32
+    pub varint: u64
+    pub start: u64
+    pub len: u64
+}
+
+fn wire_read_varint(bytes: [u8], mut pos: u64) -> u64 fails { DemoParserError } {
+    loop (result: u64 = 0u64, i: u64 = 0u64) {
+        if i >= 10u64 || pos >= bytes.len() {
+            fail DemoParserError.MalformedMessage
+        }
+        let b: u64 = bytes[pos].to_u64()
+        pos += 1u64
+        let next: u64 = result | ((b & 0x7fu64) << (7u64 * i))
+        if (b & 0x80u64) == 0u64 {
+            break next
+        }
+        continue(next, i + 1u64)
+    }
+}
+
+fn wire_next(bytes: [u8], mut pos: u64) -> WireField fails { DemoParserError } {
+    let tag: u64 = wire_read_varint(bytes, mut pos)?
+    let field: u32 = (tag >> 3u64).to_u32()
+    let wire: u32 = (tag & 7u64).to_u32()
+    if wire == 0u32 {
+        let v: u64 = wire_read_varint(bytes, mut pos)?
+        WireField { field, wire, varint: v, start: 0u64, len: 0u64 }
+    } else if wire == 1u32 {
+        if pos > bytes.len() || bytes.len() - pos < 8u64 {
+            fail DemoParserError.MalformedMessage
+        }
+        let start: u64 = pos
+        pos += 8u64
+        WireField { field, wire, varint: 0u64, start, len: 8u64 }
+    } else if wire == 2u32 {
+        let len: u64 = wire_read_varint(bytes, mut pos)?
+        if pos > bytes.len() || len > bytes.len() - pos {
+            fail DemoParserError.MalformedMessage
+        }
+        let start: u64 = pos
+        pos += len
+        WireField { field, wire, varint: 0u64, start, len }
+    } else if wire == 5u32 {
+        if pos > bytes.len() || bytes.len() - pos < 4u64 {
+            fail DemoParserError.MalformedMessage
+        }
+        let start: u64 = pos
+        pos += 4u64
+        WireField { field, wire, varint: 0u64, start, len: 4u64 }
+    } else {
+        fail DemoParserError.MalformedMessage
+    }
+}
+
+pub fn parse_demo_full_packet_string_table(
+    packet_bytes: [u8],
+    mut baselines: BaselineStore
+) fails { DemoParserError } {
+    let pos: u64 = 0u64
+    while pos < packet_bytes.len() {
+        let f: WireField = wire_next(packet_bytes, mut pos)?
+        if f.field == 1u32 {
+            if f.wire != 2u32 {
+                fail DemoParserError.MalformedMessage
+            }
+            let st = packet_bytes[f.start..f.start + f.len]
+            st_parse_demo_string_tables(st, mut baselines)?
+        }
+    }
+}
+
+fn st_parse_demo_string_tables(bytes: [u8], mut baselines: BaselineStore) fails { DemoParserError } {
+    let pos: u64 = 0u64
+    while pos < bytes.len() {
+        let f: WireField = wire_next(bytes, mut pos)?
+        if f.field == 1u32 {
+            if f.wire != 2u32 {
+                fail DemoParserError.MalformedMessage
+            }
+            st_parse_demo_table(bytes[f.start..f.start + f.len], mut baselines)?
+        }
+    }
+}
+
+fn st_parse_demo_table(bytes: [u8], mut baselines: BaselineStore) fails { DemoParserError } {
+    let name_pos: u64 = 0u64
+    let table_name: str = ""
+    while name_pos < bytes.len() {
+        let f: WireField = wire_next(bytes, mut name_pos)?
+        if f.field == 1u32 && f.wire == 2u32 {
+            table_name = std.text.from_utf8_lossy(bytes[f.start..f.start + f.len])
+            break
+        }
+    }
+    if table_name != "instancebaseline" {
+        return
+    }
+    let pos: u64 = 0u64
+    while pos < bytes.len() {
+        let f: WireField = wire_next(bytes, mut pos)?
+        if f.field == 2u32 && f.wire == 2u32 {
+            st_parse_demo_baseline_item(bytes[f.start..f.start + f.len], mut baselines)?
+        }
+    }
+}
+
+fn st_parse_demo_baseline_item(item: [u8], mut baselines: BaselineStore) fails { DemoParserError } {
+    let pos: u64 = 0u64
+    let key_off: u64 = 0u64
+    let key_len: u64 = 0u64
+    let data_off: u64 = 0u64
+    let data_len: u64 = 0u64
+    let has_key: bool = false
+    let has_data: bool = false
+    while pos < item.len() {
+        let f: WireField = wire_next(item, mut pos)?
+        if f.field == 1u32 && f.wire == 2u32 {
+            key_off = f.start
+            key_len = f.len
+            has_key = true
+        } else if f.field == 2u32 && f.wire == 2u32 {
+            data_off = f.start
+            data_len = f.len
+            has_data = true
+        }
+    }
+    if has_key && parse_ascii_u32(item[key_off..key_off + key_len]) is .Some(cls_id) {
+        let v: Vec<u8> = []
+        if has_data {
+            v.push_bytes(item[data_off..data_off + data_len])
+        }
+        baselines.set(cls_id, move v)
+    }
+}
+
+pub fn parse_demo_full_packet_packet_range(packet_bytes: [u8]) -> DataRange fails { DemoParserError } {
+    let pos: u64 = 0u64
+    let range: DataRange = DataRange { start: 0u64, len: 0u64 }
+    while pos < packet_bytes.len() {
+        let f: WireField = wire_next(packet_bytes, mut pos)?
+        if f.field == 2u32 && f.wire == 2u32 {
+            let inner_start: u64 = f.start
+            let inner_end: u64 = f.start + f.len
+            let ipos: u64 = inner_start
+            while ipos < inner_end {
+                let inf: WireField = wire_next(packet_bytes, mut ipos)?
+                if inf.field == 3u32 && inf.wire == 2u32 {
+                    range.start = inf.start
+                    range.len = inf.len
+                }
+            }
+        }
+    }
+    range
+}
+
+pub fn parse_demo_packet_data_range(payload: [u8]) -> DataRange fails { DemoParserError } {
+    let range: DataRange = DataRange { start: 0u64, len: 0u64 }
+    let pos: u64 = 0u64
+    while pos < payload.len() {
+        let f: WireField = wire_next(payload, mut pos)?
+        if f.field == 3u32 && f.wire == 2u32 {
+            range.start = f.start
+            range.len = f.len
+        }
+    }
+    range
+}

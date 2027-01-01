@@ -9,9 +9,114 @@ use counterstrat_demoparser::parse_demo::{DemoOutput, Parser, ParsingMode};
 use counterstrat_demoparser::second_pass::parser_settings::create_huffman_lookup_table;
 use ahash::AHashMap;
 use memmap2::MmapOptions;
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::env;
 use std::fs::File;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
+
+struct CountingAlloc;
+
+static COUNT_ENABLED: AtomicBool = AtomicBool::new(false);
+static ALLOC_CALLS: AtomicU64 = AtomicU64::new(0);
+static ALLOC_BYTES: AtomicU64 = AtomicU64::new(0);
+static LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
+static PEAK_LIVE: AtomicU64 = AtomicU64::new(0);
+
+fn record_alloc(size: usize) {
+    if COUNT_ENABLED.load(Ordering::Relaxed) {
+        let sz = size as u64;
+        ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
+        ALLOC_BYTES.fetch_add(sz, Ordering::Relaxed);
+        let live = LIVE_BYTES.fetch_add(sz, Ordering::Relaxed) + sz;
+        PEAK_LIVE.fetch_max(live, Ordering::Relaxed);
+    }
+}
+
+fn record_free(size: usize) {
+    if COUNT_ENABLED.load(Ordering::Relaxed) {
+        let sz = size as u64;
+        let _ = LIVE_BYTES.try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+            Some(v.saturating_sub(sz))
+        });
+    }
+}
+
+unsafe impl GlobalAlloc for CountingAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let p = System.alloc(layout);
+        if !p.is_null() {
+            record_alloc(layout.size());
+        }
+        p
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        let p = System.alloc_zeroed(layout);
+        if !p.is_null() {
+            record_alloc(layout.size());
+        }
+        p
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        record_free(layout.size());
+        System.dealloc(ptr, layout);
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        let p = System.realloc(ptr, layout, new_size);
+        if !p.is_null() {
+            if COUNT_ENABLED.load(Ordering::Relaxed) {
+                ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
+                let old = layout.size();
+                if new_size > old {
+                    let delta = (new_size - old) as u64;
+                    ALLOC_BYTES.fetch_add(delta, Ordering::Relaxed);
+                    let live = LIVE_BYTES.fetch_add(delta, Ordering::Relaxed) + delta;
+                    PEAK_LIVE.fetch_max(live, Ordering::Relaxed);
+                } else if new_size < old {
+                    let delta = (old - new_size) as u64;
+                    let _ = LIVE_BYTES.try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+                        Some(v.saturating_sub(delta))
+                    });
+                }
+            }
+        }
+        p
+    }
+}
+
+#[global_allocator]
+static GLOBAL_ALLOC: CountingAlloc = CountingAlloc;
+
+fn mem_reset() {
+    ALLOC_CALLS.store(0, Ordering::Relaxed);
+    ALLOC_BYTES.store(0, Ordering::Relaxed);
+    LIVE_BYTES.store(0, Ordering::Relaxed);
+    PEAK_LIVE.store(0, Ordering::Relaxed);
+}
+
+fn mem_enable() {
+    mem_reset();
+    COUNT_ENABLED.store(true, Ordering::Relaxed);
+}
+
+fn mem_disable() -> (u64, u64, u64, u64) {
+    COUNT_ENABLED.store(false, Ordering::Relaxed);
+    (
+        ALLOC_CALLS.load(Ordering::Relaxed),
+        ALLOC_BYTES.load(Ordering::Relaxed),
+        PEAK_LIVE.load(Ordering::Relaxed),
+        LIVE_BYTES.load(Ordering::Relaxed),
+    )
+}
+
+static RESTRICTED: AtomicBool = AtomicBool::new(false);
+
+fn restricted_props() -> Vec<String> {
+    ["X", "Y", "Z", "health"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
 
 /// Representative workload: the props a typical stats/positions parse requests. Broad enough to
 /// exercise the entity + prop-decode hot path without being a synthetic micro-case.
@@ -28,6 +133,9 @@ fn wanted_props() -> Vec<String> {
 }
 
 fn settings<'a>(huf: &'a Vec<(u8, u8)>) -> ParserInputs<'a> {
+    if RESTRICTED.load(Ordering::Relaxed) {
+        return settings_for(huf, restricted_props(), Vec::new(), true);
+    }
     // Engine constraint (collect_data.rs): tick columns are only collected
     // when the caller opts in via `collect_ticks`. Real usage needs two full
     // scans (parse_events then parse_ticks). CS2_TICKS=1 measures the
@@ -48,7 +156,15 @@ fn settings_with<'a>(
     wanted_events: Vec<String>,
     collect_ticks: bool,
 ) -> ParserInputs<'a> {
-    let wanted = wanted_props();
+    settings_for(huf, wanted_props(), wanted_events, collect_ticks)
+}
+
+fn settings_for<'a>(
+    huf: &'a Vec<(u8, u8)>,
+    wanted: Vec<String>,
+    wanted_events: Vec<String>,
+    collect_ticks: bool,
+) -> ParserInputs<'a> {
     // Real bindings resolve friendly names (X, health, ...) to real sendtable
     // prop names via rm_user_friendly_names; without this the harness silently
     // collects 0 columns (see prop_controller matching on real names).
@@ -299,14 +415,43 @@ fn bench(mmap: &[u8], huf: &Vec<(u8, u8)>, make_mode: impl Fn() -> ParsingMode, 
 }
 
 fn main() {
-    let demo_path = env::args().nth(1).expect("usage: parse_bench <demo.dem> [iters] [st|mt|both]");
-    let iters: usize = env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(5);
-    let mode = env::args().nth(3).unwrap_or_else(|| "both".to_string());
+    let raw_args: Vec<String> = env::args().skip(1).collect();
+    let restricted = raw_args.iter().any(|a| a == "--restricted");
+    RESTRICTED.store(restricted, Ordering::Relaxed);
+    let pos: Vec<&String> = raw_args.iter().filter(|a| a.as_str() != "--restricted").collect();
+    let demo_path = pos.first().expect("usage: parse_bench <demo.dem> [iters] [st|mt|both] [--restricted]").to_string();
+    let iters: usize = pos.get(1).and_then(|s| s.parse().ok()).unwrap_or(5);
+    let mode = pos.get(2).map(|s| s.to_string()).unwrap_or_else(|| "both".to_string());
 
     let huf = create_huffman_lookup_table();
     let file = File::open(&demo_path).expect("open demo");
     let mmap = unsafe { MmapOptions::new().map(&file).unwrap() };
     println!("demo: {demo_path}  ({:.1} MB)", mmap.len() as f64 / 1e6);
+
+    if env::var("CS2_MEM").is_ok() {
+        let run_mem = |label: &str, mmode: ParsingMode| {
+            mem_enable();
+            let s = settings(&huf);
+            let mut parser = Parser::new(s, mmode);
+            let out = parser.parse_demo(&mmap).expect("parse");
+            let (calls, bytes, peak, live) = mem_disable();
+            eprintln!(
+                "MEM[{label}]: alloc_calls={} alloc_bytes={} peak_live_bytes={} end_live_bytes={} rows={}",
+                calls, bytes, peak, live, out.df.values().map(|c| c.len()).max().unwrap_or(0)
+            );
+            std::hint::black_box(&out.df);
+        };
+        if restricted && (mode == "st" || mode == "both") {
+            run_mem("ST", ParsingMode::ForceSingleThreaded);
+        }
+        if restricted && (mode == "mt" || mode == "both") {
+            run_mem("MT", ParsingMode::ForceMultiThreaded);
+        }
+        if !restricted {
+            run_mem("ST", ParsingMode::ForceSingleThreaded);
+        }
+        return;
+    }
 
     // Streaming/range proofs (Step 1c). CS2_CHUNKS: chunked parse must match
     // MT bit-for-bit. CS2_RANGE="lo,hi": bounded tick-range parse.
