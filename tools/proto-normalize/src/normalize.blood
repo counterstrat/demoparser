@@ -1,7 +1,7 @@
 namespace proto_normalize
 
 // Normalizes a protoc FileDescriptorSet produced from Valve's proto2-style CS2 schemas
-// into the proto3 subset accepted by Blood's bproto / proto.gen v0.0.20.
+// into the proto3 subset accepted by Blood's bproto / proto.gen v0.0.29.
 pub const DESCRIPTOR_PROTO: str = "google/protobuf/descriptor.proto"
 
 pub struct NormalizeStats {
@@ -70,12 +70,34 @@ fn read_int32_field(data: [u8], number: u32, fallback: i32) -> i32 fails { proto
     fallback
 }
 
+fn read_bool_field(data: [u8], number: u32, fallback: bool) -> bool fails { proto.Error } {
+    let fields = collect_fields(data)?
+    let r = proto.Reader.new(data, desc_options())?
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == number && f.wire() is .Varint {
+            return r.bool(data, f)?
+        }
+    }
+    fallback
+}
+
 fn has_field_number(data: [u8], number: u32) -> bool fails { proto.Error } {
     let fields = collect_fields(data)?
     for i in 0..fields.len() {
         if fields[i].number() == number { return true }
     }
     false
+}
+
+fn unique_oneof_name(existing: Vec<str>, field_name: str) -> str {
+    let candidate: str = "_${field_name}"
+    let suffix: u64 = 0
+    while existing.contains(candidate) {
+        candidate = "_${field_name}_${suffix}"
+        suffix += 1
+    }
+    candidate
 }
 
 fn build_enum_value(name: str, number: i32) -> Vec<u8> {
@@ -85,11 +107,12 @@ fn build_enum_value(name: str, number: i32) -> Vec<u8> {
     w.finish()
 }
 
-fn unique_dummy_name(existing: Vec<str>) -> str {
-    let candidate: str = "ZzDummyZero"
+fn unique_dummy_name(existing: Vec<str>, enum_name: str) -> str {
+    let base: str = "ZzDummyZero_${enum_name}"
+    let candidate: str = base.clone()
     let suffix: u64 = 0
     while existing.contains(candidate) {
-        candidate = "ZzDummyZero_${suffix}"
+        candidate = "${base}_${suffix}"
         suffix += 1
     }
     candidate
@@ -145,6 +168,11 @@ fn normalize_enum(data: [u8], mut stats: NormalizeStats) -> Vec<u8> fails { prot
             action = 2
         }
     }
+    let dummy: Vec<u8> = if action == 2 {
+        build_enum_value(unique_dummy_name(value_names, enum_name.clone()), 0)
+    } else {
+        []
+    }
     let w = proto.Writer.new()
     let values_started: bool = false
     for i in 0..fields.len() {
@@ -158,8 +186,6 @@ fn normalize_enum(data: [u8], mut stats: NormalizeStats) -> Vec<u8> fails { prot
                     stats.enum_zero_moved_first += 1
                     stats.zero_moved_enums.push(enum_name.clone())
                 } else if action == 2 {
-                    let dummy_name: str = unique_dummy_name(value_names)
-                    let dummy: Vec<u8> = build_enum_value(dummy_name, 0)
                     w.message(2, dummy.view_of())
                     stats.enum_dummy_zero_inserted += 1
                     stats.dummy_zero_enums.push(enum_name.clone())
@@ -213,15 +239,25 @@ fn set_packed_false(options_data: [u8]) -> Vec<u8> fails { proto.Error } {
     w.finish()
 }
 
-fn normalize_field(data: [u8], parent_is_map_entry: bool, mut stats: NormalizeStats) -> Vec<u8> fails { proto.Error } {
+fn field_wants_presence(data: [u8], parent_is_map_entry: bool) -> bool fails { proto.Error } {
+    if parent_is_map_entry { return false }
+    let label: i32 = read_int32_field(data, 4, 1)?
+    let repeated: bool = label == 3
+    let input_optional: bool = read_bool_field(data, 17, false)?
+    let in_real_oneof: bool = has_field_number(data, 9)? && !input_optional
+    !repeated && !in_real_oneof
+}
+
+fn normalize_field(data: [u8], parent_is_map_entry: bool, synthetic_oneof: Option<i32>, mut stats: NormalizeStats) -> Vec<u8> fails { proto.Error } {
     let fields = collect_fields(data)?
     let label: i32 = read_int32_field(data, 4, 1)?
     let typ: i32 = read_int32_field(data, 5, 0)?
-    let in_oneof: bool = has_field_number(data, 9)?
+    let input_optional: bool = read_bool_field(data, 17, false)?
+    let in_real_oneof: bool = has_field_number(data, 9)? && !input_optional
     let repeated: bool = label == 3
     let required: bool = label == 2
     let packable_repeated: bool = repeated && field_type_is_packable(typ)
-    let want_optional: bool = !repeated && !in_oneof && !parent_is_map_entry
+    let want_optional: bool = !repeated && !in_real_oneof && !parent_is_map_entry
     if required {
         stats.required_to_optional += 1
     }
@@ -247,6 +283,10 @@ fn normalize_field(data: [u8], parent_is_map_entry: bool, mut stats: NormalizeSt
             } else {
                 w.raw(f.raw(data))
             }
+        } else if number == 9 {
+            if !want_optional {
+                w.raw(f.raw(data))
+            }
         } else if number == 17 {
             // Rewritten below for exactly the singular fields that keep presence.
         } else {
@@ -263,6 +303,9 @@ fn normalize_field(data: [u8], parent_is_map_entry: bool, mut stats: NormalizeSt
         stats.packed_false_added += 1
     }
     if want_optional {
+        if synthetic_oneof is .Some(index) {
+            w.present_int32(9, index)
+        }
         w.present_bool(17, true)
         stats.fields_marked_optional += 1
     }
@@ -272,14 +315,68 @@ fn normalize_field(data: [u8], parent_is_map_entry: bool, mut stats: NormalizeSt
 fn normalize_message(data: [u8], mut stats: NormalizeStats) -> Vec<u8> fails { proto.Error } {
     let fields = collect_fields(data)?
     let is_map_entry: bool = message_is_map_entry(data)?
+    let oneof_count: u64 = 0
+    let used_names: Vec<str> = []
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == 2 && f.wire() is .LengthDelimited {
+            let sub: [u8] = f.payload(data)
+            used_names.push(read_string_field(sub, 1)?)
+        } else if f.number() == 8 && f.wire() is .LengthDelimited {
+            oneof_count += 1
+        }
+    }
+    let synthetic_flags: Vec<bool> = Vec.filled(oneof_count, false)
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == 2 && f.wire() is .LengthDelimited {
+            let sub: [u8] = f.payload(data)
+            if read_bool_field(sub, 17, false)? && has_field_number(sub, 9)? {
+                let idx: i32 = read_int32_field(sub, 9, -1)?
+                if idx >= 0 && idx.to_u64() < oneof_count {
+                    synthetic_flags[idx.to_u64()] = true
+                }
+            }
+        }
+    }
+    let real_oneof_count: u64 = 0
+    let oneof_seen: u64 = 0
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == 8 && f.wire() is .LengthDelimited {
+            let sub: [u8] = f.payload(data)
+            let name: str = read_string_field(sub, 1)?
+            if oneof_seen < oneof_count && !synthetic_flags[oneof_seen] {
+                real_oneof_count += 1
+                used_names.push(name.clone())
+            }
+            oneof_seen += 1
+        }
+    }
     let w = proto.Writer.new()
+    let synthetic_oneofs: Vec<Vec<u8>> = []
+    let next_oneof: u64 = real_oneof_count
+    let kept_oneof: u64 = 0
     for i in 0..fields.len() {
         let f = fields[i]
         let number = f.number()
         if number == 2 && f.wire() is .LengthDelimited {
             let sub: [u8] = f.payload(data)
-            let out = normalize_field(sub, is_map_entry, mut stats)?
-            w.message(2, out.view_of())
+            if field_wants_presence(sub, is_map_entry)? {
+                let index: i32 = next_oneof.to_i32()
+                next_oneof += 1
+                let field_name: str = read_string_field(sub, 1)?
+                let oneof_name: str = unique_oneof_name(used_names, field_name)
+                used_names.push(oneof_name.clone())
+                let ow = proto.Writer.new()
+                ow.present_string(1, oneof_name)
+                synthetic_oneofs.push(ow.finish())
+                let out = normalize_field(sub, is_map_entry, .Some(index), mut stats)?
+                w.message(2, out.view_of())
+            } else {
+                let out = normalize_field(sub, is_map_entry, .None, mut stats)?
+                w.message(2, out.view_of())
+            }
         } else if number == 3 && f.wire() is .LengthDelimited {
             let sub2: [u8] = f.payload(data)
             let out2 = normalize_message(sub2, mut stats)?
@@ -292,9 +389,17 @@ fn normalize_message(data: [u8], mut stats: NormalizeStats) -> Vec<u8> fails { p
             stats.extension_ranges_dropped += 1
         } else if number == 6 && f.wire() is .LengthDelimited {
             stats.extends_dropped += 1
+        } else if number == 8 && f.wire() is .LengthDelimited {
+            if kept_oneof < oneof_count && !synthetic_flags[kept_oneof] {
+                w.raw(f.raw(data))
+            }
+            kept_oneof += 1
         } else {
             w.raw(f.raw(data))
         }
+    }
+    for i in 0..synthetic_oneofs.len() {
+        w.message(8, synthetic_oneofs[i].view_of())
     }
     w.finish()
 }

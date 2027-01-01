@@ -179,6 +179,19 @@ fn find_enum(data: [u8], want: str) -> Option<Vec<u8>> fails { proto.Error } {
     .None
 }
 
+fn oneof_names(message_data: [u8]) -> Vec<str> fails { proto.Error } {
+    let fields = collect_fields(message_data)?
+    let out: Vec<str> = []
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if f.number() == 8 && f.wire() is .LengthDelimited {
+            let payload: [u8] = f.payload(message_data)
+            out.push(read_string_field(payload, 1)?)
+        }
+    }
+    out
+}
+
 fn find_field(data: [u8], want: str) -> Option<Vec<u8>> fails { proto.Error } {
     let fields = collect_fields(data)?
     for i in 0..fields.len() {
@@ -319,13 +332,16 @@ test "normalize converts proto2 Valve-style descriptors to bproto proto3" {
                 assert find_field(msg, "a")? is .Some
                 let .Some(field_a) = find_field(msg, "a")? else { assert false; return }
                 assert read_int32_field(field_a, 4, 0)? == 1
+                assert read_int32_field(field_a, 9, -1)? == 1
                 assert has_field_number(field_a, 17)?
                 assert !has_field_number(field_a, 7)?
                 let .Some(field_b) = find_field(msg, "b")? else { assert false; return }
                 assert read_int32_field(field_b, 4, 0)? == 1
+                assert read_int32_field(field_b, 9, -1)? == 2
                 assert has_field_number(field_b, 17)?
                 let .Some(field_c) = find_field(msg, "c")? else { assert false; return }
                 assert read_int32_field(field_c, 4, 0)? == 3
+                assert !has_field_number(field_c, 9)?
                 assert !has_field_number(field_c, 17)?
                 assert test_field_packed(field_c)? == .Some(false)
                 let .Some(packed_true) = find_field(msg, "packed_true")? else { assert false; return }
@@ -336,8 +352,13 @@ test "normalize converts proto2 Valve-style descriptors to bproto proto3" {
                 assert test_field_packed(repeated_string)? is .None
                 let .Some(field_d) = find_field(msg, "d")? else { assert false; return }
                 assert read_int32_field(field_d, 4, 0)? == 1
-                assert has_field_number(field_d, 9)?
+                assert read_int32_field(field_d, 9, -1)? == 0
                 assert !has_field_number(field_d, 17)?
+                let names = oneof_names(msg)?
+                assert names.len() == 3
+                assert names[0] == "choice"
+                assert names[1] == "_a"
+                assert names[2] == "_b"
                 let .Some(field_map) = find_field(msg, "map_field")? else { assert false; return }
                 assert read_int32_field(field_map, 4, 0)? == 3
                 assert !has_field_number(field_map, 17)?
@@ -346,10 +367,11 @@ test "normalize converts proto2 Valve-style descriptors to bproto proto3" {
                 let .Some(map_entry) = find_nested_message(msg, "MapEntry")? else { assert false; return }
                 let .Some(key_f) = find_field(map_entry, "key")? else { assert false; return }
                 assert read_int32_field(key_f, 4, 0)? == 1
+                assert !has_field_number(key_f, 9)?
                 assert !has_field_number(key_f, 17)?
                 let .Some(e_one) = find_enum(msg, "EOne")? else { assert false; return }
                 let (first_name, first_num) = enum_first_value(e_one)?
-                assert first_name == "ZzDummyZero"
+                assert first_name == "ZzDummyZero_EOne"
                 assert first_num == 0
                 assert enum_value_count(e_one)? == 3
                 let .Some(e_zero) = find_enum(msg, "EZero")? else { assert false; return }
@@ -378,17 +400,17 @@ test "normalize is idempotent on its own output" {
 
 test "unique_dummy_name adds collision suffixes" {
     let empty: Vec<str> = []
-    assert unique_dummy_name(empty) == "ZzDummyZero"
-    let one: Vec<str> = ["ZzDummyZero"]
-    assert unique_dummy_name(one) == "ZzDummyZero_0"
-    let two: Vec<str> = ["ZzDummyZero", "ZzDummyZero_0"]
-    assert unique_dummy_name(two) == "ZzDummyZero_1"
+    assert unique_dummy_name(empty, "EOne") == "ZzDummyZero_EOne"
+    let one: Vec<str> = ["ZzDummyZero_EOne"]
+    assert unique_dummy_name(one, "EOne") == "ZzDummyZero_EOne_0"
+    let two: Vec<str> = ["ZzDummyZero_EOne", "ZzDummyZero_EOne_0"]
+    assert unique_dummy_name(two, "EOne") == "ZzDummyZero_EOne_1"
 }
 
-test "normalize_enum handles existing ZzDummyZero name and empty enum" {
+test "normalize_enum handles existing dummy zero name and empty enum" {
     let collision = proto.Writer.new()
     collision.present_string(1, "ECollision")
-    let v1 = test_enum_value_desc("ZzDummyZero", 5)
+    let v1 = test_enum_value_desc("ZzDummyZero_ECollision", 5)
     let v2 = test_enum_value_desc("OTHER", 1)
     collision.message(2, v1.view_of())
     collision.message(2, v2.view_of())
@@ -397,7 +419,7 @@ test "normalize_enum handles existing ZzDummyZero name and empty enum" {
     let out = normalize_enum(collision_bytes.view_of(), mut stats)?
     assert stats.enum_dummy_zero_inserted == 1
     let (first_name, first_num) = enum_first_value(out.view_of())?
-    assert first_name == "ZzDummyZero_0"
+    assert first_name == "ZzDummyZero_ECollision_0"
     assert first_num == 0
     assert enum_value_count(out.view_of())? == 3
 
