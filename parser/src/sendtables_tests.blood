@@ -1091,3 +1091,222 @@ test "sendtables decode kernel: zero heap allocations and copies for list-props 
         assert c1 == c0
     }
 }
+
+struct StBitWriter {
+    bytes: Vec<u8>
+    bit_len: u64
+}
+
+fn st_bw_new() -> StBitWriter {
+    StBitWriter { bytes: [], bit_len: 0u64 }
+}
+
+fn st_bw_write(mut w: StBitWriter, value: u64, n: u32) {
+    for i in 0u32..n {
+        let bit: u64 = (value >> i.to_u64()) & 1u64
+        let pos: u64 = w.bit_len
+        let byte: u64 = pos / 8u64
+        while byte >= w.bytes.len() {
+            w.bytes.push(0u8)
+        }
+        if bit != 0u64 {
+            let sh: u32 = (pos % 8u64).to_u32()
+            w.bytes[byte] = w.bytes[byte] | (1u8 << sh.to_u8())
+        }
+        w.bit_len += 1u64
+    }
+}
+
+fn st_bw_path_prefix(mut w: StBitWriter) {
+    // op0 (1 bit 0) + STOP (2 bits 1,0)
+    st_bw_write(mut w, 0u64, 1u32)
+    st_bw_write(mut w, 1u64, 2u32)
+}
+
+fn st_string_data(s: str) -> Vec<u8> {
+    let w = st_bw_new()
+    st_bw_path_prefix(mut w)
+    let bytes: [u8] = s
+    for i in 0u64..bytes.len() {
+        st_bw_write(mut w, bytes[i].to_u64(), 8u32)
+    }
+    st_bw_write(mut w, 0u64, 8u32)
+    w.bytes
+}
+
+fn st_binary_data(bytes: Vec<u8>) -> Vec<u8> {
+    let w = st_bw_new()
+    st_bw_path_prefix(mut w)
+    st_bw_write(mut w, bytes.len(), 8u32)
+    for i in 0u64..bytes.len() {
+        st_bw_write(mut w, bytes[i].to_u64(), 8u32)
+    }
+    w.bytes
+}
+
+fn st_one_node_ser(dec: DecoderKind) -> Serializers {
+    let nodes: Vec<FieldNode> = []
+    nodes.push(FieldNode { kind: KIND_VALUE, decoder: dec, qf_idx: 0u32, inner: 0u32, ser_idx: -1i32, var_name: "s", element_base: "", prop_id: 7u32, full_name: "T.s", should_parse: true, vec_depth: -1i8, collect_vec: false, vec_bytes: false, listen_emit: true, listen_name: "T.s" })
+    let fields: Vec<u32> = []
+    fields.push(0u32)
+    let defs: Vec<SerDef> = []
+    defs.push(SerDef { name: "T", fields })
+    Serializers { defs, nodes, qf: [], by_name: new_serializer_map(), top_defs: [] }
+}
+
+fn st_one_entry_needed(dec: DecoderKind, index: u16) -> NeededClass {
+    let p: [i32; 7] = [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32]
+    let entries: Vec<NeededEntry> = []
+    entries.push(NeededEntry { path: p, last: 0u8, slot: SLOT_NONE, prop_id: 7u32, wild: 0u8, index, decoder: dec })
+    NeededClass { has_needed: true, bound: PathBound { path: p, len: 1u8 }, entries }
+}
+
+fn st_new_paths() -> Vec<FieldPath> {
+    let paths: Vec<FieldPath> = Vec.with_capacity(64u64)
+    let empty_fp = FieldPath { path: [-1i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], last: 0u8 }
+    for _ in 0u64..64u64 {
+        paths.push(empty_fp)
+    }
+    paths
+}
+
+fn st_absent_extra() -> EntityExtra {
+    EntityExtra { present: false, kind: DEC_NONE, u32v: 0u32, i32v: 0i32, f32v: 0.0f32, u64v: 0u64, bv: false, vec: [0.0f32, 0.0f32, 0.0f32], len: 0u32, offset: 0u32 }
+}
+
+fn st_str_extra(offset: u32, len: u32) -> EntityExtra {
+    EntityExtra { present: true, kind: DEC_STRING, u32v: 0u32, i32v: 0i32, f32v: 0.0f32, u64v: 0u64, bv: false, vec: [0.0f32, 0.0f32, 0.0f32], len, offset }
+}
+
+test "sendtables strings: repeated updates keep EntityExtra offsets on the newly decoded value" {
+    provide { std.sys.Host } {
+        let huf = st_read_huf()?
+        let sers = st_one_node_ser(DecoderKind.String)
+        let needed = st_one_entry_needed(DecoderKind.String, 0u16)
+        let paths = st_new_paths()
+        let ent = empty_entity()
+        let ex: Vec<EntityExtra> = []
+        ex.push(st_absent_extra())
+        ent.extra = ex
+        let eb: Vec<u8> = Vec.with_capacity(64u64)
+        ent.extra_bytes = eb
+
+        let d1 = st_string_data("AB")
+        let r1 = Bitreader.new(d1.view_of())
+        let o1 = decode_fields_budgeted(mut r1, mut ent, sers, 0i32, needed, mut paths, huf.view_of(), false)?
+        assert o1.n_decoded == 1u32
+        let e1 = ent.extra[0u64]
+        assert e1.present && e1.kind == DEC_STRING
+        assert e1.offset == 0u32 && e1.len == 2u32
+        assert ent.extra_bytes[0u64] == 65u8 && ent.extra_bytes[1u64] == 66u8
+
+        let d2 = st_string_data("CD")
+        let r2 = Bitreader.new(d2.view_of())
+        let o2 = decode_fields_budgeted(mut r2, mut ent, sers, 0i32, needed, mut paths, huf.view_of(), false)?
+        assert o2.n_decoded == 1u32
+        let e2 = ent.extra[0u64]
+        assert e2.offset == 2u32 && e2.len == 2u32
+        assert e2.offset.to_u64() + e2.len.to_u64() <= ent.extra_bytes.len()
+        assert ent.extra_bytes[2u64] == 67u8 && ent.extra_bytes[3u64] == 68u8
+        assert ent.extra_bytes[0u64] == 65u8 && ent.extra_bytes[1u64] == 66u8
+
+        // BinaryBlock repeated update: length must describe only the new value.
+        let sers_b = st_one_node_ser(DecoderKind.BinaryBlock)
+        let needed_b = st_one_entry_needed(DecoderKind.BinaryBlock, 0u16)
+        let pages_b = st_new_paths()
+        let ent_b = empty_entity()
+        let exb: Vec<EntityExtra> = []
+        exb.push(st_absent_extra())
+        ent_b.extra = exb
+        let ebb: Vec<u8> = Vec.with_capacity(64u64)
+        ent_b.extra_bytes = ebb
+
+        let b1 = st_binary_data([0x41u8, 0x42u8])
+        let rb1 = Bitreader.new(b1.view_of())
+        let ob1 = decode_fields_budgeted(mut rb1, mut ent_b, sers_b, 0i32, needed_b, mut pages_b, huf.view_of(), false)?
+        assert ob1.n_decoded == 1u32
+        assert ent_b.extra[0u64].offset == 0u32 && ent_b.extra[0u64].len == 2u32
+
+        let b2 = st_binary_data([0x43u8])
+        let rb2 = Bitreader.new(b2.view_of())
+        let ob2 = decode_fields_budgeted(mut rb2, mut ent_b, sers_b, 0i32, needed_b, mut pages_b, huf.view_of(), false)?
+        assert ob2.n_decoded == 1u32
+        let beb = ent_b.extra[0u64]
+        assert beb.offset == 2u32 && beb.len == 1u32
+        assert beb.offset.to_u64() + beb.len.to_u64() == ent_b.extra_bytes.len()
+        assert ent_b.extra_bytes[2u64] == 67u8
+    }
+}
+
+test "sendtables strings: buffer reclamation compacts multiple live values and remaps offsets" {
+    provide { std.sys.Host } {
+        let huf = st_read_huf()?
+        let sers = st_one_node_ser(DecoderKind.String)
+        let needed = st_one_entry_needed(DecoderKind.String, 5u16)
+        let paths = st_new_paths()
+        let ent = empty_entity()
+        let ex: Vec<EntityExtra> = []
+        ex.push(st_str_extra(8u32, 2u32))   // "FG"
+        ex.push(st_str_extra(0u32, 2u32))   // "AA"
+        ex.push(st_str_extra(2u32, 0u32))   // zero-length
+        ex.push(st_str_extra(9u32, 5u32))   // stale / out of range
+        ex.push(st_str_extra(5u32, 3u32))   // "CDE"
+        ex.push(st_absent_extra())          // target slot for the new update
+        ent.extra = ex
+        let eb: Vec<u8> = Vec.with_capacity(2048u64)
+        let old: [u8; 10] = [65u8, 65u8, 120u8, 120u8, 120u8, 67u8, 68u8, 69u8, 70u8, 71u8]
+        for b in old {
+            eb.push(b)
+        }
+        ent.extra_bytes = eb
+
+        let data = st_string_data("HI")
+        let r = Bitreader.new(data.view_of())
+        let h0: u64 = std.perf.heap_allocs()
+        let _out = decode_fields_budgeted(mut r, mut ent, sers, 0i32, needed, mut paths, huf.view_of(), false)?
+        let h1: u64 = std.perf.heap_allocs()
+        assert h1 == h0
+        assert ent.extra_bytes.len() == 9u64
+
+        let fg = ent.extra[0u64]
+        assert fg.present && fg.offset == 5u32 && fg.len == 2u32
+        assert ent.extra_bytes[5u64] == 70u8 && ent.extra_bytes[6u64] == 71u8
+        let aa = ent.extra[1u64]
+        assert aa.present && aa.offset == 0u32 && aa.len == 2u32
+        assert ent.extra_bytes[0u64] == 65u8 && ent.extra_bytes[1u64] == 65u8
+        let zero = ent.extra[2u64]
+        assert zero.present && zero.len == 0u32
+        let stale = ent.extra[3u64]
+        assert stale.present && stale.len == 0u32
+        let cde = ent.extra[4u64]
+        assert cde.present && cde.offset == 2u32 && cde.len == 3u32
+        assert ent.extra_bytes[2u64] == 67u8 && ent.extra_bytes[3u64] == 68u8 && ent.extra_bytes[4u64] == 69u8
+        let hi = ent.extra[5u64]
+        assert hi.present && hi.offset == 7u32 && hi.len == 2u32
+        assert ent.extra_bytes[7u64] == 72u8 && ent.extra_bytes[8u64] == 73u8
+        for i in 0u64..ent.extra.len() {
+            let e = ent.extra[i]
+            if e.present && e.kind == DEC_STRING {
+                assert e.offset.to_u64() + e.len.to_u64() <= ent.extra_bytes.len()
+            }
+        }
+    }
+}
+
+test "sendtables list_props: seeded state exposes sized prop_seen buffer" {
+    provide { std.sys.Host } {
+        let huf = st_read_huf()?
+        let sers = st_one_node_ser(DecoderKind.Unsigned)
+        let shared = ParserState.new(huf.view_of())
+        shared.config.list_props = true
+        shared.ser = sers
+        let st = ParserState.new_seeded(shared)
+        assert st.prop_seen.len() == st.ser.nodes.len()
+        assert st.prop_seen.len() == 1u64
+        let data: [u8; 2] = [0x2au8, 0x00u8]
+        let r = Bitreader.new(data)
+        let out = decode_fields_list_budgeted(mut r, st.ser, mut st.paths, huf.view_of(), 0i32, mut st.prop_seen)?
+        assert out.n_decoded == 1u32
+        assert st.prop_seen[0u64] == 1u8
+    }
+}

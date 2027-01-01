@@ -1360,6 +1360,7 @@ fn read_bit_coord_pres(mut r: Bitreader) -> f32 {
 }
 
 fn decode_into_string(mut r: Bitreader, mut out_bytes: Vec<u8>) -> u32 {
+    let base: u64 = out_bytes.len()
     loop {
         let c: u8 = r.read_nbits(8u32).to_u8()
         if c == 0u8 {
@@ -1367,7 +1368,7 @@ fn decode_into_string(mut r: Bitreader, mut out_bytes: Vec<u8>) -> u32 {
         }
         out_bytes.push(c)
     }
-    out_bytes.len().to_u32()
+    (out_bytes.len() - base).to_u32()
 }
 
 fn decode_binary_block(mut r: Bitreader, mut out_bytes: Vec<u8>) -> u32 fails { DemoParserError } {
