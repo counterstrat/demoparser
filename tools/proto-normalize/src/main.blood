@@ -1,11 +1,18 @@
 namespace proto_normalize
 
 const USAGE: str = "usage: proto-normalize normalize <input-descriptor-set.pb> <output-descriptor-set.pb>\n       proto-normalize regen --bproto PATH --proto-path DIR --out DIR [--protoc PATH] <proto files...>\n       proto-normalize check --bproto PATH --proto-path DIR --out DIR [--protoc PATH] <proto files...>"
-const TEMP_DIR: str = "/tmp/opencode"
+fn resolve_temp_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("TMPDIR") is .Some(value) {
+        if value.len > 0 {
+            return value
+        }
+    }
+    "/tmp"
+}
 
-fn ensure_temp_dir() -> bool needs { std.sys.Fs } {
+fn ensure_temp_dir(directory: str) -> bool needs { std.sys.Fs } {
     let exists: bool = try {
-        std.sys.Fs.exists(TEMP_DIR)?
+        std.sys.Fs.exists(directory)?
     } catch {
         std.sys.IoError { .. } => false
     }
@@ -13,7 +20,7 @@ fn ensure_temp_dir() -> bool needs { std.sys.Fs } {
         return true
     }
     try {
-        std.sys.Fs.make_dir_all(TEMP_DIR)?
+        std.sys.Fs.make_dir_all(directory)?
     } catch {
         std.sys.IoError { .. } => return false
     }
@@ -23,7 +30,7 @@ fn ensure_temp_dir() -> bool needs { std.sys.Fs } {
 fn print_stats(stats: NormalizeStats) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("proto-normalize: files ${stats.files_in} -> ${stats.files_out} (dropped ${stats.files_dropped}); syntax->proto3 ${stats.syntax_set_proto3}; dropped extends ${stats.extends_dropped}, extension ranges ${stats.extension_ranges_dropped}, descriptor deps ${stats.dependencies_dropped}; required->optional ${stats.required_to_optional}; fields optional ${stats.fields_marked_optional}; packed=false added ${stats.packed_false_added}; defaults dropped ${stats.default_values_dropped}; enum dummy zeros ${stats.enum_dummy_zero_inserted}, zeros moved first ${stats.enum_zero_moved_first}")
     for i in 0..stats.dummy_zero_enums.len() {
-        std.sys.Stdio.eprintln("proto-normalize: inserted ZzDummyZero in enum ${stats.dummy_zero_enums[i]}")
+        std.sys.Stdio.eprintln("proto-normalize: inserted dummy zero in enum ${stats.dummy_zero_enums[i]}")
     }
     for i in 0..stats.zero_moved_enums.len() {
         std.sys.Stdio.eprintln("proto-normalize: moved existing zero first in enum ${stats.zero_moved_enums[i]}")
@@ -86,7 +93,7 @@ fn remove_quiet(path: str) needs { std.sys.Fs } {
     }
 }
 
-fn run_pipeline(mode: str, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+fn run_pipeline(mode: str, args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let protoc: str = "protoc"
     let bproto: str = ""
     let proto_path: str = ""
@@ -135,13 +142,14 @@ fn run_pipeline(mode: str, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Pro
         std.sys.Stdio.eprintln(USAGE)
         return 2
     }
-    if !ensure_temp_dir() {
-        std.sys.Stdio.eprintln("proto-normalize: cannot create temp directory ${TEMP_DIR}")
+    let temp_dir: str = resolve_temp_dir()
+    if !ensure_temp_dir(temp_dir) {
+        std.sys.Stdio.eprintln("proto-normalize: cannot create temp directory ${temp_dir}")
         return 1
     }
     let pid: u32 = std.sys.Process.pid()
-    let raw_path: str = "${TEMP_DIR}/proto-normalize-${pid}-raw.pb"
-    let normalized_path: str = "${TEMP_DIR}/proto-normalize-${pid}-normalized.pb"
+    let raw_path: str = "${temp_dir}/proto-normalize-${pid}-raw.pb"
+    let normalized_path: str = "${temp_dir}/proto-normalize-${pid}-normalized.pb"
 
     let protoc_args: Vec<str> = []
     protoc_args.push("--proto_path=${proto_path}")
