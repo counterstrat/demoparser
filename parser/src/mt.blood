@@ -190,7 +190,7 @@ pub fn parse_restricted_demo_mt(
     let stats = ParseStats {
         frames_first: shared.frames_first
         frames_second: 0u64
-        serializer_count: shared.ser.defs.len()
+        serializer_count: shared.ser.top_defs.len()
         class_count: if shared.cls_len > 0u32 { shared.cls_len.to_u64() - 1u64 } else { 0u64 }
         qf_count: shared.ser.qf.len()
         packet_entity_messages: 0u64
@@ -310,7 +310,7 @@ pub fn parse_restricted_demo_mt(
         skipped: total_skipped
     }
     let stream = EntitySparseStream.from_columns(move merged_cols)
-    RestrictedResult { stream, ticks: merged_ticks, stats }
+    RestrictedResult { stream, ticks: merged_ticks, stats, uniq_prop_names: [] }
 }
 
 fn bench_zero_parts(nseg: u64, total_rows: u64, width: u64) -> Vec<std.bytes.Bytes> {

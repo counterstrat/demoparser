@@ -308,15 +308,15 @@ test "entities decode kernel: steady-state zero heap allocations and buffer copi
     provide { std.sys.Host } {
         let huf = ent_read_huf()?
         let nodes: Vec<FieldNode> = []
-        nodes.push(FieldNode { kind: KIND_VALUE, decoder: DecoderKind.Unsigned, qf_idx: 0u32, inner: 0u32, ser_idx: -1i32, var_name: "x" })
+        nodes.push(FieldNode { kind: KIND_VALUE, decoder: DecoderKind.Unsigned, qf_idx: 0u32, inner: 0u32, ser_idx: -1i32, var_name: "x", element_base: "", prop_id: 0u32, full_name: "", should_parse: false, vec_depth: -1i8, collect_vec: false, vec_bytes: false, listen_emit: false, listen_name: "" })
         let first_fields: Vec<u32> = []
         first_fields.push(0u32)
         let defs: Vec<SerDef> = []
         defs.push(SerDef { name: "Test", fields: first_fields })
-        let sers = Serializers { defs, nodes, qf: [], by_name: Map.new<str, i32>() }
+        let sers = Serializers { defs, nodes, qf: [], by_name: new_serializer_map(), top_defs: [] }
         let entry_path: [i32; 7] = [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32]
         let entries: Vec<NeededEntry> = []
-        entries.push(NeededEntry { path: entry_path, last: 0u8, slot: SLOT_CELL_X })
+        entries.push(NeededEntry { path: entry_path, last: 0u8, slot: SLOT_CELL_X, prop_id: 0u32, wild: 0u8, index: 0u16, decoder: DecoderKind.Unsigned })
         let needed = NeededClass {
             has_needed: true
             bound: PathBound { path: entry_path, len: 1u8 }
@@ -892,12 +892,12 @@ test "entities adversarial: out-of-range field paths and path-count cap fail cle
     provide { std.sys.Host } {
         let huf = ent_read_huf()?
         let nodes: Vec<FieldNode> = []
-        nodes.push(FieldNode { kind: KIND_VALUE, decoder: DecoderKind.Unsigned, qf_idx: 0u32, inner: 0u32, ser_idx: -1i32, var_name: "x" })
+        nodes.push(FieldNode { kind: KIND_VALUE, decoder: DecoderKind.Unsigned, qf_idx: 0u32, inner: 0u32, ser_idx: -1i32, var_name: "x", element_base: "", prop_id: 0u32, full_name: "", should_parse: false, vec_depth: -1i8, collect_vec: false, vec_bytes: false, listen_emit: false, listen_name: "" })
         let fields: Vec<u32> = []
         fields.push(0u32)
         let defs: Vec<SerDef> = []
         defs.push(SerDef { name: "A", fields })
-        let sers = Serializers { defs, nodes, qf: [], by_name: Map.new<str, i32>() }
+        let sers = Serializers { defs, nodes, qf: [], by_name: new_serializer_map(), top_defs: [] }
         let fp_bad1 = FieldPath { path: [1i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], last: 0u8 }
         let bad1: bool = try { let _ = find_field_node(sers, 0i32, fp_bad1)?; false } catch { DemoParserError.IllegalPathOp => true, e => fail e }
         assert bad1
