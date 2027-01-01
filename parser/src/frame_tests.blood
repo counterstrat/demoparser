@@ -53,10 +53,10 @@ fn read_candidate_bytes(candidates: Vec<str>, missing_msg: str) -> Vec<u8> needs
 }
 
 fn read_golden_file(rel: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, TestAssetError } {
-    let a = "../golden/packets/${rel}"
-    let b = "spike/golden/packets/${rel}"
+    let a = "testdata/packets/${rel}"
+    let b = "parser/testdata/packets/${rel}"
     let candidates: Vec<str> = [a, b]
-    let missing = "missing golden file; regenerate with: cargo run -p counterstrat-demoparser --release --bin spike_frame_dump -- golden <test_demo> <large_demo> spike/golden/packets"
+    let missing = "missing golden file; regenerate with: cargo run -p counterstrat-demoparser --release --bin spike_frame_dump -- golden <test_demo> <large_demo> parser/testdata/packets"
     read_candidate_bytes(candidates, missing)?
 }
 

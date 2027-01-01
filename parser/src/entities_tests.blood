@@ -40,8 +40,8 @@ test "entities smoke restricted parse" {
 }
 
 fn ent_read_dense_golden() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, EntityTestError } {
-    let c: Vec<str> = ["../golden/entities/dense.bin.snappy", "spike/golden/entities/dense.bin.snappy"]
-    let compressed = ent_read_candidates(c, "missing spike/golden/entities/dense.bin.snappy; regenerate with cargo run -p counterstrat-demoparser --release --bin spike_golden_dump -- entities src/parser/test_demo.dem spike/golden/entities")?
+    let c: Vec<str> = ["testdata/entities/dense.bin.snappy", "parser/testdata/entities/dense.bin.snappy"]
+    let compressed = ent_read_candidates(c, "missing parser/testdata/entities/dense.bin.snappy; regenerate with cargo run -p counterstrat-demoparser --release --bin spike_golden_dump -- entities src/parser/test_demo.dem parser/testdata/entities")?
     try { snappy.decompress(compressed.view_of(), snappy.DEFAULT_MAX_OUT)? } catch { _e => fail EntityTestError.BadGolden }
 }
 
@@ -264,8 +264,8 @@ test "entities parity: sparse rehydrates to Rust dense frame on test_demo" {
 }
 
 fn ent_read_packet_sample() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, EntityTestError } {
-    let c: Vec<str> = ["../golden/entities/packet_entities_sample.bin", "spike/golden/entities/packet_entities_sample.bin"]
-    ent_read_candidates(c, "missing spike/golden/entities/packet_entities_sample.bin; regenerate with cargo run -p counterstrat-demoparser --release --bin spike_golden_dump -- entities src/parser/test_demo.dem spike/golden/entities")?
+    let c: Vec<str> = ["testdata/entities/packet_entities_sample.bin", "parser/testdata/entities/packet_entities_sample.bin"]
+    ent_read_candidates(c, "missing parser/testdata/entities/packet_entities_sample.bin; regenerate with cargo run -p counterstrat-demoparser --release --bin spike_golden_dump -- entities src/parser/test_demo.dem parser/testdata/entities")?
 }
 
 test "entities golden: per-message svc_PacketEntities sample decodes" {
@@ -649,8 +649,8 @@ fn ent_rehydrate_dense(batch: arrow.RecordBatch, ticks: Vec<u32>) -> Vec<DenseRo
 }
 
 fn ent_read_replay_context() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, EntityTestError } {
-    let c: Vec<str> = ["../golden/entities/replay_context.bin", "spike/golden/entities/replay_context.bin"]
-    ent_read_candidates(c, "missing spike/golden/entities/replay_context.bin; regenerate with cargo run -p counterstrat-demoparser --release --bin spike_golden_dump -- entities src/parser/test_demo.dem spike/golden/entities")?
+    let c: Vec<str> = ["testdata/entities/replay_context.bin", "parser/testdata/entities/replay_context.bin"]
+    ent_read_candidates(c, "missing parser/testdata/entities/replay_context.bin; regenerate with cargo run -p counterstrat-demoparser --release --bin spike_golden_dump -- entities src/parser/test_demo.dem parser/testdata/entities")?
 }
 
 test "entities replay: sample svc_PacketEntities buffers decode through entity delta path" {

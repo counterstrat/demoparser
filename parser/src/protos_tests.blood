@@ -396,8 +396,8 @@ fn pb_opt_hex(want: Option<str>) -> Option<Vec<u8>> {
 }
 
 fn pb_load_golden() -> GoldenProtosFile needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    let a = "../golden/protos/protos.json"
-    let b = "spike/golden/protos/protos.json"
+    let a = "testdata/protos/protos.json"
+    let b = "parser/testdata/protos/protos.json"
     let exists = try { std.sys.Fs.exists(a)? } catch { std.sys.IoError { .. } => false }
     let text = if exists {
         std.sys.Fs.read_text(a)?

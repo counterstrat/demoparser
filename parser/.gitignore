@@ -1,4 +1,9 @@
 .blood/
+*.so
+*.so.*
+*.dylib
+*.a
+*.wasm
 *.exe
 *.dll
 *.pdb

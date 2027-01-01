@@ -83,12 +83,12 @@ fn decode_hex(s: str) -> Vec<u8> {
 }
 
 fn read_golden_text() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let exists = try { std.sys.Fs.exists("../golden/read_bits.json")? } catch { std.sys.IoError { .. } => false }
+    let exists = try { std.sys.Fs.exists("testdata/read_bits.json")? } catch { std.sys.IoError { .. } => false }
     if exists {
-        let text = std.sys.Fs.read_text("../golden/read_bits.json")?
+        let text = std.sys.Fs.read_text("testdata/read_bits.json")?
         text
     } else {
-        let text = std.sys.Fs.read_text("spike/golden/read_bits.json")?
+        let text = std.sys.Fs.read_text("parser/testdata/read_bits.json")?
         text
     }
 }
