@@ -1310,3 +1310,54 @@ test "sendtables list_props: seeded state exposes sized prop_seen buffer" {
         assert st.prop_seen[0u64] == 1u8
     }
 }
+
+test "sendtables prop controller: wanted_prop_states-only filters expand dependencies in compute_needed" {
+    provide { std.sys.Host } {
+        let huf = st_read_huf()?
+        let ctx = st_read_replay()?
+        let c = ctx.view_of()
+        let off: u64 = 8u64
+        let st_len: u64 = std.bytes.load_u32_le(c, off).to_u64()
+        off += 4u64
+        let sendtables = c[off..off + st_len]
+        let states = Map.new<str, PropStateValue>()
+        states.insert("is_alive", PropStateValue.Bool(true))
+        states.insert("FIRE", PropStateValue.Bool(false))
+        states.insert("CCSTeam.m_iTeamNum", PropStateValue.U32(2u32))
+        states.insert("m_iClip1", PropStateValue.U32(30u32))
+        let cfg = PropConfig {
+            wanted_player_props: []
+            wanted_other_props: []
+            wanted_prop_states: states
+            real_name_to_og_name: Map.new<str, str>()
+            wanted_events: []
+            parse_projectiles: false
+            parse_weapons: false
+            parse_grenades: false
+            vector_props_as_lists: false
+            list_props: false
+        }
+        let st = ParserState.new_with_config(huf.view_of(), cfg)
+        load_sendtables_payload(mut st, sendtables)?
+        assert st.pc.wanted_prop_state_infos.len() >= 4u64
+        let sp = st.pc.special_ids
+        let life_id: u32 = sp.life_state ?? 0u32
+        assert life_id != 0u32
+        assert st.needed.contains(life_id)
+        let buttons_id: u32 = sp.buttons ?? 0u32
+        assert buttons_id != 0u32
+        assert st.needed.contains(buttons_id)
+        let team_pointer_id: u32 = sp.player_team_pointer ?? 0u32
+        assert team_pointer_id != 0u32
+        assert st.needed.contains(team_pointer_id)
+        let active_weapon_id: u32 = sp.active_weapon ?? 0u32
+        let item_def_id: u32 = sp.item_def ?? 0u32
+        assert active_weapon_id != 0u32 && item_def_id != 0u32
+        assert st.needed.contains(active_weapon_id)
+        assert st.needed.contains(item_def_id)
+        // The state-filter bases themselves are also needed.
+        for i in 0u64..st.pc.wanted_prop_state_infos.len() {
+            assert st.needed.contains(st.pc.wanted_prop_state_infos[i].base.id)
+        }
+    }
+}

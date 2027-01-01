@@ -1070,9 +1070,11 @@ pub fn compute_needed(pc: PropController, cfg: PropConfig) -> NeededSet {
         }
         add_opt_id(mut ids, sp.pawn_lifetime_start)
     }
-    for i in 0u64..pc.prop_infos.len() {
-        let p = pc.prop_infos[i].clone()
-        if p.prop_type == PropType.Team {
+    for pass in 0u64..2u64 {
+        let n: u64 = if pass == 0u64 { pc.prop_infos.len() } else { pc.wanted_prop_state_infos.len() }
+        for i in 0u64..n {
+            let p: PropInfo = if pass == 0u64 { pc.prop_infos[i].clone() } else { pc.wanted_prop_state_infos[i].base.clone() }
+            if p.prop_type == PropType.Team {
             add_opt_id(mut ids, sp.player_team_pointer)
         } else if p.prop_type == PropType.Weapon {
             add_opts(mut ids, [sp.active_weapon, sp.item_def, .None, .None, .None, .None], 2u64)
@@ -1122,6 +1124,7 @@ pub fn compute_needed(pc: PropController, cfg: PropConfig) -> NeededSet {
                 everything = true
             }
         }
+    }
     }
     if vec_has_str(pc.wanted_player_props, "inventory") {
         add_opts(mut ids, [sp.active_weapon, sp.item_def, .None, .None, .None, .None], 2u64)
