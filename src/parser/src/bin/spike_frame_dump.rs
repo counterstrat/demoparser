@@ -173,6 +173,10 @@ struct RegEntry {
 #[derive(Clone, Default)]
 struct RegTable {
     name: String,
+    user_data_fixed: bool,
+    user_data_size_bits: u32,
+    flags: i32,
+    var_bit_counts: bool,
     entries: Vec<RegEntry>,
     index: std::collections::HashMap<String, usize>,
 }
@@ -181,9 +185,19 @@ impl RegTable {
     fn new(name: String) -> Self {
         RegTable {
             name,
+            user_data_fixed: false,
+            user_data_size_bits: 0,
+            flags: 0,
+            var_bit_counts: false,
             entries: Vec::new(),
             index: std::collections::HashMap::new(),
         }
+    }
+    fn set_meta(&mut self, meta: &TableMeta) {
+        self.user_data_fixed = meta.user_data_fixed;
+        self.user_data_size_bits = meta.user_data_size_bits;
+        self.flags = meta.flags;
+        self.var_bit_counts = meta.var_bit_counts;
     }
     fn upsert(&mut self, key: String, value: Vec<u8>) {
         if let Some(&pos) = self.index.get(&key) {
@@ -492,6 +506,7 @@ fn parse_table_t(
 ) -> Result<(), String> {
     out.tables += 1;
     let mut name = String::new();
+    let mut flags = 0i32;
     let mut items: Vec<&[u8]> = Vec::new();
     let mut pb = Pb::new(bytes);
     while let Some((field, val)) = pb.next()? {
@@ -508,13 +523,15 @@ fn parse_table_t(
                 parse_items_t(item, out, true)?;
                 out.clientside_items += 1;
             }
-            4 => {
-                let _ = expect_varint(val, "table_flags")?;
-            }
+            4 => flags = expect_varint(val, "table_flags")? as u32 as i32,
             _ => {}
         }
     }
+    let existed = registry.table_index(&name).is_some();
     let tid = registry.ensure_table(name);
+    if !existed {
+        registry.tables[tid].flags = flags;
+    }
     for item in items {
         let (key, data) = parse_table_item(item)?;
         registry.tables[tid].upsert(key, data);
@@ -786,6 +803,7 @@ fn parse_create_stringtable(
     };
     registry.proto_names.push(msg.name.clone());
     let tid = registry.ensure_table(msg.name.clone());
+    registry.tables[tid].set_meta(&meta);
     parse_stringtable_entries(
         &data,
         msg.num_entries,
@@ -1491,6 +1509,10 @@ fn write_registry_tables(out: &mut String, registry: &Registry) {
         }
         out.push('{');
         write_str_field(out, "name", &table.name, true);
+        write_bool_field(out, "user_data_fixed", table.user_data_fixed, true);
+        write_u64_field(out, "user_data_size_bits", table.user_data_size_bits as u64, true);
+        write_i64_field(out, "flags", table.flags as i64, true);
+        write_bool_field(out, "var_bit_counts", table.var_bit_counts, true);
         write_u64_field(out, "entry_count", table.entries.len() as u64, true);
         key(out, "entries");
         out.push('[');
@@ -1617,6 +1639,16 @@ fn first_pass_json(path: &Path) -> Result<String, String> {
     write_u64_field(&mut out, "file_len", bytes.len() as u64, true);
     write_u64_field(&mut out, "fullpacket_offsets_len", shared.fullpacket_offsets.len() as u64, true);
     write_u64_field(&mut out, "fullpacket_ticks_len", shared.fullpacket_ticks.len() as u64, true);
+    key(&mut out, "fullpacket_ticks");
+    out.push('[');
+    for (i, tick) in shared.fullpacket_ticks.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write!(out, "{}", tick).unwrap();
+    }
+    out.push(']');
+    out.push(',');
     write_u64_field(&mut out, "string_tables_len", shared.string_tables.len() as u64, true);
     write_u64_field(&mut out, "baselines_len", shared.baselines.len() as u64, true);
     write_u64_field(&mut out, "stringtable_players_len", shared.stringtable_players.len() as u64, true);

@@ -764,6 +764,10 @@ pub fn ParserState.new_seeded(shared: ParserState) -> ParserState {
             prop_seen.push(0u8)
         }
     }
+    let seeded_tables: Vec<StringTable> = Vec.with_capacity(shared.string_tables.len())
+    for i in 0u64..shared.string_tables.len() {
+        seeded_tables.push(StringTable.metadata_only(shared.string_tables[i]))
+    }
     ParserState {
         config: shared.config.clone()
         pc: shared.pc.clone()
@@ -777,7 +781,7 @@ pub fn ParserState.new_seeded(shared: ParserState) -> ParserState {
         cls_by_id: shared.cls_by_id.clone()
         huf: shared.huf.clone()
         baselines: shared.baselines.clone()
-        string_tables: shared.string_tables.clone()
+        string_tables: seeded_tables
         proto_table_names: shared.proto_table_names.clone()
         stringtable_players: shared.stringtable_players.clone()
         ge_list: shared.ge_list.clone()
@@ -984,10 +988,6 @@ priv fn load_class_info_payload(mut st: ParserState, payload: [u8]) fails { Demo
     st.cls_by_id = by_id
 }
 
-priv fn parse_create_stringtable_first(mut st: ParserState, msg_bytes: [u8]) fails { DemoParserError } {
-    parse_create_stringtable_second(mut st, msg_bytes)?
-}
-
 priv fn parse_update_stringtable_first(mut st: ParserState, msg_bytes: [u8]) fails { DemoParserError } {
     let msg: CSVCMsg_UpdateStringTable = try { CSVCMsg_UpdateStringTable.decode(msg_bytes, proto.Options.standard())? } catch { _e => fail DemoParserError.MalformedMessage }
     let tid: i32 = msg.table_id ?? 0i32
@@ -1001,11 +1001,11 @@ priv fn parse_update_stringtable_first(mut st: ParserState, msg_bytes: [u8]) fai
     }
     let t: u64 = table_idx ?? 0u64
     let data: Vec<u8> = msg.string_data ?? []
-    decode_string_table_entries(data.view_of(), msg.num_changed_entries ?? 0i32, mut st, t)?
+    decode_string_table_entries(data.view_of(), msg.num_changed_entries ?? 0i32, mut st, t, true)?
     st.string_table_updates += 1u64
 }
 
-priv fn parse_create_stringtable_second(mut st: ParserState, msg_bytes: [u8]) fails { DemoParserError } {
+priv fn parse_create_stringtable_second(mut st: ParserState, msg_bytes: [u8], retain_entries: bool) fails { DemoParserError } {
     let msg: CSVCMsg_CreateStringTable = try { CSVCMsg_CreateStringTable.decode(msg_bytes, proto.Options.standard())? } catch { _e => fail DemoParserError.MalformedMessage }
     let name: str = msg.name ?? ""
     let kind: u8 = table_kind(name)
@@ -1026,7 +1026,12 @@ priv fn parse_create_stringtable_second(mut st: ParserState, msg_bytes: [u8]) fa
     let n_updates: i32 = msg.num_entries ?? 0i32
     st.proto_table_names.push(name.clone())
     let tid: u64 = ensure_string_table(mut st, name, meta)
-    decode_string_table_entries(data.view_of(), n_updates, mut st, tid)?
+    st.string_tables[tid].kind = meta.kind
+    st.string_tables[tid].user_data_fixed = meta.user_data_fixed
+    st.string_tables[tid].user_data_size = meta.user_data_size
+    st.string_tables[tid].flags = meta.flags
+    st.string_tables[tid].var_bit_counts = meta.var_bit_counts
+    decode_string_table_entries(data.view_of(), n_updates, mut st, tid, retain_entries)?
     st.string_table_creates += 1u64
 }
 
@@ -1043,7 +1048,7 @@ priv fn parse_update_stringtable_second(mut st: ParserState, msg_bytes: [u8]) fa
     }
     let tid: u64 = table_idx ?? 0u64
     let data: Vec<u8> = msg.string_data ?? []
-    decode_string_table_entries(data.view_of(), msg.num_changed_entries ?? 0i32, mut st, tid)?
+    decode_string_table_entries(data.view_of(), msg.num_changed_entries ?? 0i32, mut st, tid, false)?
     st.string_table_updates += 1u64
 }
 
@@ -1415,7 +1420,7 @@ priv fn parse_packet_scratch(mut st: ParserState, data: [u8], first_pass: bool, 
             if mt == 44u32 || mt == 45u32 || mt == 51u32 || mt == 205u32 || mt == 6u32 {
                 r.read_n_bytes_into(mut msg_buf, size.to_u64())?
                 if mt == 44u32 {
-                    parse_create_stringtable_first(mut st, msg_buf.view_of())?
+                    parse_create_stringtable_second(mut st, msg_buf.view_of(), true)?
                 } else if mt == 45u32 {
                     parse_update_stringtable_first(mut st, msg_buf.view_of())?
                 } else if mt == 205u32 {
@@ -1443,7 +1448,7 @@ priv fn parse_packet_scratch(mut st: ParserState, data: [u8], first_pass: bool, 
                             collect_rows(mut st)?
                         }
                     } else if mt == 44u32 {
-                        parse_create_stringtable_second(mut st, msg_buf.view_of())?
+                        parse_create_stringtable_second(mut st, msg_buf.view_of(), false)?
                     } else if mt == 45u32 {
                         parse_update_stringtable_second(mut st, msg_buf.view_of())?
                     } else {
@@ -1564,7 +1569,7 @@ priv fn dispatch_frame(mut st: ParserState, msg_type: u32, payload: [u8], first_
         } else if msg_type == 13u32 {
             st.string_tables.clear()
             st.proto_table_names.clear()
-            parse_demo_full_packet_tables_first(mut st, payload)?
+            parse_demo_full_packet_tables_side_effects(mut st, payload)?
             let range: DataRange = parse_demo_full_packet_packet_range(payload)?
             if range.len > 0u64 {
                 let data = payload[range.start..range.start + range.len]

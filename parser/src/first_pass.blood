@@ -103,6 +103,16 @@ pub fn StringTable.new(name: str, meta: TableMetaEntry) -> StringTable {
     }
 }
 
+pub fn StringTable.metadata_only(table: StringTable) -> StringTable {
+    StringTable.new(table.name, TableMetaEntry {
+        kind: table.kind
+        user_data_fixed: table.user_data_fixed
+        user_data_size: table.user_data_size
+        flags: table.flags
+        var_bit_counts: table.var_bit_counts
+    })
+}
+
 pub fn new_ge_list() -> GeList {
     GeList {
         descriptors: Map.new<i32, GeDescriptor>()
@@ -340,22 +350,30 @@ pub fn table_upsert_entry(mut st: ParserState, tid: u64, move key: str, move val
     pos
 }
 
+priv fn apply_stringtable_side_effect(mut st: ParserState, kind: u8, key: str, move value: Vec<u8>) {
+    if kind == TK_INSTANCEBASELINE {
+        if parse_ascii_u32_str(key) is .Some(cls_id) {
+            st.baselines.set(cls_id, move value)
+        }
+    } else if kind == TK_USERINFO {
+        if parse_userinfo_value(value.view_of()) is .Some(pl) {
+            if pl.steamid != 0u64 {
+                st.stringtable_players.insert(pl.userid, move pl)
+            }
+        }
+    }
+}
+
 pub fn record_stringtable_entry(mut st: ParserState, tid: u64, move key: str, move value: Vec<u8>) -> () {
     let pos: u64 = table_upsert_entry(mut st, tid, move key, move value)
     let kind: u8 = st.string_tables[tid].kind
     if kind == TK_INSTANCEBASELINE {
         let k: str = st.string_tables[tid].entries[pos].key.clone()
-        if parse_ascii_u32_str(k) is .Some(cls_id) {
-            let v: Vec<u8> = st.string_tables[tid].entries[pos].value.clone()
-            st.baselines.set(cls_id, move v)
-        }
+        let v: Vec<u8> = st.string_tables[tid].entries[pos].value.clone()
+        apply_stringtable_side_effect(mut st, kind, k, move v)
     } else if kind == TK_USERINFO {
         let v: Vec<u8> = st.string_tables[tid].entries[pos].value.clone()
-        if parse_userinfo_value(v.view_of()) is .Some(pl) {
-            if pl.steamid != 0u64 {
-                st.stringtable_players.insert(pl.userid, move pl)
-            }
-        }
+        apply_stringtable_side_effect(mut st, kind, "", move v)
     }
 }
 
@@ -375,7 +393,8 @@ pub fn decode_string_table_entries(
     data: [u8],
     n_updates: i32,
     mut st: ParserState,
-    tid: u64
+    tid: u64,
+    retain_entries: bool
 ) fails { DemoParserError } {
     if n_updates <= 0i32 {
         return
@@ -384,6 +403,7 @@ pub fn decode_string_table_entries(
     if n_updates.to_u64() > r.bits_remaining() {
         fail DemoParserError.MalformedMessage
     }
+    let kind: u8 = st.string_tables[tid].kind
     let user_data_fixed: bool = st.string_tables[tid].user_data_fixed
     let user_data_size: i32 = st.string_tables[tid].user_data_size
     let flags: i32 = st.string_tables[tid].flags
@@ -441,7 +461,11 @@ pub fn decode_string_table_entries(
                     raw
                 }
             }
-            record_stringtable_entry(mut st, tid, move key, move value)
+            if retain_entries {
+                record_stringtable_entry(mut st, tid, move key, move value)
+            } else {
+                apply_stringtable_side_effect(mut st, kind, key, move value)
+            }
         }
     }
 }
@@ -461,7 +485,7 @@ priv fn parse_table_item_first(item: [u8]) -> (str, Vec<u8>) fails { DemoParserE
     (key, data)
 }
 
-priv fn parse_demo_table_first(mut st: ParserState, bytes: [u8]) fails { DemoParserError } {
+priv fn parse_demo_table(mut st: ParserState, bytes: [u8], retain_entries: bool) fails { DemoParserError } {
     let name: str = ""
     let flags: i32 = 0i32
     let pos: u64 = 0u64
@@ -473,42 +497,62 @@ priv fn parse_demo_table_first(mut st: ParserState, bytes: [u8]) fails { DemoPar
             flags = f.varint.to_u32().to_i32()
         }
     }
-    let meta = TableMetaEntry {
-        kind: table_kind(name)
-        user_data_fixed: false
-        user_data_size: 0i32
-        flags
-        var_bit_counts: false
+    let kind: u8 = table_kind(name)
+    let tid: u64 = if retain_entries {
+        ensure_string_table(mut st, name, TableMetaEntry {
+            kind
+            user_data_fixed: false
+            user_data_size: 0i32
+            flags
+            var_bit_counts: false
+        })
+    } else {
+        0u64
     }
-    let tid: u64 = ensure_string_table(mut st, name, meta)
     let ipos: u64 = 0u64
     while ipos < bytes.len() {
         let f: WireField = wire_next(bytes, mut ipos)?
         if f.field == 2u32 && f.wire == 2u32 {
             let (key, value) = parse_table_item_first(bytes[f.start..f.start + f.len])?
-            record_stringtable_entry(mut st, tid, move key, move value)
+            if retain_entries {
+                record_stringtable_entry(mut st, tid, move key, move value)
+            } else {
+                apply_stringtable_side_effect(mut st, kind, key, move value)
+            }
+        }
+    }
+}
+
+priv fn parse_demo_string_tables_entries(mut st: ParserState, payload: [u8], retain_entries: bool) fails { DemoParserError } {
+    let pos: u64 = 0u64
+    while pos < payload.len() {
+        let f: WireField = wire_next(payload, mut pos)?
+        if f.field == 1u32 && f.wire == 2u32 {
+            parse_demo_table(mut st, payload[f.start..f.start + f.len], retain_entries)?
         }
     }
 }
 
 pub fn parse_demo_string_tables_first(mut st: ParserState, payload: [u8]) fails { DemoParserError } {
+    parse_demo_string_tables_entries(mut st, payload, true)?
+}
+
+priv fn parse_demo_full_packet_tables(mut st: ParserState, payload: [u8], retain_entries: bool) fails { DemoParserError } {
     let pos: u64 = 0u64
     while pos < payload.len() {
         let f: WireField = wire_next(payload, mut pos)?
         if f.field == 1u32 && f.wire == 2u32 {
-            parse_demo_table_first(mut st, payload[f.start..f.start + f.len])?
+            parse_demo_string_tables_entries(mut st, payload[f.start..f.start + f.len], retain_entries)?
         }
     }
 }
 
 pub fn parse_demo_full_packet_tables_first(mut st: ParserState, payload: [u8]) fails { DemoParserError } {
-    let pos: u64 = 0u64
-    while pos < payload.len() {
-        let f: WireField = wire_next(payload, mut pos)?
-        if f.field == 1u32 && f.wire == 2u32 {
-            parse_demo_string_tables_first(mut st, payload[f.start..f.start + f.len])?
-        }
-    }
+    parse_demo_full_packet_tables(mut st, payload, true)?
+}
+
+pub fn parse_demo_full_packet_tables_side_effects(mut st: ParserState, payload: [u8]) fails { DemoParserError } {
+    parse_demo_full_packet_tables(mut st, payload, false)?
 }
 
 pub fn finalize_first_pass(mut st: ParserState) fails { DemoParserError } {
