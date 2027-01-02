@@ -650,9 +650,15 @@ pub struct ParserState {
     pub cls_root_ser: Vec<i32>,
     pub cls_kind: Vec<u8>,
     pub cls_needed: Vec<NeededClass>,
+    pub cls_by_id: Vec<ClassEntry>,
     pub huf: Vec<u8>,
     pub baselines: BaselineStore,
-    pub st_tables: Vec<TableMetaEntry>,
+    pub string_tables: Vec<StringTable>,
+    pub proto_table_names: Vec<str>,
+    pub stringtable_players: Map<i32, PlayerInfo>,
+    pub ge_list: GeList,
+    pub header: DemoHeader,
+    pub convars: std.SecureMap<str, str>,
     pub entities: Vec<EntityState>,
     pub players: Vec<PlayerMetaData>,
     pub paths: Vec<FieldPath>,
@@ -670,6 +676,7 @@ pub struct ParserState {
     pub string_table_updates: u64,
     pub decode_calls: u64,
     pub fullpacket_offsets: Vec<u64>,
+    pub fullpacket_ticks: Vec<i32>,
     pub seed_fullpacket_entities: bool,
 }
 
@@ -710,9 +717,15 @@ pub fn ParserState.new_with_config(huf_bytes: [u8], config: PropConfig) -> Parse
         cls_root_ser: []
         cls_kind: []
         cls_needed: []
+        cls_by_id: []
         huf
         baselines: BaselineStore.new()
-        st_tables: []
+        string_tables: []
+        proto_table_names: []
+        stringtable_players: Map.new<i32, PlayerInfo>()
+        ge_list: new_ge_list()
+        header: empty_demo_header()
+        convars: new_convar_map()
         entities
         players: []
         paths
@@ -730,6 +743,7 @@ pub fn ParserState.new_with_config(huf_bytes: [u8], config: PropConfig) -> Parse
         string_table_updates: 0u64
         decode_calls: 0u64
         fullpacket_offsets: []
+        fullpacket_ticks: []
         seed_fullpacket_entities: false
     }
 }
@@ -760,9 +774,15 @@ pub fn ParserState.new_seeded(shared: ParserState) -> ParserState {
         cls_root_ser: shared.cls_root_ser.clone()
         cls_kind: shared.cls_kind.clone()
         cls_needed: shared.cls_needed.clone()
+        cls_by_id: shared.cls_by_id.clone()
         huf: shared.huf.clone()
         baselines: shared.baselines.clone()
-        st_tables: shared.st_tables.clone()
+        string_tables: shared.string_tables.clone()
+        proto_table_names: shared.proto_table_names.clone()
+        stringtable_players: shared.stringtable_players.clone()
+        ge_list: shared.ge_list.clone()
+        header: shared.header.clone()
+        convars: shared.convars.clone()
         entities
         players: []
         paths
@@ -780,6 +800,7 @@ pub fn ParserState.new_seeded(shared: ParserState) -> ParserState {
         string_table_updates: 0u64
         decode_calls: 0u64
         fullpacket_offsets: []
+        fullpacket_ticks: []
         seed_fullpacket_entities: false
     }
 }
@@ -915,6 +936,7 @@ priv fn load_class_info_payload(mut st: ParserState, payload: [u8]) fails { Demo
     let root_sers: Vec<i32> = Vec.with_capacity(cls_len.to_u64())
     let kinds: Vec<u8> = Vec.with_capacity(cls_len.to_u64())
     let neededs: Vec<NeededClass> = Vec.with_capacity(cls_len.to_u64())
+    let by_id: Vec<ClassEntry> = Vec.with_capacity(cls_len.to_u64())
     let used: Vec<str> = []
     for cid in 0u32..cls_len {
         let nm: str = ""
@@ -929,6 +951,7 @@ priv fn load_class_info_payload(mut st: ParserState, payload: [u8]) fails { Demo
         let root_ser: i32 = -1i32
         let kind: u8 = 0u8
         let needed: NeededClass = empty_needed_class()
+        let attached: str = "None"
         if found && nm.len() > 0u64 {
             let already: bool = for u in 0u64..used.len() {
                 if used[u] == nm {
@@ -941,6 +964,7 @@ priv fn load_class_info_payload(mut st: ParserState, payload: [u8]) fails { Demo
                 if st.ser.by_name.get_cloned_str(nm) is .Some(si) {
                     used.push(nm.clone())
                     root_ser = si
+                    attached = nm.clone()
                     if nm == "CCSPlayerController" {
                         kind = 1u8
                     }
@@ -951,51 +975,33 @@ priv fn load_class_info_payload(mut st: ParserState, payload: [u8]) fails { Demo
         root_sers.push(root_ser)
         kinds.push(kind)
         neededs.push(move needed)
+        by_id.push(ClassEntry { class_id: cid, name: attached, serializer: root_ser })
     }
     st.cls_len = cls_len
     st.cls_root_ser = root_sers
     st.cls_kind = kinds
     st.cls_needed = neededs
+    st.cls_by_id = by_id
 }
 
 priv fn parse_create_stringtable_first(mut st: ParserState, msg_bytes: [u8]) fails { DemoParserError } {
-    let msg: CSVCMsg_CreateStringTable = try { CSVCMsg_CreateStringTable.decode(msg_bytes, proto.Options.standard())? } catch { _e => fail DemoParserError.MalformedMessage }
-    let name: str = msg.name ?? ""
-    let kind: u8 = table_kind(name)
-    if kind == TK_OTHER {
-        return
-    }
-    let raw: Vec<u8> = msg.string_data ?? []
-    let compressed: bool = msg.data_compressed ?? false
-    let data: Vec<u8> = if compressed {
-        try { snappy.decompress(raw.view_of(), snappy.DEFAULT_MAX_OUT)? } catch { _e => fail DemoParserError.MalformedMessage }
-    } else {
-        raw
-    }
-    let meta = TableMetaEntry {
-        kind
-        user_data_fixed: msg.user_data_fixed_size ?? false
-        user_data_size: msg.user_data_size ?? 0i32
-        flags: msg.flags ?? 0i32
-        var_bit_counts: msg.using_varint_bitcounts ?? false
-    }
-    let n_updates: i32 = msg.num_entries ?? 0i32
-    parse_string_table_entries(data.view_of(), n_updates, meta, mut st.baselines)?
-    st.st_tables.push(meta)
-    st.string_table_creates += 1u64
+    parse_create_stringtable_second(mut st, msg_bytes)?
 }
 
 priv fn parse_update_stringtable_first(mut st: ParserState, msg_bytes: [u8]) fails { DemoParserError } {
     let msg: CSVCMsg_UpdateStringTable = try { CSVCMsg_UpdateStringTable.decode(msg_bytes, proto.Options.standard())? } catch { _e => fail DemoParserError.MalformedMessage }
     let tid: i32 = msg.table_id ?? 0i32
-    if tid < 0i32 || tid.to_u64() >= st.st_tables.len() {
+    if tid < 0i32 || tid.to_u64() >= st.proto_table_names.len() {
         fail DemoParserError.StringTableNotFound
     }
-    let meta = st.st_tables[tid.to_u64()]
+    let name: str = st.proto_table_names[tid.to_u64()].clone()
+    let table_idx = find_string_table(st, name)
+    if table_idx is .None {
+        fail DemoParserError.StringTableNotFound
+    }
+    let t: u64 = table_idx ?? 0u64
     let data: Vec<u8> = msg.string_data ?? []
-    let n_updates: i32 = msg.num_changed_entries ?? 0i32
-    parse_string_table_entries(data.view_of(), n_updates, meta, mut st.baselines)?
-    st.st_tables.push(meta)
+    decode_string_table_entries(data.view_of(), msg.num_changed_entries ?? 0i32, mut st, t)?
     st.string_table_updates += 1u64
 }
 
@@ -1018,22 +1024,26 @@ priv fn parse_create_stringtable_second(mut st: ParserState, msg_bytes: [u8]) fa
         var_bit_counts: msg.using_varint_bitcounts ?? false
     }
     let n_updates: i32 = msg.num_entries ?? 0i32
-    parse_string_table_entries(data.view_of(), n_updates, meta, mut st.baselines)?
-    st.st_tables.push(meta)
+    st.proto_table_names.push(name.clone())
+    let tid: u64 = ensure_string_table(mut st, name, meta)
+    decode_string_table_entries(data.view_of(), n_updates, mut st, tid)?
     st.string_table_creates += 1u64
 }
 
 priv fn parse_update_stringtable_second(mut st: ParserState, msg_bytes: [u8]) fails { DemoParserError } {
     let msg: CSVCMsg_UpdateStringTable = try { CSVCMsg_UpdateStringTable.decode(msg_bytes, proto.Options.standard())? } catch { _e => fail DemoParserError.MalformedMessage }
-    let tid: i32 = msg.table_id ?? 0i32
-    if tid < 0i32 || tid.to_u64() >= st.st_tables.len() {
+    let tid_i: i32 = msg.table_id ?? 0i32
+    if tid_i < 0i32 || tid_i.to_u64() >= st.proto_table_names.len() {
         return
     }
-    let meta = st.st_tables[tid.to_u64()]
+    let name: str = st.proto_table_names[tid_i.to_u64()].clone()
+    let table_idx = find_string_table(st, name)
+    if table_idx is .None {
+        return
+    }
+    let tid: u64 = table_idx ?? 0u64
     let data: Vec<u8> = msg.string_data ?? []
-    let n_updates: i32 = msg.num_changed_entries ?? 0i32
-    parse_string_table_entries(data.view_of(), n_updates, meta, mut st.baselines)?
-    st.st_tables.push(meta)
+    decode_string_table_entries(data.view_of(), msg.num_changed_entries ?? 0i32, mut st, tid)?
     st.string_table_updates += 1u64
 }
 
@@ -1402,14 +1412,19 @@ priv fn parse_packet_scratch(mut st: ParserState, data: [u8], first_pass: bool, 
         let mt: u32 = r.read_u_bit_var()
         let size: u32 = r.read_varint()
         if first_pass {
-            if mt == 44u32 || mt == 45u32 || mt == 51u32 {
+            if mt == 44u32 || mt == 45u32 || mt == 51u32 || mt == 205u32 || mt == 6u32 {
                 r.read_n_bytes_into(mut msg_buf, size.to_u64())?
                 if mt == 44u32 {
                     parse_create_stringtable_first(mut st, msg_buf.view_of())?
                 } else if mt == 45u32 {
                     parse_update_stringtable_first(mut st, msg_buf.view_of())?
+                } else if mt == 205u32 {
+                    apply_game_event_list_first(mut st, msg_buf.view_of())?
+                } else if mt == 6u32 {
+                    parse_setconvar_first(mut st, msg_buf.view_of())?
                 } else {
-                    st.st_tables.clear()
+                    st.string_tables.clear()
+                    st.proto_table_names.clear()
                 }
             } else {
                 skip_net_bytes(mut r, size)?
@@ -1432,7 +1447,8 @@ priv fn parse_packet_scratch(mut st: ParserState, data: [u8], first_pass: bool, 
                     } else if mt == 45u32 {
                         parse_update_stringtable_second(mut st, msg_buf.view_of())?
                     } else {
-                        st.st_tables.clear()
+                        st.string_tables.clear()
+                        st.proto_table_names.clear()
                     }
                 }
             } else {
@@ -1497,9 +1513,10 @@ priv fn walk_demo_frames(mut st: ParserState, demo: [u8], first_pass: bool) fail
         }
         if first_pass && msg_type == 13u32 {
             st.fullpacket_offsets.push(frame_start)
+            st.fullpacket_ticks.push(tick.to_i32())
         }
         let handle_frame: bool = if first_pass {
-            msg_type == 4u32 || msg_type == 5u32 || msg_type == 8u32 || msg_type == 13u32
+            msg_type == 1u32 || msg_type == 4u32 || msg_type == 5u32 || msg_type == 6u32 || msg_type == 7u32 || msg_type == 8u32 || msg_type == 13u32
         } else {
             msg_type == 7u32 || msg_type == 8u32 || msg_type == 13u32
         }
@@ -1520,18 +1537,22 @@ priv fn walk_demo_frames(mut st: ParserState, demo: [u8], first_pass: bool) fail
 
 priv fn dispatch_frame(mut st: ParserState, msg_type: u32, payload: [u8], first_pass: bool, mut msg_buf: Vec<u8>) fails { DemoParserError } {
     if first_pass {
-        if msg_type == 4u32 {
+        if msg_type == 1u32 {
+            parse_demo_header_first(mut st, payload)?
+        } else if msg_type == 4u32 {
             load_sendtables_payload(mut st, payload)?
         } else if msg_type == 5u32 {
             load_class_info_payload(mut st, payload)?
-        } else if msg_type == 8u32 {
+        } else if msg_type == 6u32 {
+            parse_demo_string_tables_first(mut st, payload)?
+        } else if msg_type == 7u32 || msg_type == 8u32 {
             let range: DataRange = parse_demo_packet_data_range(payload)?
             if range.len > 0u64 {
                 let data = payload[range.start..range.start + range.len]
                 parse_packet_scratch(mut st, data, true, false, mut msg_buf)?
             }
         } else if msg_type == 13u32 {
-            parse_demo_full_packet_string_table(payload, mut st.baselines)?
+            parse_demo_full_packet_tables_first(mut st, payload)?
         }
     } else {
         if msg_type == 7u32 || msg_type == 8u32 {
@@ -1541,8 +1562,9 @@ priv fn dispatch_frame(mut st: ParserState, msg_type: u32, payload: [u8], first_
                 parse_packet_scratch(mut st, data, false, false, mut msg_buf)?
             }
         } else if msg_type == 13u32 {
-            st.st_tables.clear()
-            parse_demo_full_packet_string_table(payload, mut st.baselines)?
+            st.string_tables.clear()
+            st.proto_table_names.clear()
+            parse_demo_full_packet_tables_first(mut st, payload)?
             let range: DataRange = parse_demo_full_packet_packet_range(payload)?
             if range.len > 0u64 {
                 let data = payload[range.start..range.start + range.len]
@@ -1575,6 +1597,7 @@ pub fn parse_restricted_first_pass_with_config(demo: [u8], huf_bytes: [u8], conf
     }
     let st = ParserState.new_with_config(huf_bytes, config)
     walk_demo_frames(mut st, demo, true)?
+    finalize_first_pass(mut st)?
     st
 }
 
@@ -1679,6 +1702,7 @@ pub fn parse_restricted_demo_with_config(demo: [u8], huf_bytes: [u8], config: Pr
     }
     let st = ParserState.new_with_config(huf_bytes, config)
     walk_demo_frames(mut st, demo, true)?
+    finalize_first_pass(mut st)?
     walk_demo_frames(mut st, demo, false)?
     let stats = ParseStats {
         frames_first: st.frames_first

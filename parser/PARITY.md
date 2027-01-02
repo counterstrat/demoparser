@@ -44,6 +44,22 @@ All trigger only on corrupt inputs; valid demos and golden fixtures are unchange
 
 `src/entities.blood`: `gather_extra_info` deduplicates/merges players by the composite identity `(steamid, identity entity)` where the identity entity is the controller entity when present, otherwise the pawn entity (`player_identity_entity`). Distinct absent-steamid bots with different controller/pawn entities therefore coexist as separate players. Rust's `should_remove` matches only on `steamid` (and skips/replaces rows by steamid alone), so bots that share steamid `0` collapse into one roster entry. Overlaps with the planned Bot admission divergence (#58); this entry records the current spike behavior.
 
+### 8. Superset first-pass stringtable registry
+
+`src/entities.blood`, `src/first_pass.blood`: the first-pass snapshot tracks **every** stringtable, not just `instancebaseline`/`userinfo`, with entries retained (`key` + decompressed `value`, keyed by name and updated in place by table id) across signon `DemSignonPacket`, in-match `DemPacket`, `DemStringTables` frames, and the fullpacket `string_table` field; `svc_ClearAllStringTables` clears the registry and protocol table-id list. Entry values compressed at the wire level are decompressed at parse time. Rust's first pass keeps only `instancebaseline`/`userinfo` table metadata and prunes all entries in `SharedFirstPass::into_shared` (`StringTable::without_data`), leaving update dispatch and snapshot reads to the second pass. Blood's `svc_UpdateStringTable` updates the addressed table in place; Rust pushes a new registry-shaped copy on every update. Scope: superset snapshot data; existing queries/rows are unchanged and `test_demo.dem` parity is checked against the extended dev oracle (`rust_default_first_pass.json`), whose registry is collected by walking the same frames in `spike_frame_dump.rs`.
+
+### 9. First-pass convar capture
+
+`src/entities.blood`, `src/first_pass.blood`: the first pass captures `net_SetConVar` into a `name -> value` map exposed in the snapshot. Rust parses `net_SetConVar` only in the second pass (turning each entry into a `server_cvar` game event when requested); its `DemoOutput.convars` map is never populated, so the extended dev oracle derives the convar map from the same `net_SetConVar` messages during its walk. Scope: adds convar data to Blood's snapshot without changing entity/event outputs.
+
+### 10. First-pass game-event-list breadth and fallback
+
+`src/entities.blood`, `src/first_pass.blood`: Blood decodes `CSVCMsg_GameEventList` (event id -> descriptor plus a `SecretMap` name index) from every first-pass packet (signon and in-match) and replaces the descriptor set on each message, and applies `GAME_EVENT_LIST_FALLBACK_BYTES` when the walk yields no descriptors. Rust's first pass only reads the list from `DemSignonPacket` frames (it skips `DemPacket` on the first pass) and likewise falls back when its list is empty. On `test_demo.dem` the only list is in a signon packet, so both produce the same 277 descriptors; a demo with a later in-match list can differ. The fallback bytes are embedded zlib-compressed in `src/first_pass.blood` (same bytes, `fallbackbytes.rs` is the source).
+
+### 11. Typed 15-field header with three Blood-only extras
+
+`src/first_pass.blood`: `DemoHeader` parses and types all 15 `CDemoFileHeader` fields (including `allow_clientside_entities` and `allow_clientside_particles` as bools) and exposes `build_num`, `game`, and `server_start_tick` as Blood extras. Rust's first pass records only a 12-key string map (`demo_file_stamp`, `demo_version_guid`, `patch_version`, `server_name`, `client_name`, `map_name`, `game_directory`, `fullpackets_version`, `allow_clientside_entities`, `allow_clientside_particles`, `addons`, `demo_version_name`); those 12 string values are parity-checked against the oracle, while the three extras have no Rust first-pass oracle. Invalid UTF-8 in a header string fails `MalformedMessage` (matching prost's strict string decode).
+
 ## Planned divergences (human-endorsed, landing in later Phase 1 tasks)
 
 These divergences are planned and accepted; record their exact semantics and scope here when each lands:

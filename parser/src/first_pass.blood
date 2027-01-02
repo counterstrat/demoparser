@@ -1,0 +1,539 @@
+namespace blood_parser
+
+pub struct DemoHeader {
+    pub present: bool
+    pub demo_file_stamp: str
+    pub patch_version: i32
+    pub server_name: str
+    pub client_name: str
+    pub map_name: str
+    pub game_directory: str
+    pub fullpackets_version: i32
+    pub allow_clientside_entities: bool
+    pub allow_clientside_particles: bool
+    pub addons: str
+    pub demo_version_name: str
+    pub demo_version_guid: str
+    pub build_num: i32
+    pub game: str
+    pub server_start_tick: i32
+}
+
+pub fn empty_demo_header() -> DemoHeader {
+    DemoHeader {
+        present: false
+        demo_file_stamp: ""
+        patch_version: 0i32
+        server_name: ""
+        client_name: ""
+        map_name: ""
+        game_directory: ""
+        fullpackets_version: 0i32
+        allow_clientside_entities: false
+        allow_clientside_particles: false
+        addons: ""
+        demo_version_name: ""
+        demo_version_guid: ""
+        build_num: 0i32
+        game: ""
+        server_start_tick: 0i32
+    }
+}
+
+pub struct StringTableEntry {
+    pub idx: i32
+    pub key: str
+    pub value: Vec<u8>
+}
+
+pub struct StringTable {
+    pub name: str
+    pub kind: u8
+    pub user_data_fixed: bool
+    pub user_data_size: i32
+    pub flags: i32
+    pub var_bit_counts: bool
+    pub entries: Vec<StringTableEntry>
+    pub index: std.SecureMap<str, u64>
+}
+
+pub struct PlayerInfo {
+    pub userid: i32
+    pub steamid: u64
+    pub name: str
+    pub is_hltv: bool
+}
+
+pub struct ClassEntry {
+    pub class_id: u32
+    pub name: str
+    pub serializer: i32
+}
+
+pub struct GeKey {
+    pub kind: i32
+    pub name: str
+}
+
+pub struct GeDescriptor {
+    pub event_id: i32
+    pub name: str
+    pub keys: Vec<GeKey>
+}
+
+pub struct GeList {
+    pub descriptors: Map<i32, GeDescriptor>
+    pub by_name: std.SecureMap<str, i32>
+}
+
+fn stringtable_map_key() -> std.crypto.SipKey {
+    std.crypto.SipKey.from_bytes([0x9eu8, 0x37u8, 0x79u8, 0xb9u8, 0x7fu8, 0x4au8, 0x7cu8, 0x15u8, 0x53u8, 0xc8u8, 0x91u8, 0xf2u8, 0x77u8, 0x04u8, 0xa5u8, 0x32u8])
+}
+
+pub fn StringTable.new(name: str, meta: TableMetaEntry) -> StringTable {
+    StringTable {
+        name: name.clone()
+        kind: meta.kind
+        user_data_fixed: meta.user_data_fixed
+        user_data_size: meta.user_data_size
+        flags: meta.flags
+        var_bit_counts: meta.var_bit_counts
+        entries: []
+        index: std.SecureMap.with_key<str, u64>(stringtable_map_key())
+    }
+}
+
+pub fn new_ge_list() -> GeList {
+    GeList {
+        descriptors: Map.new<i32, GeDescriptor>()
+        by_name: std.SecureMap.with_key<str, i32>(stringtable_map_key())
+    }
+}
+
+pub fn new_convar_map() -> std.SecureMap<str, str> {
+    std.SecureMap.with_key<str, str>(stringtable_map_key())
+}
+
+pub fn fnv64_bytes(data: [u8]) -> u64 {
+    let h: u64 = 0xcbf2_9ce4_8422_2325u64
+    for i in 0u64..data.len() {
+        h ^= data[i].to_u64()
+        h = h.wrapping_mul(0x0000_0100_0000_01b3u64)
+    }
+    h
+}
+
+pub fn parse_ascii_u32_str(s: str) -> Option<u32> {
+    if s.len() == 0u64 {
+        return .None
+    }
+    let acc: u64 = 0u64
+    for i in 0u64..s.len() {
+        let b: u8 = s.byte(i)
+        if b < '0' || b > '9' {
+            return .None
+        }
+        acc = acc * 10u64 + (b - '0').to_u64()
+        if acc > 0xffff_ffffu64 {
+            return .None
+        }
+    }
+    .Some(acc.to_u32())
+}
+
+pub fn parse_userinfo_value(bytes: [u8]) -> Option<PlayerInfo> {
+    let decoded: Option<CMsgPlayerInfo> = try {
+        .Some(CMsgPlayerInfo.decode(bytes, proto.Options.standard())?)
+    } catch {
+        proto.Error { .. } => .None
+    }
+    match decoded {
+        .Some(m) => {
+            let userid: i32 = (m.userid ?? 0i32) & 0xffi32
+            .Some(PlayerInfo {
+                userid
+                steamid: m.xuid ?? 0u64
+                name: m.name ?? ""
+                is_hltv: m.ishltv ?? false
+            })
+        }
+        .None => .None
+    }
+}
+
+priv fn wire_require_wire(f: WireField, wire: u32) fails { DemoParserError } {
+    if f.wire != wire {
+        fail DemoParserError.MalformedMessage
+    }
+}
+
+priv fn header_text(bytes: [u8], at: u64, len: u64) -> str fails { DemoParserError } {
+    let out: str = try {
+        std.text.from_utf8_slice(bytes[at..at + len])?
+    } catch {
+        _e => fail DemoParserError.MalformedMessage
+    }
+    out
+}
+
+pub fn parse_demo_header_first(mut st: ParserState, payload: [u8]) fails { DemoParserError } {
+    let h = empty_demo_header()
+    h.present = true
+    let pos: u64 = 0u64
+    while pos < payload.len() {
+        let f: WireField = wire_next(payload, mut pos)?
+        if f.field == 1u32 {
+            wire_require_wire(f, 2u32)?
+            h.demo_file_stamp = header_text(payload, f.start, f.len)?
+        } else if f.field == 2u32 {
+            wire_require_wire(f, 0u32)?
+            h.patch_version = f.varint.to_u32().to_i32()
+        } else if f.field == 3u32 {
+            wire_require_wire(f, 2u32)?
+            h.server_name = header_text(payload, f.start, f.len)?
+        } else if f.field == 4u32 {
+            wire_require_wire(f, 2u32)?
+            h.client_name = header_text(payload, f.start, f.len)?
+        } else if f.field == 5u32 {
+            wire_require_wire(f, 2u32)?
+            h.map_name = header_text(payload, f.start, f.len)?
+        } else if f.field == 6u32 {
+            wire_require_wire(f, 2u32)?
+            h.game_directory = header_text(payload, f.start, f.len)?
+        } else if f.field == 7u32 {
+            wire_require_wire(f, 0u32)?
+            h.fullpackets_version = f.varint.to_u32().to_i32()
+        } else if f.field == 8u32 {
+            wire_require_wire(f, 0u32)?
+            h.allow_clientside_entities = f.varint != 0u64
+        } else if f.field == 9u32 {
+            wire_require_wire(f, 0u32)?
+            h.allow_clientside_particles = f.varint != 0u64
+        } else if f.field == 10u32 {
+            wire_require_wire(f, 2u32)?
+            h.addons = header_text(payload, f.start, f.len)?
+        } else if f.field == 11u32 {
+            wire_require_wire(f, 2u32)?
+            h.demo_version_name = header_text(payload, f.start, f.len)?
+        } else if f.field == 12u32 {
+            wire_require_wire(f, 2u32)?
+            h.demo_version_guid = header_text(payload, f.start, f.len)?
+        } else if f.field == 13u32 {
+            wire_require_wire(f, 0u32)?
+            h.build_num = f.varint.to_u32().to_i32()
+        } else if f.field == 14u32 {
+            wire_require_wire(f, 2u32)?
+            h.game = header_text(payload, f.start, f.len)?
+        } else if f.field == 15u32 {
+            wire_require_wire(f, 0u32)?
+            h.server_start_tick = f.varint.to_u32().to_i32()
+        }
+    }
+    st.header = h
+}
+
+fn i32_text(v: i32) -> str {
+    let s: str = ""
+    std.text.push_i64(mut s, v.to_i64())
+    s
+}
+
+fn bool_text(b: bool) -> str {
+    if b { "true" } else { "false" }
+}
+
+pub fn demo_header_string_map(h: DemoHeader) -> Map<str, str> {
+    let m: Map<str, str> = Map.new<str, str>()
+    if !h.present {
+        return m
+    }
+    m.insert("demo_file_stamp", h.demo_file_stamp.clone())
+    m.insert("demo_version_guid", h.demo_version_guid.clone())
+    m.insert("patch_version", i32_text(h.patch_version))
+    m.insert("server_name", h.server_name.clone())
+    m.insert("client_name", h.client_name.clone())
+    m.insert("map_name", h.map_name.clone())
+    m.insert("game_directory", h.game_directory.clone())
+    m.insert("fullpackets_version", i32_text(h.fullpackets_version))
+    m.insert("allow_clientside_entities", bool_text(h.allow_clientside_entities))
+    m.insert("allow_clientside_particles", bool_text(h.allow_clientside_particles))
+    m.insert("addons", h.addons.clone())
+    m.insert("demo_version_name", h.demo_version_name.clone())
+    m
+}
+
+pub fn ge_list_from_bytes(bytes: [u8]) -> GeList fails { DemoParserError } {
+    let msg: CSVCMsg_GameEventList = try { CSVCMsg_GameEventList.decode(bytes, proto.Options.standard())? } catch { _e => fail DemoParserError.MalformedMessage }
+    let gl = new_ge_list()
+    for d in msg.descriptors {
+        let keys: Vec<GeKey> = Vec.with_capacity(d.keys.len())
+        for k in d.keys {
+            keys.push(GeKey { kind: k.r#type ?? 0i32, name: (k.name ?? "").clone() })
+        }
+        let event_id: i32 = d.eventid ?? 0i32
+        let name: str = (d.name ?? "").clone()
+        gl.by_name.insert(name.clone(), event_id)
+        gl.descriptors.insert(event_id, GeDescriptor { event_id, name, keys })
+    }
+    gl
+}
+
+pub fn apply_game_event_list_first(mut st: ParserState, msg_bytes: [u8]) fails { DemoParserError } {
+    st.ge_list = ge_list_from_bytes(msg_bytes)?
+}
+
+// zlib-compressed GAME_EVENT_LIST_FALLBACK_BYTES from src/parser/src/first_pass/fallbackbytes.rs.
+fn ge_fallback_zlib_hex() -> str {
+    "78dabd5b777c24b775cef248dee3b01c8923ef7814efd46c2baaa72b92259dad6235cb9164d972ecb88e6767b0bb23cece8ca72cb94ce2b8775972aa93d82976e2f4de7b731ca7f7eef4de7bafdf03306d974db27efe871c000fc0c3c3eb786b3ddea24f1273a94c0632b1d3d8d90cd7e6a825a817a559e8f4e5da2c5a871dcf4b649aae114d8ac9384a327cb5c464b704e83bb1829e476306d051a89a0b7448587d672b0e9ca14cd2b5690c4f4429c0a6c58c273ddf7532e961c76941b193a69b51e2599703e8a8c1284ea49df6f2cc8b80988581e9443a69145a17d3843852a0bd13c03ab65e30007de0ee74a5463a935b99750d0e326b46dd8193e843f357750c6e0d9c2097d86c4a1cd167b01d37f307c01a9bcd88e91c6bf88cf2b4386a005c9c5dba99ddc983a001742d1d16c200f1a09dc7dec8426b33c06bca8df230b39e4724169a6bea03280ceb9314b6a1cc40bd0d3409fb4c6ee5f83a0cb40eb5a3cc7a15a097cc5a9e9f16cbd517b1b0b3a15d6d9b5d979e03383da456bcef2eeb025962d6acef879d6817446731fd709a49a75f47ee5a9a157366b2e6c0fa9c2320c3acfeb679d07a84e6cabd78a93da181c8145f39c066f175380a3cd558c0e6568312d3623af5031966b8836931e5a78cda0acd8ba520729dc0aeed685d420b62bdd18d75b2240a8202e2021d2909eef69cb02b7720464be15349592837b961bdbf458be5117b7992ed7dc4390c9293658ebb2193b5250ccf172ddb90734a4cf7a413643d1c6e4a4c39493f4ab4b46c4a27c68d2fe03a2dafdfb50dd83cc066b8ad41e7d0a49e9f7593288fad73b454a287c3655a7ef9dc51180c352719642b893b49429c68d08c7133c4f1ac337454acf2123c68b793c8f15c27cd6c27f7fca8768b3358702a85807890f06531d7f14327808ec81c4526e6e13cedc9d4ba9256c472c1559993a546dc9880d362b61325aecce300fb58ab744c2c33c236001c9b5509f74b96ebe3622971ba1eae9605278d8281d25787048155fcd0935bd615b42a661839cdfa8ada86c79556e16f75af4fa713c25280e0bb44362095e0ab6eeb14ad89855e900d6c17b312a7ef3424c26ad345c2d2e33d2765de99118771feaeccced41b67b59002edcc095da9b7c87a3273207b93e250dcf3b550f8a14c32dfd1bc81c6505a37d0ba58547b244eb8611029007068dcc88498e4318d9aded1ba914ed6a73189b261837b779ee7d02973a48ebf2519ea10db9974abfc1a965fdb3b1e445d7dd4e9a43243e78438d489068d2dd6e86231a7b618b706b7d32562568d31a7e429c872481c76031f0748b1dd215c4d1065dc3f290ec749b4e5cb54cb4f1f4c2a13b0d0a5e6003871505ffb69749998296e2bab066aca100af452badc100e1629f5a350b19242c37458cfa0a7192413c97cadf1f2247f5af82c0cdf65f474216a70c599ea30f37405dbdf7e84c128b616e94a3107135e5a524bd05562817b32dc55ea67be5af86ae068fc8242709bde82f57cba4608cfef747c370fb26109b504c2cd43bfdd550ee92ee8bf46574bcca7595275e1d4d78a39f633ca6bd352a32eb546e675ba4ecc2a38ec02c41b6e89f52c3a2d6613d61a4653cc83183399df9781dff74db303412f9ab07a51fb11c9b65e5aafa4ebc58c9e2d434f23b0e9c37024fadb584dbd631dcb40761d77b8b68893ce958602b65d8b5d18f5f3d477c19967c4b11a72cae9d1a203be3a2b961b63a0b41d3a036b99ce89453dd249a4dce6299ef5c9745e2c976ab47e6265f194db014f0ef2f0a14374438995271d28fd8fcfca688034f559200c8069698025605074799dc0497b0d13a42e5f7fdb7e265929aea06bc974759c7ccb749f44f709d31d257e974d009816fb18d704d60876cc4b7b11dfe524583dea038895bf92e0440e64a83400dcd94d3f96dafec5129e4e5279a46164246d162d5c17d4732cb5ef9af56066fad18634a732946807d08e983c5153bb4fc4b4365703ca7e625d4f3796ce67278216ca64bcb78774053db374347b7e98153c7904749bad7540efdd248eb4c1be1bb6faebb4a1ba1ac66d273e00be7d1029f19dc0ba836e168bb0d61b327cb24b5c4bb7084b2301cd1aef33d9927441cc6be9b0377c785cdeda51cc3852cc283a57d0b95476968c7b0cdda2ec86960d7c37c335a848c583adedcab69fa5d6697a16da5104890da2548e1f42c993db93ee461c81a4a0e5b3c5dc20ca8c2f223dedaac067c8a5e6f3d8812d3f53f36594d6f143685707285827e85631ab56e8387ea0aca081b4ced26d6688a324699c470f16d00fd29d57b75e4bb71b840a25bc8831dd13c5acd1cf8cf59c1deb3937d6737eace78635819e85183d20ac13bc181fec80dd21e6f5feecc80d655a3b7a79c9d9d067adf59c0255060da35d21efa63bc592e3f67c48701fbd364b72b6b60c0a2cd6bb8d530d5977f3c44614a71b0845b9010ff62e211acb20f0939e162b2d39b871848835189898bbc56a7dd266e29797653d40f788f97614e67547132b8479dff106ac093cad8bd0018109b765d944dc0123af3144b30ba30876ba1741702c5d5b9bba72d13d95b4b2f1c6e1b9949e2b96d40afdc8933bcd4788799f5830b234f0539f65b719a200a3345786d0c4c450dba909ed5bc2d27395893d4ecf1347d900fb212c78ce42657b89b309b6fe14b1323210466ae832ba5f2cc212c0def9dd908919c6ee88777d093d20d67bb0d350be6c4aba0942299c27861db5fb102ff8cb0f82f97ac3b49b8776ecbb1b79dc20c40a3d5f2cf921334a940c0b42c0e97948ccb96c538b9e757a815885430474e2c47725e2888af0d645f442719c2d10bcf79eec3bb696dcc0dfc6e0317a187e0fd497cdf68329ee777cf49fa0178915c5a3700ca180b26a68913e159e8d5bc4f6e879ac452fc6161599b4c90fa0ada3703ce2674dae19fd084eab14bb6116c8c394581c24d8ccb06a3684e55a85ca5a466fea875dc44c55cc0aad3825c4a019c66206fcf997341052ba707f84ac8f1ea24f1327eb27d1a91605e142d76772aff32871564d65805d696fc8e1f8294f608515d5619232d8c82ca85c2e0d0b272fca331cb105b7987bc049f01bc21478c870ed38679b6afd0821f4c02206f412aea3d4dcda1a7a8e8dec578c2971d0d051007bb20c1f60b1b9ac64276cc24025ac92b5d5516d484137adedd906f7e39a70672db1ac7a588462c72b47d6719bab1a9b00ee8f91a98a03a6cdfe61549d6905bd4b7a3f8e7fab834d9b833502748ee6adebe8a5e2a25d6e928387d1abbf895e26d67156bb3647f936f04fd939307651bb3b4ac1987e38022f17ab26e8f2bd82cd34cf79da79315d6aa34be81562dd63e5e3bb085c1cc42d76e0777b59995358a2578a79265bee035fcf93a1752bbdaaca3599207c24fbc6fe43aae349e516a7f5d8fc4eb2abf93d7863fbe9e3a9d2bf55268d5531a2af578b1915abb00ab1ee274758aaa93d75c5e7ca754f6bd1c9418395556a0b52ab8dc42ad093ae58d321811386f80fb98217e6f66cedc1ac9257c41ae5b84aaf404f4b716a6424604badfb7a4ed0c1ea9d5d5657a78226ec8a9591f14db8c0796c2d504f58fa5b05316be41701119ab6ced2e8240ec61e29c6220e12a1808321832925bc21841e636af1f288a3bbf0a003b19243d57240cb8135d48a2bfd81f2120f8ba53887df0e658f480aa6dc86613c4d7db15cccc84398400890dfde7dc21d148a63c584228164cb24812ad8798a967d05019501aeb88622b1c64b2880720ddc809a07b3781881026b68a9dccd581c1f87d61cd400dd0de5a3f41a38ff12d11387ccfaae80442256bcbead1d191363e94555b0c474d5499787a214c1792a8ea7793280320caa6b8d555a4a498dfa842b92d5424d689871b7fe4acac55118064fe9399d45e16c9cd6e4955dbacfb3aea28158d6bed7016037c1d31cf0ee0f7b3f6d89a3fac8bd1ca494018b54141e20c1cc623de2b72cd05058caa7d5cc799eb6c54ce9e3629d29e3d16b1fda9077249f6dbd823ebde16aa73a0757641138836c5cf95ae36cbd71aede385f6fdc60bdaf459f214e013f2da8e05d1dc0e893875deea96fa83e391376a6fa3c5b7d9eab3ecf579f37549f37569fcfac3e6faa3e6fd60a4b6d71bd75397da6b8b8c4ceedf78d43c4e13bf88d7d315608af15c7b4d5b0590460eb4b03700f7d9658713caf3068b01d4ea20cf288da9f00a746a9bd557d0eabcf6d58a6d7b5388900518d6298d11d22dafad59fa6d7c35655c1a3b7df84abe90d2d136daa40782406562dafdf650d28ad0fb4e88d2d7dac760ed6cd60dbe0563ac986ca47d553ade0280872218ae68093d501cda7c9a8826605007f0eabcf6d130928ea6fd51bc37a635bbfe9001deb632d7a13681065bd32bba4005547e1f0a986f24c55a2ba8cd13f0159a1d17ccf13cbf0581f6ed19b8197a1bf4e1b68da0f7c484e5f5fb8fe3e70faac9e345a446b4eaf6b7b3e8e30d6331cebd9d66e3f2248bb3899d218269765ebc3a9972ee87c4e2ddd416fc129544c13e7897e4d18e320f37886cb33e255bf1feb02bdb5053312f5dbb6b22590b430db4f6362d514bb62f2db8ac94e3b4ab22734f9267a3b9c653559cddb2f36aecf7c4731d3939d3c3df8cc9be99d7ced3c536ec12df10e3ef559f4ae7253c489f17e339b1ae2527a14e2a40fab23dc310b7a19bd1bc4d4074aca3d9ae9935be9b196582860cc4a0d90bd338bc7e97144514d43af5cb6657a0f367753b85708d2392ce717835be9b311c855cca137decf65067f62dd0d6891b3f439c57cc51f07988f3d3f1798f08304cb4527e2d828dd7b4bc5dc660678f2f3380633f3f77f7d6d4c7e367d3ee85b4c3699c8834f7f2e7d410d77b82d6efe44e6d7b8ed1e7a6f4b1c2f56e2382d35b4e0d0f1e018add2177278dcc488034eeb0afa2258a162043e5dc031a5dd9341dc5c629dbeb8c5ba10be7d8a807324057525bd0fa68f4777a0564369426cdfdf2addc8c4e177e103c81e5c09a0f0253037860fe5488ad9ba97be14081606c54ff665d0ca3a29d5aaca065cb81bcfa12f43b05e5b0811b42dfbf1c813e85e2b424d7c3938a84872c10845fbd44334669fa60f54e63291acb0f796966be983d5d9b7a368ef6a0aeb0c7d0518d41c980d3bae66ef7723045f5f8903f9216722331351ec3de31c7da832f08c939df89d601fb1bf8dbeaa5596cba82a92fd244759793f044fabf8f476fa6a5042dbc2228738d3ac63e0c146a58876cc6447f3d105fa1ae05d5bc14e1158c4e31986c2ab83cfd3963d67e0478975177d2d346b7db27904d80d8baa5a47ada972010832beae38442239f9b7cbf426e267e8eb31cbe9f7a3bd8fae1e9cf594475bf40d905bb5937c4deec707d9487b59ae132a465365183d7e0fd4dca45f54fca2ede93600e0c8b85c3ca6b4caa68c95c7a86f0f17cd0687e3bc6f6ca96721dc7e3b1f6eb3d7dbac6ec2ad61678c41e57c13f48884dfb82fa8a06f566ede50e51374207781bea5a5b2e6bc1554cad802ea94c09b074b3cb58762dd42dfca78aabd9fe8dccbe8db5aea498bd59fd2c4f6e87cf809df0e8ba9d6df0de4247d078e5fca70d4e93486d7e93bc10cd570b3f66489be8bbd987cd89761ae8221eb147db7a691ead2af65f52947e97b402f9d96890b695ba6ef8522319d3014baf77afabe9af26b2b27636fb17f097d3fa7756531071a290a47b3cb3bf85693358f670a7e746b4bff1bea7fdb58f807b0b07aa56e7308f4942dfc32fa41d84d15593ce548bf947e0806a8b136dc541822efe35efa5efa6130563f82398d0607c478c7851ea61f512ea81b0d9fba83df433f0a1ed48b16cfaf4f6e9d1fc3adc36dd9eb660eb0cecdf46136056147261c783146ed3c39100a37d28f2b7ba9a7eaeb3bc8bc5be8236c40ca799cbfc9fdb47790b92fa09f80546bf2c16fd9d7453cc09277d147ab00d9efc78e9b3d096659a79f6c95a5868fe4fd8699b11ea09faa1c425d7ab1abf73882b3c0fa0b6a8aede53a50860bf1d3adb268b30387b61ed7efee7d4d88690d08cbf03345de07b6f70054ac7ba16bf4b3d00bf0501143e7ea2166c34e73d795696a9da09f835c37c75cce13b01bfef3d83374062000ba8bda3907be813626a61b9afb17402c06ecca5072d603d4fd450409f5176d951c37b58fb7d32f811c45e51ae7d3d443b22e4a8b02af6a70c5153754463b6aa7e60d0a68ff32d04650a852af55b5ade492cb5f415c812153c1c4c91ae59b63e457eb233ab3a4463ed2a25f038b6308410c4818ca4003e967adb4176daabc3ffba51db943b7e6059dfbd13d2a9dad52b11a035d4da0724e9d3cec8069ed8c6b5bc02f3362a1e83205024b386e09c639e533e35d67c7bbce218afef5d173e8ecfb09fa0d4d309df1e4c78fc2601ea5df845ac0101787159def6dd16fb13fce47544936b5d8de8928f532ae622d7e9998114bfabbfe1aac08d4f333bec80df5123a59269a744f05d1f5072310aa0706feb73994f595122d30b3eea48f81e38a4a7a5584e5a98269ae06c2aa33c2d2bd89ad127d40af802aaacbb906e4775acd420c5dbda11f2fc7ea36b0cc241742044057bd82ea95e02bff2e9649a4aaa8db6a475b766d52badbac07e9f75814cbfb01d93cbfc8ccc33de677b9b4fcdd83e64fd3e6db366d25a3cc7cd6abe9f75b4571617f10ef5a92af1657bf4600b10f8939553ab8e167989336ca09cdde6618e47a39fd414bac2b1e299f6ac040aafada9486aa6c2ca867985d3bed462deeed7f1da33f849230e9f74ac2e189fc11aebfdb35513d4825fb43ad913533aa0730beeea2d6cddbb3524fd5e4ab4729ab477fcc0eeaa6cf57608af9c18d61de7fc8fcca44179be6fd8739e4e457fad42498075d55975c02bce861aeeabd07d70b019f140be8bab3ea839cfe09e454bf34c549a45fda20c1d6e5f4a7ec2670f99a7e69dcc1cb829ffd67e02f5d3da205baef6cf0a38a7ec8bc86febcb236fa858a1f5f46e2a86931c9bdd633e82f601df44b7921fe0caf8d0c02163d645d477f89ab4c3bb9af55994a0e38ae79614254a6debed49b95ca8cdc4c7f8530ae5c6e747b2ec2e2684b51c7d49f2550e65cf27c09fd75ab2c4c54426fbbe71b147890fe46a53c33a535a2c1c8fbc498419cc1202e392b7c8ab8e10d2420d9df62c747f8b19a8be87708906be5b8d669fa3bbe24406af3c549716fd428eb62e24815cc9da2bf6f8913455d221b11270fb89ea31fc389e1f2fd7f6889635a050fec102e969d161ca6af8afba09efe1117cb9f01ee2028abefcc4f694cb7ae9bee3bb12e8450851fe986cfa9d39e2a12b840ff04f45375161747b6d5b491d85cb135ff86aa1b25439df06206070eff0c1cb228573f675275349b4ee28d84e34a91e0f04ea087535d5ae0b8eab54f856eff02a3a3b9831ff995c6ba92feb5c8162458a9f92327ed73147ecba5f46f081a9865dc5ececc33965d00c8bf37403c190751235f0646fb0f4e6c270864b9c2cb58f13ac4ddf49f584441b0128a59d8c65289a0549cf851c2bf4858466b0c1e2ef47f81e44114718d124bedbe3571bafe9c2ba5aea1ff6ef14f85cab91c1bef94be51d037d1ff00610631d0aa58e620fb9ca7ff2dc24778450ed71631f138ddbfc379cd887515fd5fabf6525ff4973ff8abb9c6807dddc44eb0c5cb641df6367afd8458d68474e1f4452625387270fdab361e2f7ef917405f4061826c6f98286ec2694345c042469d5d2603b5374e88136e8f9f36127e6b70d95a748b420fad09bb41d47602acfca6097111a29934e364ca3ed017e8cd13e2a8b7adde18f5238633fef8bfcb9d5c456f015a25c50a7fa6b0b2233f027ceb04ac71011b4605545ac3ab02bf9ade3621d67604571eeb48b1c0db27ca68297e0aa2384da21cce7c98c1e8bd0357555b5d977f3519e285f4ce89aa404a39e7fb17ac722e3f4fcd0b68e1762885cab5ee888cde352156ba393494ef8420d3a0f28057e85120657e7c05ffd52ebce57723beab75f31bd5075bf4d8845835316947d78a61a128c8f72ff3f8443da1c3d23f3e21848a98f4f35a653fb85a586eea6e98b7f74c8893b572399deeb7dd1cd7d2b7a55bfc22c5fcdef2ff0115264db0"
+}
+
+pub fn apply_ge_fallback(mut st: ParserState) fails { DemoParserError } {
+    if st.ge_list.descriptors.len() > 0u64 {
+        return
+    }
+    let zlib: Vec<u8> = try { std.enc.hex_decode_vec(ge_fallback_zlib_hex())? } catch { _e => fail DemoParserError.MalformedMessage }
+    let bytes: Vec<u8> = try { std.compress.deflate.inflate_zlib(zlib.view_of(), std.compress.deflate.Options.default())? } catch { _e => fail DemoParserError.MalformedMessage }
+    st.ge_list = ge_list_from_bytes(bytes.view_of())?
+}
+
+pub fn parse_setconvar_first(mut st: ParserState, msg_bytes: [u8]) fails { DemoParserError } {
+    let msg: CNETMsg_SetConVar = try { CNETMsg_SetConVar.decode(msg_bytes, proto.Options.standard())? } catch { _e => fail DemoParserError.MalformedMessage }
+    if msg.convars is .Some(cvars) {
+        for c in cvars.cvars {
+            let name: str = (c.name ?? "").clone()
+            let value: str = (c.value ?? "").clone()
+            st.convars.insert(name, value)
+        }
+    }
+}
+
+pub fn find_string_table(st: ParserState, name: str) -> Option<u64> {
+    for i in 0u64..st.string_tables.len() {
+        if st.string_tables[i].name == name {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn ensure_string_table(mut st: ParserState, name: str, meta: TableMetaEntry) -> u64 {
+    if find_string_table(st, name) is .Some(i) {
+        return i
+    }
+    let idx: u64 = st.string_tables.len()
+    st.string_tables.push(StringTable.new(name, meta))
+    idx
+}
+
+pub fn table_upsert_entry(mut st: ParserState, tid: u64, move key: str, move value: Vec<u8>) -> u64 {
+    if st.string_tables[tid].index.get_cloned_str(key) is .Some(p) {
+        st.string_tables[tid].entries[p].value = value
+        return p
+    }
+    let pos: u64 = st.string_tables[tid].entries.len()
+    st.string_tables[tid].entries.push(StringTableEntry {
+        idx: pos.to_i32()
+        key: key.clone()
+        value
+    })
+    st.string_tables[tid].index.insert(key, pos)
+    pos
+}
+
+pub fn record_stringtable_entry(mut st: ParserState, tid: u64, move key: str, move value: Vec<u8>) -> () {
+    let pos: u64 = table_upsert_entry(mut st, tid, move key, move value)
+    let kind: u8 = st.string_tables[tid].kind
+    if kind == TK_INSTANCEBASELINE {
+        let k: str = st.string_tables[tid].entries[pos].key.clone()
+        if parse_ascii_u32_str(k) is .Some(cls_id) {
+            let v: Vec<u8> = st.string_tables[tid].entries[pos].value.clone()
+            st.baselines.set(cls_id, move v)
+        }
+    } else if kind == TK_USERINFO {
+        let v: Vec<u8> = st.string_tables[tid].entries[pos].value.clone()
+        if parse_userinfo_value(v.view_of()) is .Some(pl) {
+            if pl.steamid != 0u64 {
+                st.stringtable_players.insert(pl.userid, move pl)
+            }
+        }
+    }
+}
+
+fn read_string_str_lossy(mut r: Bitreader) -> str {
+    let out: Vec<u8> = []
+    loop {
+        let c: u8 = r.read_nbits(8u32).to_u8()
+        if c == 0u8 {
+            break
+        }
+        out.push(c)
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn decode_string_table_entries(
+    data: [u8],
+    n_updates: i32,
+    mut st: ParserState,
+    tid: u64
+) fails { DemoParserError } {
+    if n_updates <= 0i32 {
+        return
+    }
+    let r = Bitreader.new(data)
+    if n_updates.to_u64() > r.bits_remaining() {
+        fail DemoParserError.MalformedMessage
+    }
+    let user_data_fixed: bool = st.string_tables[tid].user_data_fixed
+    let user_data_size: i32 = st.string_tables[tid].user_data_size
+    let flags: i32 = st.string_tables[tid].flags
+    let var_bit_counts: bool = st.string_tables[tid].var_bit_counts
+    let keys: Vec<str> = []
+    for _ in 0u64..n_updates.to_u64() {
+        if !r.read_boolean() {
+            let _ = r.read_varint()
+        }
+        if r.read_boolean() {
+            let key: str = ""
+            let history: bool = r.read_boolean()
+            if history {
+                let position: u64 = r.read_nbits(5u32).to_u64()
+                let length: u64 = r.read_nbits(5u32).to_u64()
+                if position >= keys.len() {
+                    key.push(read_string_str_lossy(mut r))
+                } else {
+                    let s = keys[position]
+                    if length > s.len() {
+                        key.push(s)
+                    } else if std.text.is_char_boundary(s, length) {
+                        key.push(s[0u64..length])
+                    }
+                    key.push(read_string_str_lossy(mut r))
+                }
+            } else {
+                key.push(read_string_str_lossy(mut r))
+            }
+            if keys.len() >= 32u64 {
+                keys.drop_front(1u64)
+            }
+            keys.push(key.clone())
+            let value: Vec<u8> = []
+            if r.read_boolean() {
+                let bits: u32 = 0u32
+                let compressed: bool = false
+                if user_data_fixed {
+                    bits = user_data_size.to_u32()
+                } else {
+                    if (flags & 1i32) != 0i32 {
+                        compressed = r.read_boolean()
+                    }
+                    if var_bit_counts {
+                        bits = r.read_u_bit_var().wrapping_mul(8u32)
+                    } else {
+                        bits = r.read_nbits(17u32).wrapping_mul(8u32)
+                    }
+                }
+                let nbytes: u64 = (bits / 8u32).to_u64()
+                let raw: Vec<u8> = r.read_n_bytes(nbytes)?
+                value = if compressed {
+                    try { snappy.decompress(raw.view_of(), snappy.DEFAULT_MAX_OUT)? } catch { _e => fail DemoParserError.MalformedMessage }
+                } else {
+                    raw
+                }
+            }
+            record_stringtable_entry(mut st, tid, move key, move value)
+        }
+    }
+}
+
+priv fn parse_table_item_first(item: [u8]) -> (str, Vec<u8>) fails { DemoParserError } {
+    let pos: u64 = 0u64
+    let key: str = ""
+    let data: Vec<u8> = []
+    while pos < item.len() {
+        let f: WireField = wire_next(item, mut pos)?
+        if f.field == 1u32 && f.wire == 2u32 {
+            key = std.text.from_utf8_lossy(item[f.start..f.start + f.len])
+        } else if f.field == 2u32 && f.wire == 2u32 {
+            data = item[f.start..f.start + f.len].to_vec()
+        }
+    }
+    (key, data)
+}
+
+priv fn parse_demo_table_first(mut st: ParserState, bytes: [u8]) fails { DemoParserError } {
+    let name: str = ""
+    let flags: i32 = 0i32
+    let pos: u64 = 0u64
+    while pos < bytes.len() {
+        let f: WireField = wire_next(bytes, mut pos)?
+        if f.field == 1u32 && f.wire == 2u32 {
+            name = std.text.from_utf8_lossy(bytes[f.start..f.start + f.len])
+        } else if f.field == 4u32 && f.wire == 0u32 {
+            flags = f.varint.to_u32().to_i32()
+        }
+    }
+    let meta = TableMetaEntry {
+        kind: table_kind(name)
+        user_data_fixed: false
+        user_data_size: 0i32
+        flags
+        var_bit_counts: false
+    }
+    let tid: u64 = ensure_string_table(mut st, name, meta)
+    let ipos: u64 = 0u64
+    while ipos < bytes.len() {
+        let f: WireField = wire_next(bytes, mut ipos)?
+        if f.field == 2u32 && f.wire == 2u32 {
+            let (key, value) = parse_table_item_first(bytes[f.start..f.start + f.len])?
+            record_stringtable_entry(mut st, tid, move key, move value)
+        }
+    }
+}
+
+pub fn parse_demo_string_tables_first(mut st: ParserState, payload: [u8]) fails { DemoParserError } {
+    let pos: u64 = 0u64
+    while pos < payload.len() {
+        let f: WireField = wire_next(payload, mut pos)?
+        if f.field == 1u32 && f.wire == 2u32 {
+            parse_demo_table_first(mut st, payload[f.start..f.start + f.len])?
+        }
+    }
+}
+
+pub fn parse_demo_full_packet_tables_first(mut st: ParserState, payload: [u8]) fails { DemoParserError } {
+    let pos: u64 = 0u64
+    while pos < payload.len() {
+        let f: WireField = wire_next(payload, mut pos)?
+        if f.field == 1u32 && f.wire == 2u32 {
+            parse_demo_string_tables_first(mut st, payload[f.start..f.start + f.len])?
+        }
+    }
+}
+
+pub fn finalize_first_pass(mut st: ParserState) fails { DemoParserError } {
+    let has16: bool = for o in st.fullpacket_offsets {
+        if o == 16u64 {
+            break true
+        }
+    } else {
+        false
+    }
+    if !has16 {
+        let old_off: Vec<u64> = std.mem.replace(mut st.fullpacket_offsets, [])
+        let old_ticks: Vec<i32> = std.mem.replace(mut st.fullpacket_ticks, [])
+        let new_off: Vec<u64> = Vec.with_capacity(old_off.len() + 1u64)
+        new_off.push(16u64)
+        for o in old_off {
+            new_off.push(o)
+        }
+        let new_ticks: Vec<i32> = Vec.with_capacity(old_ticks.len() + 1u64)
+        new_ticks.push(-2147483648i32)
+        for t in old_ticks {
+            new_ticks.push(t)
+        }
+        st.fullpacket_offsets = new_off
+        st.fullpacket_ticks = new_ticks
+    }
+    apply_ge_fallback(mut st)?
+}
