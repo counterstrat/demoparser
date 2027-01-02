@@ -1,0 +1,1918 @@
+namespace blood_parser
+
+@derive(Copy, std.Json)
+struct StQfSpec {
+    bit_count: u32
+    flags: i32
+    low_bits: u32
+    high_bits: u32
+}
+
+@derive(std.Json)
+struct StDecoderSpec {
+    name: str
+    qf_idx: Option<u32>
+    qbits: Option<u8>
+    qf: Option<StQfSpec>
+}
+
+@derive(std.Json)
+struct StDecoderCase {
+    name: str
+    data_hex: str
+    decoder: StDecoderSpec
+    bit_pos: u64
+    bits_remaining: u64
+    ok: bool
+    error: Option<str>
+    kind: Option<str>
+    bv: Option<bool>
+    u32v: Option<u32>
+    i32v: Option<i32>
+    f32_bits: Option<u32>
+    u64v: Option<u64>
+    str_hex: Option<str>
+    vecx: Option<u32>
+    vecy: Option<u32>
+    vecz: Option<u32>
+    debug: Option<str>
+}
+
+@derive(std.Json)
+struct StPropInfo {
+    id: u32
+    prop_name: str
+    prop_friendly_name: str
+    prop_type: str
+    is_player_prop: bool
+}
+
+@derive(std.Json)
+struct StChange {
+    entity_id: i32
+    prop_id: u32
+    kind: str
+    bv: Option<bool>
+    u32v: Option<u32>
+    i32v: Option<i32>
+    f32_bits: Option<u32>
+    u64v: Option<u64>
+    str_hex: Option<str>
+    vecx: Option<u32>
+    vecy: Option<u32>
+    vecz: Option<u32>
+    debug: Option<str>
+}
+
+@derive(std.Json)
+struct StMessage {
+    msg_index: u32
+    tick: i32
+    changes: Vec<StChange>
+}
+
+@derive(std.Json)
+struct StPropSet {
+    name: str
+    wanted_player_props: Vec<str>
+    wanted_other_props: Vec<str>
+    prop_infos: Vec<StPropInfo>
+    coverage: Vec<str>
+    messages: Vec<StMessage>
+}
+
+@derive(std.Json)
+struct StFixture {
+    version: u32
+    decoder_cases: Vec<StDecoderCase>
+    list_props: Vec<str>
+    prop_sets: Vec<StPropSet>
+}
+
+@derive(Copy, Eq, Hash)
+struct StKey {
+    entity_id: i32
+    prop_id: u32
+}
+
+@derive(Copy)
+struct StTargetEntry {
+    prop_id: u32
+    slot: u8
+    decoder: DecoderKind
+}
+
+struct StChangeOut {
+    key: StKey
+    canon: str
+}
+
+@derive(Copy, Show)
+enum StTestError {
+    MissingAsset
+    BadFixture
+}
+
+fn st_read_candidates(candidates: Vec<str>, missing: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, StTestError } {
+    for p in candidates {
+        let exists = try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
+        if exists {
+            return std.sys.Fs.read(p)?
+        }
+    }
+    let _ = missing
+    fail StTestError.MissingAsset
+}
+
+fn st_read_text_candidates(candidates: Vec<str>, missing: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, StTestError } {
+    for p in candidates {
+        let exists = try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
+        if exists {
+            return std.sys.Fs.read_text(p)?
+        }
+    }
+    let _ = missing
+    fail StTestError.MissingAsset
+}
+
+fn st_read_huf() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, StTestError } {
+    st_read_candidates(["../../src/parser/src/second_pass/huf.b", "src/parser/src/second_pass/huf.b", "../src/parser/src/second_pass/huf.b"], "huf.b")?
+}
+
+fn st_read_demo() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, StTestError } {
+    st_read_candidates(["../../src/parser/test_demo.dem", "src/parser/test_demo.dem", "../src/parser/test_demo.dem"], "test_demo.dem")?
+}
+
+fn st_read_replay() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, StTestError } {
+    st_read_candidates(["testdata/entities/replay_context.bin", "parser/testdata/entities/replay_context.bin"], "replay_context.bin")?
+}
+
+fn st_read_sample() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, StTestError } {
+    st_read_candidates(["testdata/entities/packet_entities_sample.bin", "parser/testdata/entities/packet_entities_sample.bin"], "packet_entities_sample.bin")?
+}
+
+fn st_read_fixture() -> StFixture needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, StTestError } {
+    let text = st_read_text_candidates(
+        ["testdata/entities/decoder_values.json", "parser/testdata/entities/decoder_values.json"],
+        "decoder_values.json; regenerate with cargo run -p counterstrat-demoparser --release --bin spike_golden_dump -- decoders src/parser/test_demo.dem parser/testdata/entities",
+    )?
+    let f = std.json.decode<StFixture>(text)?
+    f
+}
+
+fn st_hex_decode(s: str) -> Vec<u8> fails { std.Malformed } {
+    std.enc.hex_decode_vec(s)?
+}
+
+fn st_bool_name(b: bool) -> str {
+    if b { "true" } else { "false" }
+}
+
+fn st_hex_lossy(bytes: [u8]) -> str {
+    let s: str = std.text.from_utf8_lossy(bytes)
+    let b: [u8] = s
+    std.enc.hex_str(b)
+}
+
+fn st_prop_type_name(pt: PropType) -> str {
+    match pt {
+        .Team => "Team"
+        .Rules => "Rules"
+        .C4 => "C4"
+        .Custom => "Custom"
+        .Controller => "Controller"
+        .Player => "Player"
+        .Weapon => "Weapon"
+        .Button => "Button"
+        .Name => "Name"
+        .Steamid => "Steamid"
+        .Tick => "Tick"
+        .GameTime => "GameTime"
+    }
+}
+
+fn st_decoder_name(dec: DecoderKind) -> str {
+    match dec {
+        .Noscale => "Noscale"
+        .FloatSimulationTime => "FloatSimulationTime"
+        .Unsigned => "Unsigned"
+        .QuantalizedFloat => "QuantizedFloat"
+        .Qangle3 { .. } => "Qangle3"
+        .Signed => "Signed"
+        .VectorNoscale => "VectorNoscale"
+        .Boolean => "Boolean"
+        .Component => "Component"
+        .FloatCoord => "FloatCoord"
+        .String => "String"
+        .QanglePitchYaw => "QanglePitchYaw"
+        .QangleVar => "QangleVar"
+        .VectorNormal => "VectorNormal"
+        .Unsigned64 => "Unsigned64"
+        .Fixed64 => "Fixed64"
+        .Fixed8 => "Fixed8"
+        .Fixed8Signed => "Fixed8Signed"
+        .Fixed8Unsigned64 => "Fixed8Unsigned64"
+        .VectorFloatCoord => "VectorFloatCoord"
+        .Ammo => "Ammo"
+        .QanglePres => "QanglePres"
+        .GameModeRules => "GameModeRules"
+        .BinaryBlock => "BinaryBlock"
+        .CentityHandle => "CentityHandle"
+        .Base => "Base"
+    }
+}
+
+fn st_decoder_from(spec: StDecoderSpec) -> DecoderKind {
+    if spec.name == "Noscale" { return DecoderKind.Noscale }
+    if spec.name == "FloatSimulationTime" { return DecoderKind.FloatSimulationTime }
+    if spec.name == "Unsigned" { return DecoderKind.Unsigned }
+    if spec.name == "QuantizedFloat" { return DecoderKind.QuantalizedFloat }
+    if spec.name == "Qangle3" { return DecoderKind.Qangle3 { bits: spec.qbits ?? 0u8 } }
+    if spec.name == "Signed" { return DecoderKind.Signed }
+    if spec.name == "VectorNoscale" { return DecoderKind.VectorNoscale }
+    if spec.name == "Boolean" { return DecoderKind.Boolean }
+    if spec.name == "Component" { return DecoderKind.Component }
+    if spec.name == "FloatCoord" { return DecoderKind.FloatCoord }
+    if spec.name == "String" { return DecoderKind.String }
+    if spec.name == "QanglePitchYaw" { return DecoderKind.QanglePitchYaw }
+    if spec.name == "QangleVar" { return DecoderKind.QangleVar }
+    if spec.name == "VectorNormal" { return DecoderKind.VectorNormal }
+    if spec.name == "Unsigned64" { return DecoderKind.Unsigned64 }
+    if spec.name == "Fixed64" { return DecoderKind.Fixed64 }
+    if spec.name == "Fixed8" { return DecoderKind.Fixed8 }
+    if spec.name == "Fixed8Signed" { return DecoderKind.Fixed8Signed }
+    if spec.name == "Fixed8Unsigned64" { return DecoderKind.Fixed8Unsigned64 }
+    if spec.name == "VectorFloatCoord" { return DecoderKind.VectorFloatCoord }
+    if spec.name == "Ammo" { return DecoderKind.Ammo }
+    if spec.name == "QanglePres" { return DecoderKind.QanglePres }
+    if spec.name == "GameModeRules" { return DecoderKind.GameModeRules }
+    if spec.name == "BinaryBlock" { return DecoderKind.BinaryBlock }
+    if spec.name == "CentityHandle" { return DecoderKind.CentityHandle }
+    DecoderKind.Base
+}
+
+fn st_decoded_kind_name(kind: u8) -> str {
+    if kind == DEC_U32 { return "U32" }
+    if kind == DEC_I32 { return "I32" }
+    if kind == DEC_F32 { return "F32" }
+    if kind == DEC_U64 { return "U64" }
+    if kind == DEC_BOOL { return "Bool" }
+    if kind == DEC_VEC3 { return "VecXYZ" }
+    if kind == DEC_STRING { return "String" }
+    "None"
+}
+
+fn st_vec_has_str(xs: Vec<str>, s: str) -> bool {
+    for i in 0u64..xs.len() {
+        if xs[i] == s { return true }
+    }
+    false
+}
+
+fn st_vec_has_u32(xs: Vec<u32>, v: u32) -> bool {
+    for i in 0u64..xs.len() {
+        if xs[i] == v { return true }
+    }
+    false
+}
+
+fn st_change_key(ch: StChange) -> str {
+    if ch.kind == "Bool" {
+        return "Bool:${st_bool_name(ch.bv ?? false)}"
+    }
+    if ch.kind == "U32" {
+        return "U32:${ch.u32v ?? 0u32}"
+    }
+    if ch.kind == "I32" {
+        return "I32:${ch.i32v ?? 0i32}"
+    }
+    if ch.kind == "F32" {
+        return "F32:${ch.f32_bits ?? 0u32}"
+    }
+    if ch.kind == "U64" {
+        return "U64:${ch.u64v ?? 0u64}"
+    }
+    if ch.kind == "String" {
+        return "String:${ch.str_hex ?? ""}"
+    }
+    if ch.kind == "VecXYZ" {
+        return "VecXYZ:${ch.vecx ?? 0u32},${ch.vecy ?? 0u32},${ch.vecz ?? 0u32}"
+    }
+    if ch.kind == "Absent" {
+        return "Absent"
+    }
+    "Other:${ch.debug ?? ""}"
+}
+
+fn st_extra_canon(ex: EntityExtra, bytes: [u8]) -> str {
+    if ex.kind == DEC_U32 { return "U32:${ex.u32v}" }
+    if ex.kind == DEC_I32 { return "I32:${ex.i32v}" }
+    if ex.kind == DEC_F32 { return "F32:${ex.f32v.to_bits()}" }
+    if ex.kind == DEC_U64 { return "U64:${ex.u64v}" }
+    if ex.kind == DEC_BOOL { return "Bool:${st_bool_name(ex.bv)}" }
+    if ex.kind == DEC_VEC3 {
+        return "VecXYZ:${ex.vec[0].to_bits()},${ex.vec[1].to_bits()},${ex.vec[2].to_bits()}"
+    }
+    if ex.kind == DEC_STRING {
+        let off: u64 = ex.offset.to_u64()
+        let len: u64 = ex.len.to_u64()
+        if off + len > bytes.len() {
+            return "None"
+        }
+        let raw = bytes[off..off + len]
+        return "String:${st_hex_lossy(raw)}"
+    }
+    "None"
+}
+
+fn st_entity_value(ent: EntityState, e: StTargetEntry, bytes: [u8]) -> Option<str> {
+    if e.slot == SLOT_NONE {
+        let found: i64 = -1i64
+        for i in 0u64..ent.extra.len() {
+            if ent.extra[i].prop_id == e.prop_id && ent.extra[i].vec_index == -1i64 {
+                found = i.to_i64()
+                break
+            }
+        }
+        if found < 0i64 {
+            return .None
+        }
+        let ex = ent.extra[found.to_u64()]
+        if !ex.present {
+            return .None
+        }
+        return .Some(st_extra_canon(ex, bytes))
+    }
+    let slot_u: u64 = e.slot.to_u64()
+    let p = ent.props[slot_u]
+    if !p.present {
+        return .None
+    }
+    if e.slot == SLOT_NAME {
+        let n: u64 = ent.name_len.to_u64()
+        let raw = ent.name_bytes[0u64..n]
+        return .Some("String:${st_hex_lossy(raw)}")
+    }
+    if p.kind == DEC_U32 { return .Some("U32:${p.u64v.to_u32()}") }
+    if p.kind == DEC_I32 { return .Some("I32:${p.i32v}") }
+    if p.kind == DEC_F32 { return .Some("F32:${p.f32v.to_bits()}") }
+    if p.kind == DEC_U64 { return .Some("U64:${p.u64v}") }
+    .Some("None")
+}
+
+fn st_build_target_classes(st: ParserState, target_ids: Vec<u32>) -> Vec<Vec<StTargetEntry>> {
+    let out: Vec<Vec<StTargetEntry>> = []
+    for cid in 0u64..st.cls_len.to_u64() {
+        let list: Vec<StTargetEntry> = []
+        let nc = st.cls_needed[cid]
+        for j in 0u64..nc.entries.len() {
+            let e = nc.entries[j]
+            if st_vec_has_u32(target_ids, e.prop_id) {
+                list.push(StTargetEntry {
+                    prop_id: e.prop_id
+                    slot: e.slot
+                    decoder: e.decoder
+                })
+            }
+        }
+        out.push(list)
+    }
+    out
+}
+
+fn st_cfg_for(ps: StPropSet) -> PropConfig {
+    PropConfig {
+        wanted_player_props: ps.wanted_player_props.clone()
+        wanted_other_props: ps.wanted_other_props.clone()
+        wanted_prop_states: Map.new<str, PropStateValue>()
+        real_name_to_og_name: Map.new<str, str>()
+        wanted_events: []
+        parse_projectiles: false
+        parse_weapons: false
+        parse_grenades: false
+        vector_props_as_lists: false
+        list_props: false
+    }
+}
+
+fn st_load_replay_state(huf: [u8], ctx: [u8], config: PropConfig) -> ParserState fails { DemoParserError } {
+    let c = ctx
+    let off: u64 = 8u64
+    let st_len: u64 = std.bytes.load_u32_le(c, off).to_u64()
+    off += 4u64
+    let sendtables = c[off..off + st_len]
+    off += st_len
+    let ci_len: u64 = std.bytes.load_u32_le(c, off).to_u64()
+    off += 4u64
+    let classinfo = c[off..off + ci_len]
+    off += ci_len
+    let st = ParserState.new_with_config(huf, config)
+    load_sendtables_payload(mut st, sendtables)?
+    load_class_info_payload(mut st, classinfo)?
+    let base_count: u64 = std.bytes.load_u32_le(c, off).to_u64()
+    off += 4u64
+    for _ in 0u64..base_count {
+        let key: u32 = std.bytes.load_u32_le(c, off)
+        off += 4u64
+        let blen: u64 = std.bytes.load_u32_le(c, off).to_u64()
+        off += 4u64
+        let v: Vec<u8> = []
+        v.push_bytes(c[off..off + blen])
+        off += blen
+        st.baselines.set(key, move v)
+    }
+    st
+}
+
+test "sendtables differential: decoder kinds match Rust fixtures" {
+    provide { std.sys.Host } {
+        let fixture = st_read_fixture()?
+        assert fixture.version == 1u32
+        assert fixture.decoder_cases.len() > 300u64
+        for ci in 0u64..fixture.decoder_cases.len() {
+            let fc = fixture.decoder_cases[ci]
+            let qfs: Vec<QuantizedFloat> = []
+            if fc.decoder.qf is .Some(qs) {
+                let q = QuantizedFloat.new(qs.bit_count, qs.flags, std.f32.from_bits(qs.low_bits), std.f32.from_bits(qs.high_bits))
+                qfs.push(q)
+            }
+            let qf_idx: u32 = fc.decoder.qf_idx ?? 0u32
+            let dec = st_decoder_from(fc.decoder)
+            let data = st_hex_decode(fc.data_hex)?
+            let br = Bitreader.new(data.view_of())
+            let out_bytes: Vec<u8> = []
+            let val_opt: Option<DecodedValue> = .None
+            let err_name: str = try {
+                let v: DecodedValue = decode_value(mut br, dec, qf_idx, qfs, mut out_bytes)?
+                val_opt = .Some(v)
+                ""
+            } catch {
+                DemoParserError.FailedByteRead { .. } => "FailedByteRead"
+                DemoParserError.MalformedMessage => "MalformedMessage"
+                DemoParserError.OutOfBytesError => "OutOfBytesError"
+                DemoParserError.IllegalPathOp => "IllegalPathOp"
+                DemoParserError.FieldNoDecoder => "FieldNoDecoder"
+                DemoParserError.EntityNotFound => "EntityNotFound"
+                DemoParserError.ClassNotFound => "ClassNotFound"
+                DemoParserError.UnknownPathOp => "UnknownPathOp"
+                DemoParserError.StringTableNotFound => "StringTableNotFound"
+            }
+            if fc.ok {
+                assert err_name == ""
+                let v = val_opt ?? DecodedValue { kind: DEC_NONE, u32v: 0u32, i32v: 0i32, f32v: 0.0f32, u64v: 0u64, bv: false, vec: [0.0f32, 0.0f32, 0.0f32], len: 0u32 }
+                let want_kind: str = fc.kind ?? ""
+                assert st_decoded_kind_name(v.kind) == want_kind
+                if want_kind == "Bool" { assert v.bv == (fc.bv ?? false) }
+                if want_kind == "U32" { assert v.u32v == (fc.u32v ?? 0u32) }
+                if want_kind == "I32" { assert v.i32v == (fc.i32v ?? 0i32) }
+                if want_kind == "F32" { assert v.f32v.to_bits() == (fc.f32_bits ?? 0u32) }
+                if want_kind == "U64" { assert v.u64v == (fc.u64v ?? 0u64) }
+                if want_kind == "VecXYZ" {
+                    assert v.vec[0].to_bits() == (fc.vecx ?? 0u32)
+                    assert v.vec[1].to_bits() == (fc.vecy ?? 0u32)
+                    assert v.vec[2].to_bits() == (fc.vecz ?? 0u32)
+                }
+                if want_kind == "String" {
+                    assert v.len.to_u64() == out_bytes.len()
+                    let raw: [u8] = out_bytes.view_of()
+                    assert st_hex_lossy(raw) == (fc.str_hex ?? "")
+                }
+                assert br.bit_pos() == fc.bit_pos
+                assert br.bits_remaining() == fc.bits_remaining
+            } else {
+                assert err_name == (fc.error ?? "Other")
+                assert val_opt is .None
+            }
+        }
+    }
+}
+
+test "sendtables differential: wanted prop sets match Rust decoded entity cells" {
+    provide { std.sys.Host } {
+        let huf = st_read_huf()?
+        let ctx = st_read_replay()?
+        let sb = st_read_sample()?
+        let fixture = st_read_fixture()?
+        assert fixture.prop_sets.len() >= 1u64
+        for si in 0u64..fixture.prop_sets.len() {
+            let ps = fixture.prop_sets[si]
+            let cfg = st_cfg_for(ps)
+            let st = st_load_replay_state(huf.view_of(), ctx.view_of(), cfg)?
+            let target_ids: Vec<u32> = []
+            for i in 0u64..ps.prop_infos.len() {
+                let want = ps.prop_infos[i]
+                assert st.pc.prop_infos.len() == ps.prop_infos.len()
+                let got = st.pc.prop_infos[i]
+                assert got.id == want.id
+                assert got.prop_name == want.prop_name
+                assert got.prop_friendly_name == want.prop_friendly_name
+                assert st_prop_type_name(got.prop_type) == want.prop_type
+                assert got.is_player_prop == want.is_player_prop
+                if want.id < 500000u32 {
+                    target_ids.push(want.id)
+                }
+            }
+            let by_class = st_build_target_classes(st, target_ids)
+            let cov: Vec<str> = []
+            for cid in 0u64..st.cls_len.to_u64() {
+                let nc = st.cls_needed[cid]
+                for j in 0u64..nc.entries.len() {
+                    let e = nc.entries[j]
+                    if st_vec_has_u32(target_ids, e.prop_id) {
+                        let nm = st_decoder_name(e.decoder)
+                        if !st_vec_has_str(cov, nm) {
+                            cov.push(nm)
+                        }
+                    }
+                }
+            }
+            cov.sort()
+            assert cov.len() == ps.coverage.len()
+            for i in 0u64..cov.len() {
+                assert cov[i] == ps.coverage[i]
+            }
+            let s = sb.view_of()
+            let count: u64 = std.bytes.load_u32_le(s, 8u64).to_u64()
+            let soff: u64 = 12u64
+            let prev: Map<StKey, str> = Map.new<StKey, str>()
+            let msg_pos: u64 = 0u64
+            let sample_idx: u64 = 0u64
+            for _ in 0u64..count {
+                let tick: i32 = std.bytes.load_i32_le(s, soff)
+                soff += 4u64
+                let _cmd: u8 = s[soff]
+                soff += 1u64
+                let fullpkt: u8 = s[soff]
+                soff += 1u64
+                let _midx: u32 = std.bytes.load_u32_le(s, soff)
+                soff += 4u64
+                let len: u64 = std.bytes.load_u32_le(s, soff).to_u64()
+                soff += 4u64
+                let payload = s[soff..soff + len]
+                soff += len
+                if fullpkt != 0u8 {
+                    sample_idx += 1u64
+                    continue
+                }
+                st.tick = tick
+                parse_packet_ents(mut st, payload)?
+                let cur: Map<StKey, str> = Map.new<StKey, str>()
+                for eid in 0u64..st.entities.len() {
+                    let ent = st.entities[eid]
+                    if !ent.alive {
+                        continue
+                    }
+                    let cid: u64 = ent.cls_id.to_u64()
+                    if cid >= by_class.len() {
+                        continue
+                    }
+                    let eb: [u8] = ent.extra_bytes.view_of()
+                    for ti in 0u64..by_class[cid].len() {
+                        let te = by_class[cid][ti]
+                        if st_entity_value(ent, te, eb) is .Some(canon) {
+                            cur.insert(StKey { entity_id: eid.to_i32(), prop_id: te.prop_id }, canon)
+                        }
+                    }
+                }
+                let changes: Vec<StChangeOut> = []
+                for k in cur.keys() {
+                    let canon = cur.lookup(k) ?? ""
+                    if prev.lookup(k) is .Some(old) {
+                        if old != canon {
+                            changes.push(StChangeOut { key: k, canon })
+                        }
+                    } else {
+                        changes.push(StChangeOut { key: k, canon })
+                    }
+                }
+                for k in prev.keys() {
+                    if !cur.contains(k) {
+                        changes.push(StChangeOut { key: k, canon: "Absent" })
+                    }
+                }
+                changes.sort_by { (a: StChangeOut, b: StChangeOut) -> Ordering =>
+                    if a.key.entity_id != b.key.entity_id {
+                        if a.key.entity_id < b.key.entity_id { Ordering.Less } else { Ordering.Greater }
+                    } else if a.key.prop_id != b.key.prop_id {
+                        if a.key.prop_id < b.key.prop_id { Ordering.Less } else { Ordering.Greater }
+                    } else {
+                        Ordering.Equal
+                    }
+                }
+                assert msg_pos < ps.messages.len()
+                let want_msg = ps.messages[msg_pos]
+                assert want_msg.msg_index == sample_idx.to_u32()
+                assert want_msg.tick == tick
+                assert changes.len() == want_msg.changes.len()
+                for j in 0u64..changes.len() {
+                    let want = want_msg.changes[j]
+                    let got = changes[j]
+                    assert got.key.entity_id == want.entity_id
+                    assert got.key.prop_id == want.prop_id
+                    assert got.canon == st_change_key(want)
+                }
+                for k in cur.keys() {
+                    prev.insert(k, cur.lookup(k) ?? "")
+                }
+                for k in prev.keys() {
+                    if !cur.contains(k) {
+                        prev.remove(k)
+                    }
+                }
+                msg_pos += 1u64
+                sample_idx += 1u64
+            }
+            assert msg_pos == ps.messages.len()
+        }
+    }
+}
+
+test "sendtables differential: list_props matches Rust for test_demo" {
+    provide { std.sys.Host } {
+        let huf = st_read_huf()?
+        let demo = st_read_demo()?
+        let fixture = st_read_fixture()?
+        let cfg = PropConfig {
+            wanted_player_props: []
+            wanted_other_props: []
+            wanted_prop_states: Map.new<str, PropStateValue>()
+            real_name_to_og_name: Map.new<str, str>()
+            wanted_events: []
+            parse_projectiles: false
+            parse_weapons: false
+            parse_grenades: false
+            vector_props_as_lists: false
+            list_props: true
+        }
+        let res = parse_restricted_demo_with_config(demo.view_of(), huf.view_of(), cfg)?
+        assert res.uniq_prop_names.len() == fixture.list_props.len()
+        for i in 0u64..fixture.list_props.len() {
+            assert res.uniq_prop_names[i] == fixture.list_props[i]
+        }
+    }
+}
+
+test "sendtables adversarial: decoder EOF, forged lengths and unknown decoders fail clean" {
+    provide { std.sys.Host } {
+        let qfs: Vec<QuantizedFloat> = []
+        qfs.push(QuantizedFloat.new(8u32, 0i32, 0.0f32, 1.0f32))
+        let kinds: Vec<DecoderKind> = [
+            DecoderKind.Noscale,
+            DecoderKind.FloatSimulationTime,
+            DecoderKind.Unsigned,
+            DecoderKind.QuantalizedFloat,
+            DecoderKind.Qangle3 { bits: 13u8 },
+            DecoderKind.Signed,
+            DecoderKind.VectorNoscale,
+            DecoderKind.Boolean,
+            DecoderKind.Component,
+            DecoderKind.FloatCoord,
+            DecoderKind.String,
+            DecoderKind.QanglePitchYaw,
+            DecoderKind.QangleVar,
+            DecoderKind.VectorNormal,
+            DecoderKind.Unsigned64,
+            DecoderKind.Fixed64,
+            DecoderKind.Fixed8,
+            DecoderKind.Fixed8Signed,
+            DecoderKind.Fixed8Unsigned64,
+            DecoderKind.VectorFloatCoord,
+            DecoderKind.Ammo,
+            DecoderKind.QanglePres,
+            DecoderKind.GameModeRules,
+            DecoderKind.BinaryBlock,
+            DecoderKind.CentityHandle,
+            DecoderKind.Base,
+        ]
+        for ki in 0u64..kinds.len() {
+            let dec = kinds[ki]
+            for data_len in [0u64, 1u64, 2u64] {
+                let data: Vec<u8> = []
+                for _ in 0u64..data_len { data.push(0u8) }
+                let br = Bitreader.new(data.view_of())
+                let out_bytes: Vec<u8> = []
+                let _: bool = try {
+                    let _ = decode_value(mut br, dec, 0u32, qfs, mut out_bytes)?
+                    true
+                } catch { DemoParserError.OutOfBytesError => false
+                    DemoParserError.MalformedMessage => false
+                    DemoParserError.FailedByteRead { .. } => false
+                    DemoParserError.IllegalPathOp => false
+                    DemoParserError.FieldNoDecoder => false
+                    DemoParserError.EntityNotFound => false
+                    DemoParserError.ClassNotFound => false
+                    DemoParserError.UnknownPathOp => false
+                    DemoParserError.StringTableNotFound => false }
+                let br2 = Bitreader.new(data.view_of())
+                let out2: Vec<u8> = []
+                let _: bool = try {
+                    let _ = decode_value(mut br2, dec, 99u32, qfs, mut out2)?
+                    true
+                } catch { DemoParserError.OutOfBytesError => false
+                    DemoParserError.MalformedMessage => false
+                    DemoParserError.FailedByteRead { .. } => false
+                    DemoParserError.IllegalPathOp => false
+                    DemoParserError.FieldNoDecoder => false
+                    DemoParserError.EntityNotFound => false
+                    DemoParserError.ClassNotFound => false
+                    DemoParserError.UnknownPathOp => false
+                    DemoParserError.StringTableNotFound => false }
+                let br3 = Bitreader.new(data.view_of())
+                let _: bool = try {
+                    skip_value(mut br3, dec, 0u32, qfs)?
+                    true
+                } catch { DemoParserError.OutOfBytesError => false
+                    DemoParserError.MalformedMessage => false
+                    DemoParserError.FailedByteRead { .. } => false
+                    DemoParserError.IllegalPathOp => false
+                    DemoParserError.FieldNoDecoder => false
+                    DemoParserError.EntityNotFound => false
+                    DemoParserError.ClassNotFound => false
+                    DemoParserError.UnknownPathOp => false
+                    DemoParserError.StringTableNotFound => false }
+            }
+        }
+        // Qangle3 widths 0..=64 consume 3*bits cleanly.
+        let zeros: Vec<u8> = []
+        for _ in 0u64..64u64 { zeros.push(0u8) }
+        for bits in 0u32..=64u32 {
+            let br = Bitreader.new(zeros.view_of())
+            let out_bytes: Vec<u8> = []
+            let _ = decode_value(mut br, DecoderKind.Qangle3 { bits: bits.to_u8() }, 0u32, qfs, mut out_bytes)?
+            assert br.bit_pos() == (3u32 * bits).to_u64()
+        }
+        // Forged binary block length fails immediately with FailedByteRead.
+        let forged: [u8] = [0xffu8, 0xffu8, 0xffu8, 0xffu8, 0x0fu8]
+        let brf = Bitreader.new(forged)
+        let outb: Vec<u8> = []
+        let bad_len: bool = false
+        let _ = try {
+            decode_value(mut brf, DecoderKind.BinaryBlock, 0u32, qfs, mut outb)?
+            false
+        } catch {
+            DemoParserError.FailedByteRead { .. } => { bad_len = true; false }
+            DemoParserError.MalformedMessage => false
+            DemoParserError.OutOfBytesError => false
+            DemoParserError.IllegalPathOp => false
+            DemoParserError.FieldNoDecoder => false
+            DemoParserError.EntityNotFound => false
+            DemoParserError.ClassNotFound => false
+            DemoParserError.UnknownPathOp => false
+            DemoParserError.StringTableNotFound => false
+        }
+        assert bad_len
+        // Absent qf index is MalformedMessage, not a panic.
+        let one: [u8] = [0u8]
+        let brq = Bitreader.new(one)
+        let outq: Vec<u8> = []
+        let empty_qf: Vec<QuantizedFloat> = []
+        let missing_qf: bool = false
+        let _ = try {
+            decode_value(mut brq, DecoderKind.QuantalizedFloat, 5u32, empty_qf, mut outq)?
+            false
+        } catch {
+            DemoParserError.MalformedMessage => { missing_qf = true; false }
+            DemoParserError.OutOfBytesError => false
+            DemoParserError.FailedByteRead { .. } => false
+            DemoParserError.IllegalPathOp => false
+            DemoParserError.FieldNoDecoder => false
+            DemoParserError.EntityNotFound => false
+            DemoParserError.ClassNotFound => false
+            DemoParserError.UnknownPathOp => false
+            DemoParserError.StringTableNotFound => false
+        }
+        assert missing_qf
+        // String at EOF zero-pads and terminates.
+        let st_bytes: [u8] = [0x41u8, 0x42u8]
+        let brs = Bitreader.new(st_bytes)
+        let outs: Vec<u8> = []
+        let val = decode_value(mut brs, DecoderKind.String, 0u32, qfs, mut outs)?
+        assert val.kind == DEC_STRING
+        assert val.len == 2u32
+        assert outs.len() == 2u64
+        // Decoder lookup rejects non-value leaf kinds cleanly.
+        let nodes: Vec<FieldNode> = []
+        nodes.push(FieldNode { kind: KIND_SERIALIZER, decoder: DecoderKind.Boolean, qf_idx: 0u32, inner: 0u32, ser_idx: 0i32, var_name: "", element_base: "", prop_id: 0u32, full_name: "", should_parse: false, vec_depth: -1i8, collect_vec: false, vec_bytes: false, listen_emit: false, listen_name: "" })
+        let defs: Vec<SerDef> = []
+        defs.push(SerDef { name: "X", fields: [] })
+        let sers = Serializers { defs, nodes, qf: [], by_name: new_serializer_map(), top_defs: [] }
+        let no_dec: bool = false
+        let _ = try {
+            let _ = decoder_from_node(sers, 0u32)?
+            0u32
+        } catch {
+            DemoParserError.FieldNoDecoder => { no_dec = true; 0u32 }
+            DemoParserError.MalformedMessage => 0u32
+            DemoParserError.OutOfBytesError => 0u32
+            DemoParserError.FailedByteRead { .. } => 0u32
+            DemoParserError.IllegalPathOp => 0u32
+            DemoParserError.EntityNotFound => 0u32
+            DemoParserError.ClassNotFound => 0u32
+            DemoParserError.UnknownPathOp => 0u32
+            DemoParserError.StringTableNotFound => 0u32
+        }
+        assert no_dec
+    }
+}
+
+test "sendtables decode kernel: zero heap allocations and copies with general extra entries" {
+    provide { std.sys.Host } {
+        let huf = st_read_huf()?
+        let qf: Vec<QuantizedFloat> = []
+        qf.push(QuantizedFloat.new(4u32, 0i32, 0.0f32, 1.0f32))
+        let nodes: Vec<FieldNode> = []
+        nodes.push(FieldNode { kind: KIND_VALUE, decoder: DecoderKind.QuantalizedFloat, qf_idx: 0u32, inner: 0u32, ser_idx: -1i32, var_name: "q", element_base: "", prop_id: 7u32, full_name: "T.q", should_parse: true, vec_depth: -1i8, collect_vec: false, vec_bytes: false, listen_emit: false, listen_name: "" })
+        let fields: Vec<u32> = []
+        fields.push(0u32)
+        let defs: Vec<SerDef> = []
+        defs.push(SerDef { name: "T", fields })
+        let sers = Serializers { defs, nodes, qf, by_name: new_serializer_map(), top_defs: [] }
+        let entry_path: [i32; 7] = [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32]
+        let entries: Vec<NeededEntry> = []
+        entries.push(NeededEntry { path: entry_path, last: 0u8, slot: SLOT_NONE, prop_id: 7u32, wild: 0u8, index: 0u16, decoder: DecoderKind.QuantalizedFloat })
+        let needed = NeededClass { has_needed: true, bound: PathBound { path: entry_path, len: 1u8 }, entries }
+        let paths: Vec<FieldPath> = Vec.with_capacity(64u64)
+        let empty_fp = FieldPath { path: [-1i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], last: 0u8 }
+        for _ in 0u64..64u64 { paths.push(empty_fp) }
+        let data: [u8; 2] = [0x2au8, 0x00u8]
+        let template = Bitreader.new(data)
+        let ent = empty_entity()
+        let r0 = template
+        let warm = decode_fields_budgeted(mut r0, mut ent, sers, 0i32, needed, mut paths, huf.view_of(), false)?
+        assert warm.n_decoded == 1u32
+        assert ent.extra.len() == 1u64
+        assert ent.extra[0u64].prop_id == 7u32
+        assert ent.extra[0u64].present
+        assert ent.extra[0u64].kind == DEC_F32
+        let h0: u64 = std.perf.heap_allocs()
+        let c0: u64 = std.perf.buffer_copies()
+        let acc = st_steady_decode_one(template, sers, needed, mut paths, mut ent, huf.view_of(), 20000u64)?
+        let h1: u64 = std.perf.heap_allocs()
+        let c1: u64 = std.perf.buffer_copies()
+        assert acc == 20000u64
+        assert h1 == h0
+        assert c1 == c0
+    }
+}
+
+test "sendtables differential: fixture cases cover every DecoderKind" {
+    provide { std.sys.Host } {
+        let fixture = st_read_fixture()?
+        let want: Vec<str> = [
+            "Ammo", "Base", "BinaryBlock", "Boolean", "CentityHandle", "Component",
+            "Fixed64", "Fixed8", "Fixed8Signed", "Fixed8Unsigned64", "FloatCoord",
+            "FloatSimulationTime", "GameModeRules", "Noscale", "Qangle3",
+            "QanglePitchYaw", "QanglePres", "QangleVar", "QuantizedFloat", "Signed",
+            "String", "Unsigned", "Unsigned64", "VectorFloatCoord", "VectorNormal",
+            "VectorNoscale",
+        ]
+        for wi in 0u64..want.len() {
+            let name = want[wi]
+            let found: bool = for ci in 0u64..fixture.decoder_cases.len() {
+                if fixture.decoder_cases[ci].decoder.name == name {
+                    break true
+                }
+            } else {
+                false
+            }
+            assert found
+        }
+    }
+}
+
+test "sendtables prop controller: special ids match Rust for test_demo" {
+    provide { std.sys.Host } {
+        let huf = st_read_huf()?
+        let ctx = st_read_replay()?
+        let c = ctx.view_of()
+        let off: u64 = 8u64
+        let st_len: u64 = std.bytes.load_u32_le(c, off).to_u64()
+        off += 4u64
+        let sendtables = c[off..off + st_len]
+        let st = ParserState.new(huf.view_of())
+        load_sendtables_payload(mut st, sendtables)?
+        let sp = st.pc.special_ids
+        assert sp.teamnum == .Some(3674u32)
+        assert sp.player_name == .Some(3678u32)
+        assert sp.steamid == .Some(3679u32)
+        assert sp.player_pawn == .Some(3791u32)
+        assert sp.player_team_pointer == .Some(3969u32)
+        assert sp.weapon_owner_pointer == .Some(1988u32)
+        assert sp.team_team_num == .Some(4542u32)
+        assert sp.cell_x_player == .Some(3912u32)
+        assert sp.cell_y_player == .Some(3913u32)
+        assert sp.cell_z_player == .Some(3914u32)
+        assert sp.cell_x_offset_player == .Some(3915u32)
+        assert sp.cell_y_offset_player == .Some(3916u32)
+        assert sp.cell_z_offset_player == .Some(3917u32)
+        assert sp.active_weapon == .Some(4039u32)
+        assert sp.item_def == .Some(1129u32)
+        assert sp.m_vec_x_grenade == .Some(1007u32)
+        assert sp.m_vec_y_grenade == .Some(1008u32)
+        assert sp.m_vec_z_grenade == .Some(1009u32)
+        assert sp.m_cell_x_grenade == .Some(1004u32)
+        assert sp.m_cell_y_grenade == .Some(1005u32)
+        assert sp.m_cell_z_grenade == .Some(1006u32)
+        assert sp.grenade_owner_id == .Some(1079u32)
+        assert sp.buttons == .Some(4080u32)
+        assert sp.eye_angles == .Some(3907u32)
+        assert sp.orig_own_low == .Some(1158u32)
+        assert sp.orig_own_high == .Some(1159u32)
+        assert sp.life_state == .Some(3909u32)
+        assert sp.pawn_lifetime_start == .Some(3795u32)
+        assert sp.h_owner_entity == .Some(1002u32)
+        assert sp.weapon_prev_owner == .Some(1183u32)
+        assert sp.agent_skin_idx == .Some(3794u32)
+        assert sp.total_rounds_played == .Some(2665u32)
+        assert sp.round_win_reason == .Some(2707u32)
+        assert sp.round_start_count is .None
+        assert sp.round_end_count is .None
+        assert sp.match_end_count == .Some(2731u32)
+        assert sp.is_incendiary_grenade == .Some(7162u32)
+        assert sp.in_buy_zone == .Some(4182u32)
+        assert sp.custom_name == .Some(1157u32)
+        assert sp.is_airborn == .Some(3911u32)
+        assert sp.stamina == .Some(4083u32)
+    }
+}
+
+test "sendtables prop controller: aliases, custom ids and wanted prop states" {
+    provide { std.sys.Host } {
+        let huf = st_read_huf()?
+        let ctx = st_read_replay()?
+        let c = ctx.view_of()
+        let off: u64 = 8u64
+        let st_len: u64 = std.bytes.load_u32_le(c, off).to_u64()
+        off += 4u64
+        let sendtables = c[off..off + st_len]
+        let states = Map.new<str, PropStateValue>()
+        states.insert("CCSPlayerPawn.m_iHealth", PropStateValue.I32(77i32))
+        let og = Map.new<str, str>()
+        og.insert("CCSPlayerPawn.m_iHealth", "health")
+        let cfg = PropConfig {
+            wanted_player_props: ["CCSPlayerPawn.m_iHealth", "X", "game_time"]
+            wanted_other_props: []
+            wanted_prop_states: states
+            real_name_to_og_name: og
+            wanted_events: []
+            parse_projectiles: false
+            parse_weapons: false
+            parse_grenades: false
+            vector_props_as_lists: false
+            list_props: false
+        }
+        let st = ParserState.new_with_config(huf.view_of(), cfg)
+        load_sendtables_payload(mut st, sendtables)?
+        let health_ok: bool = for i in 0u64..st.pc.prop_infos.len() {
+            let p = st.pc.prop_infos[i]
+            if p.prop_name == "CCSPlayerPawn.m_iHealth" {
+                assert p.prop_friendly_name == "health"
+                assert p.id == 3908u32
+                break true
+            }
+        } else { false }
+        assert health_ok
+        let x_ok: bool = for i in 0u64..st.pc.prop_infos.len() {
+            let p = st.pc.prop_infos[i]
+            if p.prop_name == "X" {
+                assert p.id == PLAYER_X_ID
+                break true
+            }
+        } else { false }
+        assert x_ok
+        let gt_ok: bool = for i in 0u64..st.pc.prop_infos.len() {
+            let p = st.pc.prop_infos[i]
+            if p.prop_name == "game_time" {
+                assert p.id == GAME_TIME_ID
+                break true
+            }
+        } else { false }
+        assert gt_ok
+        assert st.pc.wanted_prop_state_infos.len() == 1u64
+        assert st.pc.wanted_prop_state_infos[0u64].base.prop_name == "CCSPlayerPawn.m_iHealth"
+        assert st.pc.wanted_prop_state_infos[0u64].base.prop_friendly_name == "health"
+        let friendly = rm_user_friendly_names(["health", "aim_punch_angle", "Weapon.c4_blow"])
+        assert friendly[0u64] == "CCSPlayerPawn.m_iHealth"
+        assert friendly[1u64] == "CCSPlayerPawn.m_aimPunchAngle"
+        assert friendly[2u64] == "m_flC4Blow"
+        assert convert_weapon_prefix_to_general("CC4.m_flC4Blow") == "Weapon.m_flC4Blow"
+        assert convert_weapon_prefix_to_general("CSmokeGrenadeProjectile.CBodyComponentBaseAnimGraph.m_cellX") == "Grenade.CBodyComponentBaseAnimGraph.m_cellX"
+        assert should_emit_prop_to_listen("CPlantedC4.m_flC4Blow")
+        assert !should_emit_prop_to_listen("CEnvEntityMaker.m_flC4Blow")
+    }
+}
+
+test "sendtables adversarial: path op 10 assigns the pushed value" {
+    provide { std.sys.Host } {
+        // op10: left += ubit_var_fp + 2, then push right = ubit_var_fp + 1 (assignment).
+        // Bits LSB-first: left flag=1, left delta=3 (2 bits); right flag=1, right delta=2.
+        // 1 + (1<<1) + (1<<2) + (1<<3) + (0<<4) + (1<<5) = 0x2f.
+        let data: [u8] = [0x2fu8]
+        let fp = FieldPath { path: [5i32, 99i32, 0i32, 0i32, 0i32, 0i32, 0i32], last: 0u8 }
+        let r = Bitreader.new(data)
+        path_do_op(10u8, mut r, mut fp)?
+        assert fp.last == 1u8
+        assert fp.path[0u64] == 5i32 + 3i32 + 2i32
+        assert fp.path[1u64] == 2i32 + 1i32
+    }
+}
+
+fn st_ctor_decoder(var_type: str) -> (DecoderKind, u32) fails { DemoParserError } {
+    let symbols: Vec<str> = []
+    symbols.push("x")
+    symbols.push(var_type.clone())
+    let fields: Vec<ProtoFlattenedSerializerField_t> = []
+    fields.push(ProtoFlattenedSerializerField_t {
+        var_type_sym: .Some(1i32)
+        var_name_sym: .Some(0i32)
+        send_node_sym: .Some(0i32)
+    })
+    let msg = CSVCMsg_FlattenedSerializer { symbols, fields }
+    let qf: Vec<QuantizedFloat> = []
+    let ctors = build_ctor_fields(msg, mut qf)?
+    let c = ctors[0u64]
+    (c.decoder, c.qf_idx)
+}
+
+test "sendtables decoder selection: generic vector element base-type fallback" {
+    provide { std.sys.Host } {
+        let cases: Vec<(str, DecoderKind)> = [
+            ("CNetworkUtlVectorBase< int32 >", DecoderKind.Signed),
+            ("CNetworkUtlVectorBase< Quaternion >", DecoderKind.Noscale),
+            ("CNetworkUtlVectorBase< CTransform >", DecoderKind.Noscale),
+            ("CNetworkUtlVectorBase< bool >", DecoderKind.Boolean),
+            ("CNetworkUtlVectorBase< char >", DecoderKind.String),
+            ("CNetworkUtlVectorBase< GameTime_t >", DecoderKind.Noscale),
+        ]
+        for i in 0u64..cases.len() {
+            let typ = cases[i].0
+            let want = cases[i].1
+            let got = st_ctor_decoder(typ)?
+            assert got.0 == want
+            assert got.1 == 0u32
+        }
+    }
+}
+
+test "sendtables decode kernel: zero heap allocations and copies for list-props decode" {
+    provide { std.sys.Host } {
+        let huf = st_read_huf()?
+        let nodes: Vec<FieldNode> = []
+        nodes.push(FieldNode { kind: KIND_VALUE, decoder: DecoderKind.Unsigned, qf_idx: 0u32, inner: 0u32, ser_idx: -1i32, var_name: "x", element_base: "", prop_id: 0u32, full_name: "T.x", should_parse: false, vec_depth: -1i8, collect_vec: false, vec_bytes: false, listen_emit: false, listen_name: "" })
+        let fields: Vec<u32> = []
+        fields.push(0u32)
+        let defs: Vec<SerDef> = []
+        defs.push(SerDef { name: "T", fields })
+        let sers = Serializers { defs, nodes, qf: [], by_name: new_serializer_map(), top_defs: [] }
+        let paths: Vec<FieldPath> = Vec.with_capacity(64u64)
+        let empty_fp = FieldPath { path: [-1i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], last: 0u8 }
+        for _ in 0u64..64u64 { paths.push(empty_fp) }
+        let seen: Vec<u8> = []
+        seen.push(0u8)
+        // path opcode 0 (1 bit: 0) + STOP (2 bits: 1,0) + varint 5 (8 bits)
+        let data: [u8; 2] = [0x2au8, 0x00u8]
+        let template = Bitreader.new(data)
+        let r0 = template
+        let warm = decode_fields_list_budgeted(mut r0, sers, mut paths, huf.view_of(), 0i32, mut seen)?
+        assert warm.last_relevant == 0i32 && warm.n_decoded == 1u32 && warm.any_path
+        let h0: u64 = std.perf.heap_allocs()
+        let c0: u64 = std.perf.buffer_copies()
+        let acc = st_steady_list_decode(template, sers, mut paths, huf.view_of(), 0i32, mut seen, 20000u64)?
+        let h1: u64 = std.perf.heap_allocs()
+        let c1: u64 = std.perf.buffer_copies()
+        assert acc == 20000u64
+        assert h1 == h0
+        assert c1 == c0
+    }
+}
+
+struct StBitWriter {
+    bytes: Vec<u8>
+    bit_len: u64
+}
+
+fn st_bw_new() -> StBitWriter {
+    StBitWriter { bytes: [], bit_len: 0u64 }
+}
+
+fn st_bw_write(mut w: StBitWriter, value: u64, n: u32) {
+    for i in 0u32..n {
+        let bit: u64 = (value >> i.to_u64()) & 1u64
+        let pos: u64 = w.bit_len
+        let byte: u64 = pos / 8u64
+        while byte >= w.bytes.len() {
+            w.bytes.push(0u8)
+        }
+        if bit != 0u64 {
+            let sh: u32 = (pos % 8u64).to_u32()
+            w.bytes[byte] = w.bytes[byte] | (1u8 << sh.to_u8())
+        }
+        w.bit_len += 1u64
+    }
+}
+
+fn st_bw_path_prefix(mut w: StBitWriter) {
+    // op0 (1 bit 0) + STOP (2 bits 1,0)
+    st_bw_write(mut w, 0u64, 1u32)
+    st_bw_write(mut w, 1u64, 2u32)
+}
+
+fn st_string_data(s: str) -> Vec<u8> {
+    let w = st_bw_new()
+    st_bw_path_prefix(mut w)
+    let bytes: [u8] = s
+    for i in 0u64..bytes.len() {
+        st_bw_write(mut w, bytes[i].to_u64(), 8u32)
+    }
+    st_bw_write(mut w, 0u64, 8u32)
+    w.bytes
+}
+
+fn st_binary_data(bytes: Vec<u8>) -> Vec<u8> {
+    let w = st_bw_new()
+    st_bw_path_prefix(mut w)
+    st_bw_write(mut w, bytes.len(), 8u32)
+    for i in 0u64..bytes.len() {
+        st_bw_write(mut w, bytes[i].to_u64(), 8u32)
+    }
+    w.bytes
+}
+
+fn st_one_node_ser(dec: DecoderKind) -> Serializers {
+    let nodes: Vec<FieldNode> = []
+    nodes.push(FieldNode { kind: KIND_VALUE, decoder: dec, qf_idx: 0u32, inner: 0u32, ser_idx: -1i32, var_name: "s", element_base: "", prop_id: 7u32, full_name: "T.s", should_parse: true, vec_depth: -1i8, collect_vec: false, vec_bytes: false, listen_emit: true, listen_name: "T.s" })
+    let fields: Vec<u32> = []
+    fields.push(0u32)
+    let defs: Vec<SerDef> = []
+    defs.push(SerDef { name: "T", fields })
+    Serializers { defs, nodes, qf: [], by_name: new_serializer_map(), top_defs: [] }
+}
+
+fn st_one_entry_needed(dec: DecoderKind, index: u16) -> NeededClass {
+    let p: [i32; 7] = [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32]
+    let entries: Vec<NeededEntry> = []
+    entries.push(NeededEntry { path: p, last: 0u8, slot: SLOT_NONE, prop_id: 7u32, wild: 0u8, index, decoder: dec })
+    NeededClass { has_needed: true, bound: PathBound { path: p, len: 1u8 }, entries }
+}
+
+fn st_new_paths() -> Vec<FieldPath> {
+    let paths: Vec<FieldPath> = Vec.with_capacity(64u64)
+    let empty_fp = FieldPath { path: [-1i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], last: 0u8 }
+    for _ in 0u64..64u64 {
+        paths.push(empty_fp)
+    }
+    paths
+}
+
+fn st_str_extra(prop_id: u32, offset: u32, len: u32) -> EntityExtra {
+    EntityExtra { prop_id, vec_index: -1i64, present: true, kind: DEC_STRING, u32v: 0u32, i32v: 0i32, f32v: 0.0f32, u64v: 0u64, bv: false, vec: [0.0f32, 0.0f32, 0.0f32], len, offset }
+}
+
+test "sendtables strings: repeated updates keep EntityExtra offsets on the newly decoded value" {
+    provide { std.sys.Host } {
+        let huf = st_read_huf()?
+        let sers = st_one_node_ser(DecoderKind.String)
+        let needed = st_one_entry_needed(DecoderKind.String, 0u16)
+        let paths = st_new_paths()
+        let ent = empty_entity()
+
+        let d1 = st_string_data("AB")
+        let r1 = Bitreader.new(d1.view_of())
+        let o1 = decode_fields_budgeted(mut r1, mut ent, sers, 0i32, needed, mut paths, huf.view_of(), false)?
+        assert o1.n_decoded == 1u32
+        let e1 = ent.extra[0u64]
+        assert e1.present && e1.kind == DEC_STRING
+        assert e1.offset == 0u32 && e1.len == 2u32
+        assert ent.extra_bytes[0u64] == 65u8 && ent.extra_bytes[1u64] == 66u8
+
+        let d2 = st_string_data("CD")
+        let r2 = Bitreader.new(d2.view_of())
+        let o2 = decode_fields_budgeted(mut r2, mut ent, sers, 0i32, needed, mut paths, huf.view_of(), false)?
+        assert o2.n_decoded == 1u32
+        let e2 = ent.extra[0u64]
+        assert e2.offset == 2u32 && e2.len == 2u32
+        assert e2.offset.to_u64() + e2.len.to_u64() <= ent.extra_bytes.len()
+        assert ent.extra_bytes[2u64] == 67u8 && ent.extra_bytes[3u64] == 68u8
+        assert ent.extra_bytes[0u64] == 65u8 && ent.extra_bytes[1u64] == 66u8
+
+        // BinaryBlock repeated update: length must describe only the new value.
+        let sers_b = st_one_node_ser(DecoderKind.BinaryBlock)
+        let needed_b = st_one_entry_needed(DecoderKind.BinaryBlock, 0u16)
+        let pages_b = st_new_paths()
+        let ent_b = empty_entity()
+
+        let b1 = st_binary_data([0x41u8, 0x42u8])
+        let rb1 = Bitreader.new(b1.view_of())
+        let ob1 = decode_fields_budgeted(mut rb1, mut ent_b, sers_b, 0i32, needed_b, mut pages_b, huf.view_of(), false)?
+        assert ob1.n_decoded == 1u32
+        assert ent_b.extra[0u64].offset == 0u32 && ent_b.extra[0u64].len == 2u32
+
+        let b2 = st_binary_data([0x43u8])
+        let rb2 = Bitreader.new(b2.view_of())
+        let ob2 = decode_fields_budgeted(mut rb2, mut ent_b, sers_b, 0i32, needed_b, mut pages_b, huf.view_of(), false)?
+        assert ob2.n_decoded == 1u32
+        let beb = ent_b.extra[0u64]
+        assert beb.offset == 2u32 && beb.len == 1u32
+        assert beb.offset.to_u64() + beb.len.to_u64() == ent_b.extra_bytes.len()
+        assert ent_b.extra_bytes[2u64] == 67u8
+    }
+}
+
+test "sendtables strings: buffer reclamation compacts multiple live values and remaps offsets" {
+    provide { std.sys.Host } {
+        let huf = st_read_huf()?
+        let sers = st_one_node_ser(DecoderKind.String)
+        let needed = st_one_entry_needed(DecoderKind.String, 5u16)
+        let paths = st_new_paths()
+        let ent = empty_entity()
+        let ex: Vec<EntityExtra> = Vec.with_capacity(8u64)
+        ex.push(st_str_extra(10u32, 8u32, 2u32))   // "FG"
+        ex.push(st_str_extra(11u32, 0u32, 2u32))   // "AA"
+        ex.push(st_str_extra(12u32, 2u32, 0u32))   // zero-length
+        ex.push(st_str_extra(13u32, 9u32, 5u32))   // stale / out of range
+        ex.push(st_str_extra(14u32, 5u32, 3u32))   // "CDE"
+        ent.extra = ex
+        let eb: Vec<u8> = Vec.with_capacity(2048u64)
+        let old: [u8; 10] = [65u8, 65u8, 120u8, 120u8, 120u8, 67u8, 68u8, 69u8, 70u8, 71u8]
+        for b in old {
+            eb.push(b)
+        }
+        ent.extra_bytes = eb
+
+        let data = st_string_data("HI")
+        let r = Bitreader.new(data.view_of())
+        let h0: u64 = std.perf.heap_allocs()
+        let _out = decode_fields_budgeted(mut r, mut ent, sers, 0i32, needed, mut paths, huf.view_of(), false)?
+        let h1: u64 = std.perf.heap_allocs()
+        assert h1 == h0
+        assert ent.extra_bytes.len() == 9u64
+
+        let fg = ent.extra[0u64]
+        assert fg.present && fg.offset == 5u32 && fg.len == 2u32
+        assert ent.extra_bytes[5u64] == 70u8 && ent.extra_bytes[6u64] == 71u8
+        let aa = ent.extra[1u64]
+        assert aa.present && aa.offset == 0u32 && aa.len == 2u32
+        assert ent.extra_bytes[0u64] == 65u8 && ent.extra_bytes[1u64] == 65u8
+        let zero = ent.extra[2u64]
+        assert zero.present && zero.len == 0u32
+        let stale = ent.extra[3u64]
+        assert stale.present && stale.len == 0u32
+        let cde = ent.extra[4u64]
+        assert cde.present && cde.offset == 2u32 && cde.len == 3u32
+        assert ent.extra_bytes[2u64] == 67u8 && ent.extra_bytes[3u64] == 68u8 && ent.extra_bytes[4u64] == 69u8
+        assert ent.extra.len() == 6u64
+        let hi = ent.extra[5u64]
+        assert hi.prop_id == 7u32
+        assert hi.present && hi.offset == 7u32 && hi.len == 2u32
+        assert ent.extra_bytes[7u64] == 72u8 && ent.extra_bytes[8u64] == 73u8
+        for i in 0u64..ent.extra.len() {
+            let e = ent.extra[i]
+            if e.present && e.kind == DEC_STRING {
+                assert e.offset.to_u64() + e.len.to_u64() <= ent.extra_bytes.len()
+            }
+        }
+    }
+}
+
+test "sendtables list_props: seeded state exposes sized prop_seen buffer" {
+    provide { std.sys.Host } {
+        let huf = st_read_huf()?
+        let sers = st_one_node_ser(DecoderKind.Unsigned)
+        let shared = ParserState.new(huf.view_of())
+        shared.config.list_props = true
+        shared.ser = sers
+        let st = ParserState.new_seeded(shared)
+        assert st.prop_seen.len() == st.ser.nodes.len()
+        assert st.prop_seen.len() == 1u64
+        let data: [u8; 2] = [0x2au8, 0x00u8]
+        let r = Bitreader.new(data)
+        let out = decode_fields_list_budgeted(mut r, st.ser, mut st.paths, huf.view_of(), 0i32, mut st.prop_seen)?
+        assert out.n_decoded == 1u32
+        assert st.prop_seen[0u64] == 1u8
+    }
+}
+
+test "sendtables prop controller: wanted_prop_states-only filters expand dependencies in compute_needed" {
+    provide { std.sys.Host } {
+        let huf = st_read_huf()?
+        let ctx = st_read_replay()?
+        let c = ctx.view_of()
+        let off: u64 = 8u64
+        let st_len: u64 = std.bytes.load_u32_le(c, off).to_u64()
+        off += 4u64
+        let sendtables = c[off..off + st_len]
+        let states = Map.new<str, PropStateValue>()
+        states.insert("is_alive", PropStateValue.Bool(true))
+        states.insert("FIRE", PropStateValue.Bool(false))
+        states.insert("CCSTeam.m_iTeamNum", PropStateValue.U32(2u32))
+        states.insert("m_iClip1", PropStateValue.U32(30u32))
+        let cfg = PropConfig {
+            wanted_player_props: []
+            wanted_other_props: []
+            wanted_prop_states: states
+            real_name_to_og_name: Map.new<str, str>()
+            wanted_events: []
+            parse_projectiles: false
+            parse_weapons: false
+            parse_grenades: false
+            vector_props_as_lists: false
+            list_props: false
+        }
+        let st = ParserState.new_with_config(huf.view_of(), cfg)
+        load_sendtables_payload(mut st, sendtables)?
+        assert st.pc.wanted_prop_state_infos.len() >= 4u64
+        let sp = st.pc.special_ids
+        let life_id: u32 = sp.life_state ?? 0u32
+        assert life_id != 0u32
+        assert st.needed.contains(life_id)
+        let buttons_id: u32 = sp.buttons ?? 0u32
+        assert buttons_id != 0u32
+        assert st.needed.contains(buttons_id)
+        let team_pointer_id: u32 = sp.player_team_pointer ?? 0u32
+        assert team_pointer_id != 0u32
+        assert st.needed.contains(team_pointer_id)
+        let active_weapon_id: u32 = sp.active_weapon ?? 0u32
+        let item_def_id: u32 = sp.item_def ?? 0u32
+        assert active_weapon_id != 0u32 && item_def_id != 0u32
+        assert st.needed.contains(active_weapon_id)
+        assert st.needed.contains(item_def_id)
+        // The state-filter bases themselves are also needed.
+        for i in 0u64..st.pc.wanted_prop_state_infos.len() {
+            assert st.needed.contains(st.pc.wanted_prop_state_infos[i].base.id)
+        }
+    }
+}
+
+fn st_huf_code(huf: [u8], symbol: u8) -> (u64, u32) {
+    let pairs: u64 = huf.len() / 2u64
+    for p in 0u64..pairs {
+        if huf[p * 2u64] == symbol {
+            let len: u32 = huf[p * 2u64 + 1u64].to_u32()
+            let mask: u64 = if len == 0u32 { 0u64 } else { (1u64 << len.to_u64()) - 1u64 }
+            return (p & mask, len)
+        }
+    }
+    (0u64, 0u32)
+}
+
+fn st_bw_symbol(mut w: StBitWriter, huf: [u8], symbol: u8) {
+    let c = st_huf_code(huf, symbol)
+    st_bw_write(mut w, c.0, c.1)
+}
+
+fn st_bw_ubit_var_fp(mut w: StBitWriter, value: u32) {
+    if value < 4u32 {
+        st_bw_write(mut w, 1u64, 1u32)
+        st_bw_write(mut w, value.to_u64(), 2u32)
+    } else if value < 16u32 {
+        st_bw_write(mut w, 0u64, 1u32)
+        st_bw_write(mut w, 1u64, 1u32)
+        st_bw_write(mut w, value.to_u64(), 4u32)
+    } else if value < 1024u32 {
+        st_bw_write(mut w, 0u64, 1u32)
+        st_bw_write(mut w, 0u64, 1u32)
+        st_bw_write(mut w, 1u64, 1u32)
+        st_bw_write(mut w, value.to_u64(), 10u32)
+    } else if value < 131072u32 {
+        st_bw_write(mut w, 0u64, 1u32)
+        st_bw_write(mut w, 0u64, 1u32)
+        st_bw_write(mut w, 0u64, 1u32)
+        st_bw_write(mut w, 1u64, 1u32)
+        st_bw_write(mut w, value.to_u64(), 17u32)
+    } else {
+        st_bw_write(mut w, 0u64, 1u32)
+        st_bw_write(mut w, 0u64, 1u32)
+        st_bw_write(mut w, 0u64, 1u32)
+        st_bw_write(mut w, 0u64, 1u32)
+        st_bw_write(mut w, value.to_u64(), 31u32)
+    }
+}
+
+fn st_indexed_path_data(huf: [u8], path1: u32, path2: u32, value: u32) -> Vec<u8> {
+    let w = st_bw_new()
+    // op25 push_n: current last0 [-1,0,0] -> [0,path1,path2] last2 in one emitted path.
+    st_bw_symbol(mut w, huf, 25u8)
+    st_bw_write(mut w, 2u64, 6u32)       // n = 2 pushes
+    st_bw_write(mut w, 1u64, 6u32)       // bump path[0] from -1 to 0
+    st_bw_ubit_var_fp(mut w, path1)      // path[1] += path1
+    st_bw_ubit_var_fp(mut w, path2)      // path[2] += path2
+    st_bw_symbol(mut w, huf, 39u8)
+    st_bw_write(mut w, value.to_u64(), 8u32)
+    w.bytes
+}
+
+fn st_bw_varint(mut w: StBitWriter, value: u32) {
+    let v: u32 = value
+    loop {
+        let byte: u32 = v & 127u32
+        v = v >> 7u32
+        if v == 0u32 {
+            st_bw_write(mut w, byte.to_u64(), 8u32)
+            break
+        }
+        st_bw_write(mut w, (byte | 128u32).to_u64(), 8u32)
+    }
+}
+
+fn st_vec_size_data(huf: [u8], count: u32) -> Vec<u8> {
+    let w = st_bw_new()
+    // op7: bump path[0] from -1 to 0, push path[1] = 0 -> [0,0] last1.
+    st_bw_symbol(mut w, huf, 7u8)
+    st_bw_symbol(mut w, huf, 39u8)
+    st_bw_varint(mut w, count)
+    w.bytes
+}
+
+fn st_indexed_string_data(huf: [u8], path1: u32, path2: u32, text: str) -> Vec<u8> {
+    let w = st_bw_new()
+    st_bw_symbol(mut w, huf, 25u8)
+    st_bw_write(mut w, 2u64, 6u32)
+    st_bw_write(mut w, 1u64, 6u32)
+    st_bw_ubit_var_fp(mut w, path1)
+    st_bw_ubit_var_fp(mut w, path2)
+    st_bw_symbol(mut w, huf, 39u8)
+    let bytes: [u8] = text
+    for i in 0u64..bytes.len() {
+        st_bw_write(mut w, bytes[i].to_u64(), 8u32)
+    }
+    st_bw_write(mut w, 0u64, 8u32)
+    w.bytes
+}
+
+fn st_remap_ser(base_prop: u32) -> Serializers {
+    let nodes: Vec<FieldNode> = []
+    nodes.push(FieldNode { kind: KIND_POINTER, decoder: DecoderKind.Boolean, qf_idx: 0u32, inner: 0u32, ser_idx: 1i32, var_name: "", element_base: "", prop_id: 0u32, full_name: "", should_parse: false, vec_depth: -1i8, collect_vec: false, vec_bytes: false, listen_emit: false, listen_name: "" })
+    nodes.push(FieldNode { kind: KIND_VECTOR, decoder: DecoderKind.Unsigned, qf_idx: 0u32, inner: 2u32, ser_idx: -1i32, var_name: "", element_base: "CHandle", prop_id: 0u32, full_name: "", should_parse: false, vec_depth: -1i8, collect_vec: false, vec_bytes: false, listen_emit: false, listen_name: "" })
+    nodes.push(FieldNode { kind: KIND_VALUE, decoder: DecoderKind.Unsigned, qf_idx: 0u32, inner: 0u32, ser_idx: -1i32, var_name: "v", element_base: "", prop_id: base_prop, full_name: "T.v", should_parse: true, vec_depth: -1i8, collect_vec: false, vec_bytes: false, listen_emit: false, listen_name: "" })
+    let root_fields: Vec<u32> = []
+    root_fields.push(0u32)
+    let nested_fields: Vec<u32> = []
+    nested_fields.push(1u32)
+    let defs: Vec<SerDef> = []
+    defs.push(SerDef { name: "Root", fields: root_fields })
+    defs.push(SerDef { name: "Nested", fields: nested_fields })
+    Serializers { defs, nodes, qf: [], by_name: new_serializer_map(), top_defs: [] }
+}
+
+fn st_remap_attr_ser(base_prop: u32) -> Serializers {
+    let nodes: Vec<FieldNode> = []
+    nodes.push(FieldNode { kind: KIND_VECTOR, decoder: DecoderKind.Unsigned, qf_idx: 0u32, inner: 1u32, ser_idx: -1i32, var_name: "", element_base: "CEconItemAttribute", prop_id: 0u32, full_name: "", should_parse: false, vec_depth: -1i8, collect_vec: false, vec_bytes: false, listen_emit: false, listen_name: "" })
+    nodes.push(FieldNode { kind: KIND_SERIALIZER, decoder: DecoderKind.Boolean, qf_idx: 0u32, inner: 0u32, ser_idx: 1i32, var_name: "", element_base: "", prop_id: 0u32, full_name: "", should_parse: false, vec_depth: -1i8, collect_vec: false, vec_bytes: false, listen_emit: false, listen_name: "" })
+    nodes.push(FieldNode { kind: KIND_VALUE, decoder: DecoderKind.Unsigned, qf_idx: 0u32, inner: 0u32, ser_idx: -1i32, var_name: "m_iRawValue32", element_base: "", prop_id: base_prop, full_name: "T.Attr.m_iRawValue32", should_parse: true, vec_depth: -1i8, collect_vec: false, vec_bytes: false, listen_emit: false, listen_name: "" })
+    let root_fields: Vec<u32> = []
+    root_fields.push(0u32)
+    let attr_fields: Vec<u32> = []
+    attr_fields.push(2u32)
+    let defs: Vec<SerDef> = []
+    defs.push(SerDef { name: "Root", fields: root_fields })
+    defs.push(SerDef { name: "Attr", fields: attr_fields })
+    Serializers { defs, nodes, qf: [], by_name: new_serializer_map(), top_defs: [] }
+}
+
+fn st_collected_vec_ser(prop_id: u32, decoder: DecoderKind, vec_bytes: bool) -> Serializers {
+    let nodes: Vec<FieldNode> = []
+    nodes.push(FieldNode { kind: KIND_POINTER, decoder: DecoderKind.Boolean, qf_idx: 0u32, inner: 0u32, ser_idx: 1i32, var_name: "", element_base: "", prop_id: 0u32, full_name: "", should_parse: false, vec_depth: -1i8, collect_vec: false, vec_bytes: false, listen_emit: false, listen_name: "" })
+    nodes.push(FieldNode { kind: KIND_VECTOR, decoder: DecoderKind.Unsigned, qf_idx: 0u32, inner: 2u32, ser_idx: -1i32, var_name: "", element_base: "uint32", prop_id: 0u32, full_name: "", should_parse: false, vec_depth: -1i8, collect_vec: false, vec_bytes: false, listen_emit: false, listen_name: "" })
+    nodes.push(FieldNode { kind: KIND_VALUE, decoder, qf_idx: 0u32, inner: 0u32, ser_idx: -1i32, var_name: "m_bSpottedByMask", element_base: "", prop_id, full_name: "T.m_bSpottedByMask", should_parse: true, vec_depth: 2i8, collect_vec: true, vec_bytes, listen_emit: false, listen_name: "" })
+    let root_fields: Vec<u32> = []
+    root_fields.push(0u32)
+    let nested_fields: Vec<u32> = []
+    nested_fields.push(1u32)
+    let defs: Vec<SerDef> = []
+    defs.push(SerDef { name: "Root", fields: root_fields })
+    defs.push(SerDef { name: "Nested", fields: nested_fields })
+    Serializers { defs, nodes, qf: [], by_name: new_serializer_map(), top_defs: [] }
+}
+
+fn st_list_ser(prop_id: u32) -> Serializers {
+    st_collected_vec_ser(prop_id, DecoderKind.Unsigned, false)
+}
+
+fn st_collected_vec_needed(prop_id: u32) -> NeededClass {
+    let p: [i32; 7] = [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32]
+    let b: [i32; 7] = [0i32, 0i32, 2147483647i32, 0i32, 0i32, 0i32, 0i32]
+    let entries: Vec<NeededEntry> = []
+    entries.push(NeededEntry { path: p, last: 1u8, slot: SLOT_NONE, prop_id, wild: 0u8, index: 0u16, decoder: DecoderKind.Unsigned })
+    entries.push(NeededEntry { path: p, last: 2u8, slot: SLOT_NONE, prop_id, wild: 4u8, index: 1u16, decoder: DecoderKind.Unsigned })
+    NeededClass { has_needed: true, bound: PathBound { path: b, len: 3u8 }, entries }
+}
+
+fn st_remap_needed(base_prop: u32) -> NeededClass {
+    let p: [i32; 7] = [0i32, 0i32, 2147483647i32, 0i32, 0i32, 0i32, 0i32]
+    let entries: Vec<NeededEntry> = []
+    entries.push(NeededEntry { path: p, last: 2u8, slot: SLOT_NONE, prop_id: base_prop, wild: 4u8, index: 0u16, decoder: DecoderKind.Unsigned })
+    NeededClass { has_needed: true, bound: PathBound { path: p, len: 3u8 }, entries }
+}
+
+fn st_remap_attr_needed(base_prop: u32) -> NeededClass {
+    let p: [i32; 7] = [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32]
+    let b: [i32; 7] = [0i32, 2147483647i32, 0i32, 0i32, 0i32, 0i32, 0i32]
+    let entries: Vec<NeededEntry> = []
+    entries.push(NeededEntry { path: p, last: 2u8, slot: SLOT_NONE, prop_id: base_prop, wild: 2u8, index: 0u16, decoder: DecoderKind.Unsigned })
+    NeededClass { has_needed: true, bound: PathBound { path: b, len: 3u8 }, entries }
+}
+
+fn st_find_extra_key_u32(ent: EntityState, prop_id: u32, vec_index: i64) -> Option<u32> {
+    for i in 0u64..ent.extra.len() {
+        let e = ent.extra[i]
+        if e.present && e.prop_id == prop_id && e.vec_index == vec_index {
+            assert e.kind == DEC_U32
+            return .Some(e.u32v)
+        }
+    }
+    .None
+}
+
+fn st_find_extra_u32(ent: EntityState, prop_id: u32) -> Option<u32> {
+    st_find_extra_key_u32(ent, prop_id, -1i64)
+}
+
+fn st_has_extra_key(ent: EntityState, prop_id: u32, vec_index: i64) -> bool {
+    for i in 0u64..ent.extra.len() {
+        let e = ent.extra[i]
+        if e.present && e.prop_id == prop_id && e.vec_index == vec_index {
+            return true
+        }
+    }
+    false
+}
+
+fn st_decode_remap_err(huf: [u8], sers: Serializers, needed: NeededClass, path1: u32, path2: u32, value: u32) -> str {
+    let ent = empty_entity()
+    let paths = st_new_paths()
+    let d = st_indexed_path_data(huf, path1, path2, value)
+    let r = Bitreader.new(d.view_of())
+    try {
+        let _ = decode_fields_budgeted(mut r, mut ent, sers, 0i32, needed, mut paths, huf, false)?
+        ""
+    } catch {
+        DemoParserError.MalformedMessage => "MalformedMessage"
+        DemoParserError.FailedByteRead { .. } => "FailedByteRead"
+        DemoParserError.OutOfBytesError => "OutOfBytesError"
+        DemoParserError.IllegalPathOp => "IllegalPathOp"
+        DemoParserError.FieldNoDecoder => "FieldNoDecoder"
+        DemoParserError.EntityNotFound => "EntityNotFound"
+        DemoParserError.ClassNotFound => "ClassNotFound"
+        DemoParserError.UnknownPathOp => "UnknownPathOp"
+        DemoParserError.StringTableNotFound => "StringTableNotFound"
+    }
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn st_steady_decode_one(template: Bitreader, sers: Serializers, needed: NeededClass, mut paths: Vec<FieldPath>, mut ent: EntityState, huf: [u8], iters: u64) -> u64 fails { DemoParserError } {
+    let acc: u64 = 0u64
+    for _ in 0u64..iters {
+        let r = template
+        let out = decode_fields_budgeted(mut r, mut ent, sers, 0i32, needed, mut paths, huf, false)?
+        acc += out.n_decoded.to_u64()
+    }
+    acc
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn st_steady_decode_two(t0: Bitreader, t1: Bitreader, sers: Serializers, needed: NeededClass, mut paths: Vec<FieldPath>, mut ent: EntityState, huf: [u8], iters: u64) -> u64 fails { DemoParserError } {
+    let acc: u64 = 0u64
+    for _ in 0u64..iters {
+        let r0 = t0
+        let out0 = decode_fields_budgeted(mut r0, mut ent, sers, 0i32, needed, mut paths, huf, false)?
+        let r1 = t1
+        let out1 = decode_fields_budgeted(mut r1, mut ent, sers, 0i32, needed, mut paths, huf, false)?
+        acc += out0.n_decoded.to_u64() + out1.n_decoded.to_u64()
+    }
+    acc
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn st_steady_list_decode(template: Bitreader, sers: Serializers, mut paths: Vec<FieldPath>, huf: [u8], root_ser: i32, mut seen: Vec<u8>, iters: u64) -> u64 fails { DemoParserError } {
+    let acc: u64 = 0u64
+    for _ in 0u64..iters {
+        let r = template
+        let out = decode_fields_list_budgeted(mut r, sers, mut paths, huf, root_ser, mut seen)?
+        acc += out.n_decoded.to_u64()
+    }
+    acc
+}
+
+test "sendtables indexed props: remapped elements retain independent values without heap allocations" {
+    provide { std.sys.Host } {
+        let huf = st_read_huf()?
+        let huf_v: [u8] = huf.view_of()
+        let sers = st_remap_ser(MY_WEAPONS_OFFSET)
+        let needed = st_remap_needed(MY_WEAPONS_OFFSET)
+        let paths = st_new_paths()
+        let ent = empty_entity()
+
+        let key0: u32 = MY_WEAPONS_OFFSET + 1u32
+        let key1: u32 = MY_WEAPONS_OFFSET + 2u32
+
+        let d0 = st_indexed_path_data(huf_v, 0u32, 0u32, 10u32)
+        let r0 = Bitreader.new(d0.view_of())
+        let _ = decode_fields_budgeted(mut r0, mut ent, sers, 0i32, needed, mut paths, huf.view_of(), false)?
+        assert st_find_extra_u32(ent, key0) is .Some(10u32)
+        assert st_find_extra_u32(ent, key1) is .None
+
+        let d1 = st_indexed_path_data(huf_v, 0u32, 1u32, 20u32)
+        let r1 = Bitreader.new(d1.view_of())
+        let _ = decode_fields_budgeted(mut r1, mut ent, sers, 0i32, needed, mut paths, huf.view_of(), false)?
+        assert st_find_extra_u32(ent, key0) is .Some(10u32)
+        assert st_find_extra_u32(ent, key1) is .Some(20u32)
+
+        let d0b = st_indexed_path_data(huf_v, 0u32, 0u32, 30u32)
+        let r0b = Bitreader.new(d0b.view_of())
+        let _ = decode_fields_budgeted(mut r0b, mut ent, sers, 0i32, needed, mut paths, huf.view_of(), false)?
+        assert st_find_extra_u32(ent, key0) is .Some(30u32)
+        assert st_find_extra_u32(ent, key1) is .Some(20u32)
+
+        let d1b = st_indexed_path_data(huf_v, 0u32, 1u32, 40u32)
+        let r1b = Bitreader.new(d1b.view_of())
+        let _ = decode_fields_budgeted(mut r1b, mut ent, sers, 0i32, needed, mut paths, huf.view_of(), false)?
+        assert st_find_extra_u32(ent, key0) is .Some(30u32)
+        assert st_find_extra_u32(ent, key1) is .Some(40u32)
+
+        // Steady-state updates reuse the two stored slots with no allocations.
+        let s0 = st_indexed_path_data(huf_v, 0u32, 0u32, 50u32)
+        let s1 = st_indexed_path_data(huf_v, 0u32, 1u32, 60u32)
+        let t0 = Bitreader.new(s0.view_of())
+        let t1 = Bitreader.new(s1.view_of())
+        let h0: u64 = std.perf.heap_allocs()
+        let c0: u64 = std.perf.buffer_copies()
+        let acc = st_steady_decode_two(t0, t1, sers, needed, mut paths, mut ent, huf.view_of(), 10000u64)?
+        let h1: u64 = std.perf.heap_allocs()
+        let c1: u64 = std.perf.buffer_copies()
+        assert acc == 20000u64
+        assert h1 == h0
+        assert c1 == c0
+        assert ent.extra.len() == 2u64
+        assert st_find_extra_u32(ent, key0) is .Some(50u32)
+        assert st_find_extra_u32(ent, key1) is .Some(60u32)
+
+        // Forged index beyond the m_hMyWeapons bound fails clean.
+        assert st_decode_remap_err(huf_v, sers, needed, 0u32, 64u32, 99u32) == "MalformedMessage"
+        assert ent.extra.len() == 2u64
+    }
+}
+
+test "sendtables indexed props: non-flattened keyed values stay distinct without heap allocations" {
+    provide { std.sys.Host } {
+        let huf = st_read_huf()?
+        let huf_v: [u8] = huf.view_of()
+        let prop_id: u32 = 4242u32
+        let sers = st_list_ser(prop_id)
+        let needed = st_remap_needed(prop_id)
+        let paths = st_new_paths()
+        let ent = empty_entity()
+
+        let d0 = st_indexed_path_data(huf_v, 0u32, 0u32, 10u32)
+        let r0 = Bitreader.new(d0.view_of())
+        let _ = decode_fields_budgeted(mut r0, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        assert st_find_extra_key_u32(ent, prop_id, 0i64) is .Some(10u32)
+        assert st_find_extra_key_u32(ent, prop_id, 1i64) is .None
+
+        let d1 = st_indexed_path_data(huf_v, 0u32, 1u32, 20u32)
+        let r1 = Bitreader.new(d1.view_of())
+        let _ = decode_fields_budgeted(mut r1, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        assert st_find_extra_key_u32(ent, prop_id, 0i64) is .Some(10u32)
+        assert st_find_extra_key_u32(ent, prop_id, 1i64) is .Some(20u32)
+
+        let d0b = st_indexed_path_data(huf_v, 0u32, 0u32, 30u32)
+        let r0b = Bitreader.new(d0b.view_of())
+        let _ = decode_fields_budgeted(mut r0b, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        assert st_find_extra_key_u32(ent, prop_id, 0i64) is .Some(30u32)
+        assert st_find_extra_key_u32(ent, prop_id, 1i64) is .Some(20u32)
+
+        let d1b = st_indexed_path_data(huf_v, 0u32, 1u32, 40u32)
+        let r1b = Bitreader.new(d1b.view_of())
+        let _ = decode_fields_budgeted(mut r1b, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        assert st_find_extra_key_u32(ent, prop_id, 0i64) is .Some(30u32)
+        assert st_find_extra_key_u32(ent, prop_id, 1i64) is .Some(40u32)
+
+        let s0 = st_indexed_path_data(huf_v, 0u32, 0u32, 50u32)
+        let s1 = st_indexed_path_data(huf_v, 0u32, 1u32, 60u32)
+        let t0 = Bitreader.new(s0.view_of())
+        let t1 = Bitreader.new(s1.view_of())
+        let h0: u64 = std.perf.heap_allocs()
+        let c0: u64 = std.perf.buffer_copies()
+        let acc = st_steady_decode_two(t0, t1, sers, needed, mut paths, mut ent, huf_v, 10000u64)?
+        let h1: u64 = std.perf.heap_allocs()
+        let c1: u64 = std.perf.buffer_copies()
+        assert acc == 20000u64
+        assert h1 == h0
+        assert c1 == c0
+        assert ent.extra.len() == 2u64
+        assert st_find_extra_key_u32(ent, prop_id, 0i64) is .Some(50u32)
+        assert st_find_extra_key_u32(ent, prop_id, 1i64) is .Some(60u32)
+
+        // Collected-vector index bound stays at MAX_COLLECTED_VEC_LEN.
+        assert st_decode_remap_err(huf_v, sers, needed, 0u32, 65536u32, 99u32) == "MalformedMessage"
+    }
+}
+
+test "sendtables remap bounds: per-base limits accept at bound and fail clean beyond" {
+    provide { std.sys.Host } {
+        let huf = st_read_huf()?
+        let huf_v: [u8] = huf.view_of()
+        let bases: [u32; 9] = [
+            MY_WEAPONS_OFFSET,
+            WEAPON_SKIN_ID,
+            GLOVE_PAINT_ID,
+            GRENADE_AMMO_ID,
+            ITEM_PURCHASE_COUNT,
+            ITEM_PURCHASE_DEF_IDX,
+            ITEM_PURCHASE_COST,
+            ITEM_PURCHASE_HANDLE,
+            ITEM_PURCHASE_NEW_DEF_IDX,
+        ]
+        let limits: [u32; 9] = [64u32, 32u32, 32u32, 32u32, 32u32, 32u32, 32u32, 32u32, 32u32]
+        for bi in 0u64..9u64 {
+            let base: u32 = bases[bi]
+            let limit: u32 = remap_base_limit(base)
+            assert limit == limits[bi]
+            let is_attr: bool = base == WEAPON_SKIN_ID || base == GLOVE_PAINT_ID
+            let sers = if is_attr { st_remap_attr_ser(base) } else { st_remap_ser(base) }
+            let needed = if is_attr { st_remap_attr_needed(base) } else { st_remap_needed(base) }
+            let ok_p1: u32 = if is_attr { limit - 1u32 } else { 0u32 }
+            let ok_p2: u32 = if is_attr { 0u32 } else { limit - 1u32 }
+            let ent = empty_entity()
+            let paths = st_new_paths()
+            let d = st_indexed_path_data(huf_v, ok_p1, ok_p2, 77u32)
+            let r = Bitreader.new(d.view_of())
+            let out = decode_fields_budgeted(mut r, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+            assert out.n_decoded == 1u32
+            let ok_prop: u32 = if base == MY_WEAPONS_OFFSET { base + limit } else if base == GRENADE_AMMO_ID { base } else { base + limit - 1u32 }
+            assert st_find_extra_key_u32(ent, ok_prop, -1i64) is .Some(77u32)
+
+            let bad_p1: u32 = if is_attr { limit } else { 0u32 }
+            let bad_p2: u32 = if is_attr { 0u32 } else { limit }
+            let err = st_decode_remap_err(huf_v, sers, needed, bad_p1, bad_p2, 88u32)
+            assert err == "MalformedMessage"
+        }
+
+        // m_iAmmo index 14 still remaps to FLASHBANG_AMMO_ID.
+        let sers_g = st_remap_ser(GRENADE_AMMO_ID)
+        let needed_g = st_remap_needed(GRENADE_AMMO_ID)
+        let ent_g = empty_entity()
+        let paths_g = st_new_paths()
+        let dg = st_indexed_path_data(huf_v, 0u32, 14u32, 33u32)
+        let rg = Bitreader.new(dg.view_of())
+        let _ = decode_fields_budgeted(mut rg, mut ent_g, sers_g, 0i32, needed_g, mut paths_g, huf_v, false)?
+        assert st_find_extra_key_u32(ent_g, FLASHBANG_AMMO_ID, -1i64) is .Some(33u32)
+    }
+}
+
+test "sendtables lazy extra storage grows on demand and reuses slots" {
+    provide { std.sys.Host } {
+        let huf = st_read_huf()?
+        let huf_v: [u8] = huf.view_of()
+        let prop_id: u32 = 4242u32
+        let sers = st_list_ser(prop_id)
+        let needed = st_remap_needed(prop_id)
+        let paths = st_new_paths()
+        let ent = empty_entity()
+        assert ent.extra.len() == 0u64
+
+        let d0 = st_indexed_path_data(huf_v, 0u32, 0u32, 10u32)
+        let d1 = st_indexed_path_data(huf_v, 0u32, 1u32, 20u32)
+        let d2 = st_indexed_path_data(huf_v, 0u32, 2u32, 30u32)
+        let r0 = Bitreader.new(d0.view_of())
+        let _ = decode_fields_budgeted(mut r0, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        let r1 = Bitreader.new(d1.view_of())
+        let _ = decode_fields_budgeted(mut r1, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        let r2 = Bitreader.new(d2.view_of())
+        let _ = decode_fields_budgeted(mut r2, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        assert ent.extra.len() == 3u64
+        assert st_find_extra_key_u32(ent, prop_id, 0i64) is .Some(10u32)
+        assert st_find_extra_key_u32(ent, prop_id, 1i64) is .Some(20u32)
+        assert st_find_extra_key_u32(ent, prop_id, 2i64) is .Some(30u32)
+
+        let t1 = Bitreader.new(d1.view_of())
+        let h0: u64 = std.perf.heap_allocs()
+        let c0: u64 = std.perf.buffer_copies()
+        let acc = st_steady_decode_one(t1, sers, needed, mut paths, mut ent, huf_v, 10000u64)?
+        let h1: u64 = std.perf.heap_allocs()
+        let c1: u64 = std.perf.buffer_copies()
+        assert acc == 10000u64
+        assert h1 == h0
+        assert c1 == c0
+        assert ent.extra.len() == 3u64
+    }
+}
+
+test "sendtables collected vector size updates truncate elements and avoid stale regrowth" {
+    provide { std.sys.Host } {
+        let huf = st_read_huf()?
+        let huf_v: [u8] = huf.view_of()
+        let prop_id: u32 = 4242u32
+        let sers = st_list_ser(prop_id)
+        let needed = st_collected_vec_needed(prop_id)
+        let paths = st_new_paths()
+        let ent = empty_entity()
+
+        let e0 = st_indexed_path_data(huf_v, 0u32, 0u32, 10u32)
+        let e1 = st_indexed_path_data(huf_v, 0u32, 1u32, 20u32)
+        let e2 = st_indexed_path_data(huf_v, 0u32, 2u32, 30u32)
+        let e3 = st_indexed_path_data(huf_v, 0u32, 3u32, 40u32)
+        let re0 = Bitreader.new(e0.view_of())
+        let _ = decode_fields_budgeted(mut re0, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        let re1 = Bitreader.new(e1.view_of())
+        let _ = decode_fields_budgeted(mut re1, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        let re2 = Bitreader.new(e2.view_of())
+        let _ = decode_fields_budgeted(mut re2, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        let re3 = Bitreader.new(e3.view_of())
+        let _ = decode_fields_budgeted(mut re3, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        assert st_find_extra_key_u32(ent, prop_id, 0i64) is .Some(10u32)
+        assert st_find_extra_key_u32(ent, prop_id, 1i64) is .Some(20u32)
+        assert st_find_extra_key_u32(ent, prop_id, 2i64) is .Some(30u32)
+        assert st_find_extra_key_u32(ent, prop_id, 3i64) is .Some(40u32)
+
+        // Shrink to 2: elements at/after index 2 disappear.
+        let c2 = st_vec_size_data(huf_v, 2u32)
+        let rc2 = Bitreader.new(c2.view_of())
+        let _ = decode_fields_budgeted(mut rc2, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        assert st_find_extra_key_u32(ent, prop_id, -1i64) is .Some(2u32)
+        assert st_find_extra_key_u32(ent, prop_id, 0i64) is .Some(10u32)
+        assert st_find_extra_key_u32(ent, prop_id, 1i64) is .Some(20u32)
+        assert st_find_extra_key_u32(ent, prop_id, 2i64) is .None
+        assert st_find_extra_key_u32(ent, prop_id, 3i64) is .None
+
+        // Shrink to zero: all elements disappear.
+        let c0 = st_vec_size_data(huf_v, 0u32)
+        let rc0 = Bitreader.new(c0.view_of())
+        let _ = decode_fields_budgeted(mut rc0, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        assert st_find_extra_key_u32(ent, prop_id, -1i64) is .Some(0u32)
+        assert st_find_extra_key_u32(ent, prop_id, 0i64) is .None
+        assert st_find_extra_key_u32(ent, prop_id, 1i64) is .None
+
+        // Grow without resending elements: old values must not reappear.
+        let c4 = st_vec_size_data(huf_v, 4u32)
+        let rc4 = Bitreader.new(c4.view_of())
+        let _ = decode_fields_budgeted(mut rc4, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        assert st_find_extra_key_u32(ent, prop_id, -1i64) is .Some(4u32)
+        assert st_find_extra_key_u32(ent, prop_id, 0i64) is .None
+        assert st_find_extra_key_u32(ent, prop_id, 1i64) is .None
+        assert st_find_extra_key_u32(ent, prop_id, 2i64) is .None
+        assert st_find_extra_key_u32(ent, prop_id, 3i64) is .None
+
+        // Resend only index 0, then shrink/grow around it.
+        let re0b = Bitreader.new(e0.view_of())
+        let _ = decode_fields_budgeted(mut re0b, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        assert st_find_extra_key_u32(ent, prop_id, 0i64) is .Some(10u32)
+        let rc1 = Bitreader.new(st_vec_size_data(huf_v, 1u32).view_of())
+        let _ = decode_fields_budgeted(mut rc1, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        assert st_find_extra_key_u32(ent, prop_id, 0i64) is .Some(10u32)
+        let rc4b = Bitreader.new(st_vec_size_data(huf_v, 4u32).view_of())
+        let _ = decode_fields_budgeted(mut rc4b, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        assert st_find_extra_key_u32(ent, prop_id, 0i64) is .Some(10u32)
+        assert st_find_extra_key_u32(ent, prop_id, 1i64) is .None
+
+        // Steady-state count updates are zero-alloc and zero-copy.
+        let t2 = Bitreader.new(c2.view_of())
+        let t4 = Bitreader.new(c4.view_of())
+        let h0: u64 = std.perf.heap_allocs()
+        let c0p: u64 = std.perf.buffer_copies()
+        let acc = st_steady_decode_two(t2, t4, sers, needed, mut paths, mut ent, huf_v, 10000u64)?
+        let h1: u64 = std.perf.heap_allocs()
+        let c1: u64 = std.perf.buffer_copies()
+        assert acc == 20000u64
+        assert h1 == h0
+        assert c1 == c0p
+
+        // vec_bytes collected vector truncates the same way as Rust Bytes.
+        let bytes_prop: u32 = 4243u32
+        let ser_b = st_collected_vec_ser(bytes_prop, DecoderKind.Unsigned, true)
+        let need_b = st_collected_vec_needed(bytes_prop)
+        let p_b = st_new_paths()
+        let ent_b = empty_entity()
+        let b0 = st_indexed_path_data(huf_v, 0u32, 0u32, 1u32)
+        let b1 = st_indexed_path_data(huf_v, 0u32, 1u32, 2u32)
+        let rb0 = Bitreader.new(b0.view_of())
+        let _ = decode_fields_budgeted(mut rb0, mut ent_b, ser_b, 0i32, need_b, mut p_b, huf_v, false)?
+        let rb1 = Bitreader.new(b1.view_of())
+        let _ = decode_fields_budgeted(mut rb1, mut ent_b, ser_b, 0i32, need_b, mut p_b, huf_v, false)?
+        let rcb1 = Bitreader.new(st_vec_size_data(huf_v, 1u32).view_of())
+        let _ = decode_fields_budgeted(mut rcb1, mut ent_b, ser_b, 0i32, need_b, mut p_b, huf_v, false)?
+        assert st_find_extra_key_u32(ent_b, bytes_prop, 0i64) is .Some(1u32)
+        assert st_find_extra_key_u32(ent_b, bytes_prop, 1i64) is .None
+
+        // String-backed collected vector elements are invalidated and compaction drops their bytes.
+        let str_prop: u32 = 4244u32
+        let ser_s = st_collected_vec_ser(str_prop, DecoderKind.String, false)
+        let need_s = st_collected_vec_needed(str_prop)
+        let p_s = st_new_paths()
+        let ent_s = empty_entity()
+        let s0 = st_indexed_string_data(huf_v, 0u32, 0u32, "A")
+        let s1 = st_indexed_string_data(huf_v, 0u32, 1u32, "B")
+        let rs0 = Bitreader.new(s0.view_of())
+        let _ = decode_fields_budgeted(mut rs0, mut ent_s, ser_s, 0i32, need_s, mut p_s, huf_v, false)?
+        let rs1 = Bitreader.new(s1.view_of())
+        let _ = decode_fields_budgeted(mut rs1, mut ent_s, ser_s, 0i32, need_s, mut p_s, huf_v, false)?
+        let rcs = Bitreader.new(st_vec_size_data(huf_v, 1u32).view_of())
+        let _ = decode_fields_budgeted(mut rcs, mut ent_s, ser_s, 0i32, need_s, mut p_s, huf_v, false)?
+        assert st_has_extra_key(ent_s, str_prop, 0i64)
+        assert !st_has_extra_key(ent_s, str_prop, 1i64)
+        // A further update compacts only the live string, dropping the invalidated element's bytes.
+        let s0b = st_indexed_string_data(huf_v, 0u32, 0u32, "C")
+        let rs0b = Bitreader.new(s0b.view_of())
+        let _ = decode_fields_budgeted(mut rs0b, mut ent_s, ser_s, 0i32, need_s, mut p_s, huf_v, false)?
+        assert ent_s.extra_bytes.len() <= 2u64
+    }
+}

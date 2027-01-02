@@ -1,0 +1,4150 @@
+namespace blood_parser
+
+pub const PLAYER_ENTITY_HANDLE_MISSING: i32 = -1i32
+pub const SPECTATOR_TEAM_NUM: u32 = 1u32
+pub const BUTTONS_BASEID: u32 = 100000u32
+pub const NORMAL_PROP_BASEID: u32 = 1000u32
+pub const WEAPON_SKIN_NAME: u32 = 420420420u32
+pub const WEAPON_ORIGINGAL_OWNER_ID: u32 = 6942000u32
+pub const MY_WEAPONS_OFFSET: u32 = 500000u32
+pub const GRENADE_AMMO_ID: u32 = 1111111u32
+pub const FLASHBANG_AMMO_ID: u32 = 2222222u32
+pub const INVENTORY_ID: u32 = 100000000u32
+pub const IS_ALIVE_ID: u32 = 100000001u32
+pub const GAME_TIME_ID: u32 = 100000002u32
+pub const ENTITY_ID_ID: u32 = 100000003u32
+pub const VELOCITY_X_ID: u32 = 100000004u32
+pub const VELOCITY_Y_ID: u32 = 100000005u32
+pub const VELOCITY_Z_ID: u32 = 100000006u32
+pub const VELOCITY_ID: u32 = 100000007u32
+pub const USERID_ID: u32 = 100000008u32
+pub const AGENT_SKIN_ID: u32 = 100000009u32
+pub const WEAPON_NAME_ID: u32 = 100000010u32
+pub const YAW_ID: u32 = 100000111u32
+pub const PITCH_ID: u32 = 100000012u32
+pub const TICK_ID: u32 = 100000013u32
+pub const STEAMID_ID: u32 = 100000014u32
+pub const NAME_ID: u32 = 100000015u32
+pub const PLAYER_X_ID: u32 = 100000016u32
+pub const PLAYER_Y_ID: u32 = 100000017u32
+pub const PLAYER_Z_ID: u32 = 100000018u32
+pub const WEAPON_STICKERS_ID: u32 = 100000019u32
+
+pub const WEAPON_SKIN_ID: u32 = 10000000u32
+pub const WEAPON_PAINT_SEED: u32 = 10000001u32
+pub const WEAPON_FLOAT: u32 = 10000002u32
+pub const ITEM_PURCHASE_COUNT: u32 = 200000000u32
+pub const ITEM_PURCHASE_DEF_IDX: u32 = 300000000u32
+pub const ITEM_PURCHASE_COST: u32 = 400000000u32
+pub const ITEM_PURCHASE_HANDLE: u32 = 500000000u32
+pub const ITEM_PURCHASE_NEW_DEF_IDX: u32 = 600000000u32
+pub const FLATTENED_VEC_MAX_LEN: u32 = 100000u32
+
+pub const GLOVE_PAINT_ID: u32 = 20000000u32
+pub const GLOVE_PAINT_SEED: u32 = 20000001u32
+pub const GLOVE_PAINT_FLOAT: u32 = 20000002u32
+pub const GLOVE_SKIN: u32 = 20000003u32
+
+pub const USERCMD_VIEWANGLE_X: u32 = 100000022u32
+pub const USERCMD_VIEWANGLE_Y: u32 = 100000023u32
+pub const USERCMD_VIEWANGLE_Z: u32 = 100000024u32
+pub const USERCMD_FORWARDMOVE: u32 = 100000025u32
+pub const USERCMD_IMPULSE: u32 = 100000026u32
+pub const USERCMD_MOUSE_DX: u32 = 100000027u32
+pub const USERCMD_MOUSE_DY: u32 = 100000028u32
+pub const USERCMD_BUTTONSTATE_1: u32 = 100000029u32
+pub const USERCMD_BUTTONSTATE_2: u32 = 100000030u32
+pub const USERCMD_BUTTONSTATE_3: u32 = 100000031u32
+pub const USERCMD_CONSUMED_SERVER_ANGLE_CHANGES: u32 = 100000032u32
+pub const USERCMD_LEFTMOVE: u32 = 100000033u32
+pub const USERCMD_WEAPON_SELECT: u32 = 100000034u32
+pub const USERCMD_SUBTICK_MOVE_ANALOG_FORWARD_DELTA: u32 = 100000035u32
+pub const USERCMD_SUBTICK_MOVE_ANALOG_LEFT_DELTA: u32 = 100000036u32
+pub const USERCMD_SUBTICK_MOVE_BUTTON: u32 = 100000037u32
+pub const USERCMD_SUBTICK_MOVE_WHEN: u32 = 100000038u32
+pub const USERCMD_SUBTICK_LEFT_HAND_DESIRED: u32 = 100000039u32
+
+pub const USERCMD_ATTACK_START_HISTORY_INDEX_1: u32 = 100000040u32
+pub const USERCMD_ATTACK_START_HISTORY_INDEX_2: u32 = 100000041u32
+pub const USERCMD_ATTACK_START_HISTORY_INDEX_3: u32 = 100000042u32
+pub const USERCMD_BUTTONS_HELD: u32 = 100000043u32
+pub const USERCMD_BUTTONS_PRESSED: u32 = 100000044u32
+pub const USERCMD_BUTTONS_RELEASED: u32 = 100000045u32
+
+pub const USERCMD_INPUT_HISTORY_BASEID: u32 = 100001000u32
+pub const USERCMD_SUBTICK_MOVES_BASEID: u32 = 100001001u32
+pub const INPUT_HISTORY_X_OFFSET: u32 = 0u32
+pub const INPUT_HISTORY_Y_OFFSET: u32 = 1u32
+pub const INPUT_HISTORY_Z_OFFSET: u32 = 2u32
+pub const INPUT_HISTORY_RENDER_TICK_COUNT_OFFSET: u32 = 3u32
+pub const INPUT_HISTORY_RENDER_TICK_FRACTION_OFFSET: u32 = 4u32
+pub const INPUT_HISTORY_PLAYER_TICK_COUNT_OFFSET: u32 = 5u32
+pub const INPUT_HISTORY_PLAYER_TICK_FRACTION_OFFSET: u32 = 6u32
+
+pub const INVENTORY_AS_IDS_ID: u32 = 100100020u32
+pub const IS_AIRBORNE_ID: u32 = 100100021u32
+pub const GRENADE_TYPE_ID: u32 = 100100022u32
+pub const GRENADE_X: u32 = 100100023u32
+pub const GRENADE_Y: u32 = 100100024u32
+pub const GRENADE_Z: u32 = 100100025u32
+pub const INVENTORY_AS_IDS_BITMASK: u32 = 100100026u32
+pub const WEAPON_ENTITY_NAME_ID: u32 = 100100027u32
+pub const STAMINA_ID: u32 = 100100028u32
+
+@derive(Copy, Eq, Show)
+pub enum PropType {
+    Team
+    Rules
+    C4
+    Custom
+    Controller
+    Player
+    Weapon
+    Button
+    Name
+    Steamid
+    Tick
+    GameTime
+}
+
+pub enum PropStateValue {
+    None
+    Bool(bool)
+    U32(u32)
+    I32(i32)
+    F32(f32)
+    U64(u64)
+    Vec3([f32; 3])
+    Str(str)
+}
+
+pub struct PropInfo {
+    pub id: u32
+    pub prop_type: PropType
+    pub prop_name: str
+    pub prop_friendly_name: str
+    pub is_player_prop: bool
+}
+
+pub struct WantedPropStateInfo {
+    pub base: PropInfo
+    pub wanted_prop_state: PropStateValue
+}
+
+pub struct SpecialIDs {
+    pub teamnum: Option<u32>
+    pub player_name: Option<u32>
+    pub steamid: Option<u32>
+    pub player_pawn: Option<u32>
+    pub player_team_pointer: Option<u32>
+    pub weapon_owner_pointer: Option<u32>
+    pub team_team_num: Option<u32>
+    pub cell_x_player: Option<u32>
+    pub cell_y_player: Option<u32>
+    pub cell_z_player: Option<u32>
+    pub cell_x_offset_player: Option<u32>
+    pub cell_y_offset_player: Option<u32>
+    pub cell_z_offset_player: Option<u32>
+    pub active_weapon: Option<u32>
+    pub item_def: Option<u32>
+    pub m_vec_x_grenade: Option<u32>
+    pub m_vec_y_grenade: Option<u32>
+    pub m_vec_z_grenade: Option<u32>
+    pub m_cell_x_grenade: Option<u32>
+    pub m_cell_y_grenade: Option<u32>
+    pub m_cell_z_grenade: Option<u32>
+    pub grenade_owner_id: Option<u32>
+    pub buttons: Option<u32>
+    pub eye_angles: Option<u32>
+    pub orig_own_low: Option<u32>
+    pub orig_own_high: Option<u32>
+    pub life_state: Option<u32>
+    pub pawn_lifetime_start: Option<u32>
+    pub h_owner_entity: Option<u32>
+    pub weapon_prev_owner: Option<u32>
+    pub agent_skin_idx: Option<u32>
+    pub total_rounds_played: Option<u32>
+    pub round_win_reason: Option<u32>
+    pub round_start_count: Option<u32>
+    pub round_end_count: Option<u32>
+    pub match_end_count: Option<u32>
+    pub is_incendiary_grenade: Option<u32>
+    pub sellback_entry_def_idx: Option<u32>
+    pub sellback_entry_n_cost: Option<u32>
+    pub sellback_entry_prev_armor: Option<u32>
+    pub sellback_entry_prev_helmet: Option<u32>
+    pub sellback_entry_h_item: Option<u32>
+    pub weapon_purchase_count: Option<u32>
+    pub in_buy_zone: Option<u32>
+    pub custom_name: Option<u32>
+    pub is_airborn: Option<u32>
+    pub stamina: Option<u32>
+    pub initial_velocity: Option<u32>
+}
+
+pub fn SpecialIDs.new() -> SpecialIDs {
+    SpecialIDs {
+        teamnum: .None
+        player_name: .None
+        steamid: .None
+        player_pawn: .None
+        player_team_pointer: .None
+        weapon_owner_pointer: .None
+        team_team_num: .None
+        cell_x_player: .None
+        cell_y_player: .None
+        cell_z_player: .None
+        cell_x_offset_player: .None
+        cell_y_offset_player: .None
+        cell_z_offset_player: .None
+        active_weapon: .None
+        item_def: .None
+        m_vec_x_grenade: .None
+        m_vec_y_grenade: .None
+        m_vec_z_grenade: .None
+        m_cell_x_grenade: .None
+        m_cell_y_grenade: .None
+        m_cell_z_grenade: .None
+        grenade_owner_id: .None
+        buttons: .None
+        eye_angles: .None
+        orig_own_low: .None
+        orig_own_high: .None
+        life_state: .None
+        pawn_lifetime_start: .None
+        h_owner_entity: .None
+        weapon_prev_owner: .None
+        agent_skin_idx: .None
+        total_rounds_played: .None
+        round_win_reason: .None
+        round_start_count: .None
+        round_end_count: .None
+        match_end_count: .None
+        is_incendiary_grenade: .None
+        sellback_entry_def_idx: .None
+        sellback_entry_n_cost: .None
+        sellback_entry_prev_armor: .None
+        sellback_entry_prev_helmet: .None
+        sellback_entry_h_item: .None
+        weapon_purchase_count: .None
+        in_buy_zone: .None
+        custom_name: .None
+        is_airborn: .None
+        stamina: .None
+        initial_velocity: .None
+    }
+}
+
+pub fn SpecialIDs.all(s: SpecialIDs) -> Vec<u32> {
+    let opts: [Option<u32>; 47] = [
+        s.teamnum, s.player_name, s.steamid, s.player_pawn, s.player_team_pointer,
+        s.weapon_owner_pointer, s.team_team_num, s.cell_x_player, s.cell_y_player,
+        s.cell_z_player, s.cell_x_offset_player, s.cell_y_offset_player,
+        s.cell_z_offset_player, s.active_weapon, s.item_def, s.m_vec_x_grenade,
+        s.m_vec_y_grenade, s.m_vec_z_grenade, s.m_cell_x_grenade, s.m_cell_y_grenade,
+        s.m_cell_z_grenade, s.grenade_owner_id, s.buttons, s.eye_angles, s.orig_own_low,
+        s.orig_own_high, s.life_state, s.pawn_lifetime_start, s.h_owner_entity,
+        s.weapon_prev_owner, s.agent_skin_idx, s.total_rounds_played, s.round_win_reason,
+        s.round_start_count, s.round_end_count, s.match_end_count, s.is_incendiary_grenade,
+        s.sellback_entry_def_idx, s.sellback_entry_n_cost, s.sellback_entry_prev_armor,
+        s.sellback_entry_prev_helmet, s.sellback_entry_h_item, s.weapon_purchase_count,
+        s.in_buy_zone, s.custom_name, s.is_airborn, s.stamina,
+    ]
+    let out: Vec<u32> = []
+    for o in opts {
+        if o is .Some(v) {
+            out.push(v)
+        }
+    }
+    if s.initial_velocity is .Some(v) {
+        out.push(v)
+    }
+    out
+}
+
+@derive(Copy, Eq, Hash)
+struct PathKey {
+    p: [i32; 7]
+}
+
+@derive(Copy)
+pub struct PropFlags {
+    pub needs_velocity: bool
+    pub parse_projectiles: bool
+    pub parse_weapons: bool
+    pub vector_props_as_lists: bool
+}
+
+pub struct PropController {
+    pub id: u32
+    pub wanted_player_props: Vec<str>
+    pub wanted_prop_ids: Vec<u32>
+    pub prop_infos: Vec<PropInfo>
+    // Keys are prop names taken from demo sendtables, so use a keyed SecureMap.
+    pub name_to_id: std.SecureMap<str, u32>
+    pub id_to_name: Map<u32, str>
+    pub special_ids: SpecialIDs
+    // User-supplied alias map (keys come from the caller, not the demo).
+    pub real_name_to_og_name: Map<str, str>
+    pub name_to_special_id: std.SecureMap<str, u32>
+    pub wanted_other_props: Vec<str>
+    pub event_with_velocity: bool
+    pub needs_velocity: bool
+    pub path_to_name: Map<PathKey, str>
+    // User-supplied state filter keys, not demo-controlled strings.
+    pub wanted_prop_states: Map<str, PropStateValue>
+    pub wanted_prop_state_infos: Vec<WantedPropStateInfo>
+    pub parse_projectiles: bool
+    pub parse_weapons: bool
+    pub vector_props_as_lists: bool
+    pub uniq_prop_names: std.SecureMap<str, bool>
+}
+
+pub struct PropConfig {
+    pub wanted_player_props: Vec<str>
+    pub wanted_other_props: Vec<str>
+    // User-supplied state filter and alias maps: keys are caller input, so std.Map is fine.
+    pub wanted_prop_states: Map<str, PropStateValue>
+    pub real_name_to_og_name: Map<str, str>
+    pub wanted_events: Vec<str>
+    pub parse_projectiles: bool
+    pub parse_weapons: bool
+    pub parse_grenades: bool
+    pub vector_props_as_lists: bool
+    pub list_props: bool
+}
+
+pub fn default_prop_config() -> PropConfig {
+    let props: Vec<str> = [
+        "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_cellX",
+        "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_vecX",
+        "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_cellY",
+        "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_vecY",
+        "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_cellZ",
+        "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_vecZ",
+        "CCSPlayerPawn.m_iHealth",
+        "CCSPlayerController.m_iTeamNum",
+        "CCSPlayerController.m_iszPlayerName",
+        "CCSPlayerController.m_steamID",
+        "CCSPlayerController.m_hPlayerPawn",
+    ]
+    PropConfig {
+        wanted_player_props: props
+        wanted_other_props: []
+        wanted_prop_states: Map.new<str, PropStateValue>()
+        real_name_to_og_name: Map.new<str, str>()
+        wanted_events: []
+        parse_projectiles: false
+        parse_weapons: false
+        parse_grenades: false
+        vector_props_as_lists: false
+        list_props: false
+    }
+}
+
+pub fn PropConfig.needs_velocity_flag(c: PropConfig) -> bool {
+    for i in 0u64..c.wanted_player_props.len() {
+        if c.wanted_player_props[i].contains("velo") {
+            return true
+        }
+    }
+    for k in c.wanted_prop_states.keys_view() {
+        if k.contains("velo") {
+            return true
+        }
+    }
+    false
+}
+
+fn prop_map_key() -> std.crypto.SipKey {
+    std.crypto.SipKey.from_bytes([0x9eu8, 0x37u8, 0x79u8, 0xb9u8, 0x7fu8, 0x4au8, 0x7cu8, 0x15u8, 0x53u8, 0xc8u8, 0x91u8, 0xf2u8, 0x77u8, 0x04u8, 0xa5u8, 0x32u8])
+}
+
+pub fn PropController.new(
+    move wanted_player_props: Vec<str>,
+    move wanted_other_props: Vec<str>,
+    move wanted_prop_states: Map<str, PropStateValue>,
+    move real_name_to_og_name: Map<str, str>,
+    flags: PropFlags,
+    move wanted_events: Vec<str>
+) -> PropController {
+    PropController {
+        id: NORMAL_PROP_BASEID
+        wanted_player_props
+        wanted_prop_ids: []
+        prop_infos: []
+        name_to_id: std.SecureMap.with_key<str, u32>(prop_map_key())
+        id_to_name: Map.new<u32, str>()
+        special_ids: SpecialIDs.new()
+        real_name_to_og_name
+        name_to_special_id: std.SecureMap.with_key<str, u32>(prop_map_key())
+        wanted_other_props
+        event_with_velocity: wanted_events.len() > 0u64 && flags.needs_velocity
+        needs_velocity: flags.needs_velocity
+        path_to_name: Map.new<PathKey, str>()
+        wanted_prop_states
+        wanted_prop_state_infos: []
+        parse_projectiles: flags.parse_projectiles
+        parse_weapons: flags.parse_weapons
+        vector_props_as_lists: flags.vector_props_as_lists
+        uniq_prop_names: std.SecureMap.with_key<str, bool>(prop_map_key())
+    }
+}
+
+fn vec_has_str(xs: Vec<str>, s: str) -> bool {
+    for i in 0u64..xs.len() {
+        if xs[i] == s {
+            return true
+        }
+    }
+    false
+}
+
+fn map_str_get(m: Map<str, str>, key: str) -> Option<str> {
+    m.get_cloned_str(key)
+}
+
+fn split_dot_parts(s: str) -> Vec<str> {
+    s.split(".")
+}
+
+fn join_from_one(parts: Vec<str>) -> str {
+    let out: str = ""
+    if parts.len() <= 1u64 {
+        return out
+    }
+    for i in 1u64..parts.len() {
+        if i > 1u64 {
+            out.push(".")
+        }
+        out.push(parts[i])
+    }
+    out
+}
+
+pub fn is_grenade_or_weapon(full_name: str) -> bool {
+    let parts = split_dot_parts(full_name)
+    if parts.len() == 0u64 {
+        return false
+    }
+    let first: str = parts[0]
+    let is_weapon_prop: bool = ((first.contains("Weapon") || first.contains("AK")) && !first.contains("Player")) || first.contains("Knife") || first.contains("CDEagle") || first.contains("C4") || first.contains("Molo") || first.contains("Inc") || first.contains("Infer")
+    let is_projectile_prop: bool = (first.contains("Projectile") || first.contains("Grenade") || first.contains("Flash")) && !first.contains("Player")
+    is_weapon_prop || is_projectile_prop
+}
+
+pub fn split_weapon_prefix_from_prop_name(full_name: str) -> str {
+    let parts = split_dot_parts(full_name)
+    if is_grenade_or_weapon(full_name) {
+        return join_from_one(parts)
+    }
+    full_name.clone()
+}
+
+pub fn is_weapon_prop(full_name: str) -> bool {
+    let parts = split_dot_parts(full_name)
+    if parts.len() == 0u64 {
+        return false
+    }
+    let first: str = parts[0]
+    ((first.contains("Weapon") || first.contains("AK")) && !first.contains("Player")) || first.contains("CDEagle")
+}
+
+pub fn is_grenade_prop(full_name: str) -> bool {
+    if full_name.contains("CCSPlayer") {
+        return false
+    }
+    if full_name.contains("Molo") || full_name.contains("Inc") || full_name.contains("Infer") || full_name.contains("Projectile") || full_name.contains("Grenade") || full_name.contains("Flash") {
+        return true
+    }
+    false
+}
+
+pub fn should_emit_prop_to_listen(prop_name: str) -> bool {
+    let parts = split_dot_parts(prop_name)
+    if parts.len() > 0u64 {
+        let first: str = parts[0]
+        if first == "CCSGameRulesProxy" || first == "CPlantedC4" || first == "CC4" || first == "CCSTeam" || first == "CCSPlayerPawn" || first == "CCSPlayerController" {
+            return true
+        }
+    }
+    is_weapon_prop(prop_name) || is_grenade_prop(prop_name)
+}
+
+pub fn convert_weapon_prefix_to_general(full_name: str) -> str {
+    let parts = split_dot_parts(full_name)
+    if is_grenade_prop(full_name) {
+        let rest: str = join_from_one(parts)
+        return "Grenade.${rest}"
+    }
+    if is_grenade_or_weapon(full_name) {
+        let rest: str = join_from_one(parts)
+        return "Weapon.${rest}"
+    }
+    full_name.clone()
+}
+
+pub fn mark_listen_fields(mut sers: Serializers) {
+    for i in 0u64..sers.nodes.len() {
+        if sers.nodes[i].kind == KIND_VALUE {
+            let full: str = sers.nodes[i].full_name.clone()
+            if should_emit_prop_to_listen(full) {
+                sers.nodes[i].listen_emit = true
+                sers.nodes[i].listen_name = convert_weapon_prefix_to_general(full)
+            }
+        }
+    }
+}
+
+pub fn collect_seen_prop_names(sers: Serializers, seen: Vec<u8>) -> Vec<str> {
+    let out: Vec<str> = []
+    let n: u64 = if seen.len() < sers.nodes.len() { seen.len() } else { sers.nodes.len() }
+    for i in 0u64..n {
+        if seen[i] != 0u8 && sers.nodes[i].listen_emit {
+            let nm: str = sers.nodes[i].listen_name.clone()
+            let found: bool = vec_has_str(out, nm)
+            if !found {
+                out.push(nm)
+            }
+        }
+    }
+    out.sort()
+    out
+}
+
+pub fn rm_user_friendly_names(names: Vec<str>) -> Vec<str> {
+    let real_names: Vec<str> = []
+    for name in names {
+        let n0: str = if name.starts_with("Weapon.") { name[7u64..name.len()] } else { name }
+        let n1: str = if n0.starts_with("Grenade.") { n0[8u64..n0.len()] } else { n0 }
+        if friendly_name_lookup(n1) is .Some(real_name) {
+            real_names.push(real_name.clone())
+        } else {
+            real_names.push(n1.clone())
+        }
+    }
+    real_names
+}
+
+pub fn PropController.note_uniq_prop_name(mut pc: PropController, name: str) {
+    if !pc.uniq_prop_names.contains_str(name) {
+        pc.uniq_prop_names.insert(name.clone(), true)
+    }
+}
+
+pub fn PropController.uniq_prop_names_sorted(pc: PropController) -> Vec<str> {
+    let out: Vec<str> = []
+    let keys = pc.uniq_prop_names.keys_view()
+    for k in keys {
+        out.push(k.clone())
+    }
+    out.sort()
+    out
+}
+
+priv fn assign_prop_id(mut pc: PropController, weap_prop: str, grenade_or_weapon: bool) -> u32 {
+    if pc.name_to_id.get_cloned_str(weap_prop) is .Some(id) {
+        pc.id_to_name.insert(id, weap_prop.clone())
+        set_special_ids(mut pc, weap_prop, grenade_or_weapon, id)
+        return id
+    }
+    let id: u32 = pc.id
+    pc.name_to_id.insert(weap_prop.clone(), id)
+    pc.id_to_name.insert(id, weap_prop.clone())
+    set_special_ids(mut pc, weap_prop, grenade_or_weapon, id)
+    id
+}
+
+priv fn insert_propinfo(mut pc: PropController, full_name: str, prop_id: u32) {
+    let gw: bool = is_grenade_or_weapon(full_name)
+    let prop_name: str = if gw {
+        let parts = split_dot_parts(full_name)
+        join_from_one(parts)
+    } else {
+        full_name
+    }
+    let parts = split_dot_parts(prop_name)
+    let prefix_type: Option<PropType> = .None
+    if parts.len() > 0u64 {
+        let first: str = parts[0]
+        if first == "CCSGameRulesProxy" {
+            prefix_type = .Some(PropType.Rules)
+        } else if first == "CCSTeam" {
+            prefix_type = .Some(PropType.Team)
+        } else if first == "CCSPlayerPawn" {
+            prefix_type = .Some(PropType.Player)
+        } else if first == "CCSPlayerController" {
+            prefix_type = .Some(PropType.Controller)
+        }
+    }
+    if gw {
+        prefix_type = .Some(PropType.Weapon)
+    }
+    if type_hm_lookup(prop_name) is .Some(mapping) {
+        prefix_type = .Some(mapping)
+    }
+    if prefix_type is .Some(pt) {
+        let already: bool = for i in 0u64..pc.prop_infos.len() {
+            if pc.prop_infos[i].id == prop_id {
+                break true
+            }
+        } else {
+            false
+        }
+        let friendly: str = match map_str_get(pc.real_name_to_og_name, prop_name) {
+            .Some(f) => f
+            .None => prop_name.clone()
+        }
+        if !already && vec_has_str(pc.wanted_player_props, prop_name) {
+            pc.prop_infos.push(PropInfo {
+                id: prop_id
+                prop_type: pt
+                prop_name: prop_name.clone()
+                prop_friendly_name: friendly.clone()
+                is_player_prop: true
+            })
+        } else if !already && vec_has_str(pc.wanted_other_props, prop_name) {
+            pc.prop_infos.push(PropInfo {
+                id: prop_id
+                prop_type: pt
+                prop_name: prop_name.clone()
+                prop_friendly_name: friendly.clone()
+                is_player_prop: false
+            })
+        }
+        if pc.wanted_prop_states.get_cloned_str(prop_name) is .Some(wanted_state) {
+            pc.wanted_prop_state_infos.push(WantedPropStateInfo {
+                base: PropInfo {
+                    id: prop_id
+                    prop_type: pt
+                    prop_name: prop_name.clone()
+                    prop_friendly_name: friendly.clone()
+                    is_player_prop: true
+                }
+                wanted_prop_state: wanted_state
+            })
+        }
+    }
+}
+
+priv fn handle_prop_node(mut pc: PropController, mut sers: Serializers, node_idx: u32, full_name: str, path: Vec<i32>) {
+    sers.nodes[node_idx.to_u64()].full_name = full_name.clone()
+    let prop_name: str = split_weapon_prefix_from_prop_name(full_name)
+    let key_arr: [i32; 7] = [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32]
+    for i in 0u64..path.len() {
+        if i < 7u64 {
+            key_arr[i] = path[i]
+        }
+    }
+    pc.path_to_name.insert(PathKey { p: key_arr }, prop_name.clone())
+    let gow: bool = is_grenade_or_weapon(full_name)
+    let prop_already_exists: bool = pc.name_to_id.contains_str(prop_name)
+    let prop_id: u32 = assign_prop_id(mut pc, prop_name, gow)
+    if !prop_already_exists {
+        insert_propinfo(mut pc, full_name, prop_id)
+    }
+    let new_prop_id: u32 = prop_id
+    let id_before_overrides: u32 = prop_id
+    let collect_vec: bool = pc.vector_props_as_lists && sers.nodes[node_idx.to_u64()].vec_depth >= 0i8 && (vec_has_str(pc.wanted_other_props, prop_name) || vec_has_str(pc.wanted_player_props, prop_name))
+    if full_name == "CCSPlayerPawn.CCSPlayer_WeaponServices.m_hMyWeapons" {
+        new_prop_id = MY_WEAPONS_OFFSET
+    }
+    if full_name == "CCSPlayerPawn.CCSPlayer_ActionTrackingServices.WeaponPurchaseCount_t.m_nCount" {
+        new_prop_id = ITEM_PURCHASE_COUNT
+    }
+    if full_name == "CCSPlayerPawn.CCSPlayer_BuyServices.SellbackPurchaseEntry_t.m_unDefIdx" {
+        new_prop_id = ITEM_PURCHASE_DEF_IDX
+    }
+    if full_name == "CCSPlayerPawn.CCSPlayer_BuyServices.SellbackPurchaseEntry_t.m_nCost" {
+        new_prop_id = ITEM_PURCHASE_COST
+    }
+    if full_name == "CCSPlayerPawn.CCSPlayer_ActionTrackingServices.WeaponPurchaseCount_t.m_nItemDefIndex" {
+        new_prop_id = ITEM_PURCHASE_NEW_DEF_IDX
+    }
+    if full_name == "CCSPlayerPawn.CCSPlayer_BuyServices.SellbackPurchaseEntry_t.m_hItem" {
+        new_prop_id = ITEM_PURCHASE_HANDLE
+    }
+    if !full_name.starts_with("CCSPlayerPawn") && prop_name.contains("CEconItemAttribute.m_iRawValue32") {
+        new_prop_id = WEAPON_SKIN_ID
+    }
+    if full_name.starts_with("CCSPlayerPawn") && prop_name.contains("CEconItemAttribute.m_iRawValue32") {
+        new_prop_id = GLOVE_PAINT_ID
+    }
+    if full_name == "CCSPlayerPawn.CCSPlayer_WeaponServices.m_iAmmo" {
+        new_prop_id = GRENADE_AMMO_ID
+    }
+    let final_collect: bool = collect_vec
+    if new_prop_id != id_before_overrides {
+        final_collect = false
+    }
+    sers.nodes[node_idx.to_u64()].prop_id = new_prop_id
+    sers.nodes[node_idx.to_u64()].should_parse = true
+    sers.nodes[node_idx.to_u64()].collect_vec = final_collect
+    pc.id += 1u32
+}
+
+priv fn traverse_def_fields(mut pc: PropController, mut sers: Serializers, def_idx: i32, ser_name: str, path_og: Vec<i32>) {
+    let roots: Vec<u32> = sers.defs[def_idx.to_u64()].fields.clone()
+    for idx in 0u64..roots.len() {
+        let node_idx: u32 = roots[idx]
+        let path: Vec<i32> = []
+        for p in path_og {
+            path.push(p)
+        }
+        path.push(idx.to_i32())
+        let kind: u8 = sers.nodes[node_idx.to_u64()].kind
+        if kind == KIND_VALUE {
+            let vn: str = sers.nodes[node_idx.to_u64()].var_name.clone()
+            let full_name: str = "${ser_name}.${vn}"
+            handle_prop_node(mut pc, mut sers, node_idx, full_name, path)
+        } else if kind == KIND_SERIALIZER || kind == KIND_POINTER {
+            let nested_idx: i32 = sers.nodes[node_idx.to_u64()].ser_idx
+            if nested_idx >= 0i32 && nested_idx.to_u64() < sers.defs.len() {
+                let nname: str = sers.defs[nested_idx.to_u64()].name.clone()
+                traverse_def_fields(mut pc, mut sers, nested_idx, "${ser_name}.${nname}", path)
+            }
+        } else if kind == KIND_ARRAY || kind == KIND_VECTOR {
+            let inner_idx: u32 = sers.nodes[node_idx.to_u64()].inner
+            let is_bytes: bool = sers.nodes[node_idx.to_u64()].element_base == "uint8"
+            let inner_kind: u8 = sers.nodes[inner_idx.to_u64()].kind
+            if inner_kind == KIND_VALUE {
+                let depth: i8 = path.len().to_i8()
+                sers.nodes[inner_idx.to_u64()].vec_depth = depth
+                sers.nodes[inner_idx.to_u64()].vec_bytes = is_bytes
+                let vn: str = sers.nodes[inner_idx.to_u64()].var_name.clone()
+                let full_name: str = "${ser_name}.${vn}"
+                handle_prop_node(mut pc, mut sers, inner_idx, full_name, path)
+            } else if kind == KIND_VECTOR && inner_kind == KIND_SERIALIZER {
+                let nested_idx: i32 = sers.nodes[inner_idx.to_u64()].ser_idx
+                if nested_idx >= 0i32 && nested_idx.to_u64() < sers.defs.len() {
+                    let nroots: Vec<u32> = sers.defs[nested_idx.to_u64()].fields.clone()
+                    for inner_i in 0u64..nroots.len() {
+                        let v_idx: u32 = nroots[inner_i]
+                        if sers.nodes[v_idx.to_u64()].kind == KIND_VALUE {
+                            let myp: Vec<i32> = []
+                            for p in path {
+                                myp.push(p)
+                            }
+                            myp.push(inner_i.to_i32())
+                            let vn: str = sers.nodes[v_idx.to_u64()].var_name.clone()
+                            let full_name: str = "${ser_name}.${vn}"
+                            handle_prop_node(mut pc, mut sers, v_idx, full_name, myp)
+                        }
+                    }
+                    let nname: str = sers.defs[nested_idx.to_u64()].name.clone()
+                    traverse_def_fields(mut pc, mut sers, nested_idx, "${ser_name}.${nname}", path_og)
+                }
+            }
+        }
+    }
+}
+
+priv fn should_attach_serializer(name: str) -> bool {
+    if name.contains("Player") || name.contains("Controller") || name.contains("Team") || name.contains("Weapon") || name.contains("AK") || name.contains("cell") || name.contains("vec") || name.contains("Projectile") || name.contains("Knife") || name.contains("CDEagle") || name.contains("Rules") || name.contains("C4") || name.contains("Grenade") || name.contains("Flash") || name.contains("Molo") || name.contains("Inc") || name.contains("Infer") {
+        return true
+    }
+    false
+}
+
+pub fn attach_prop_controller(mut pc: PropController, mut sers: Serializers) {
+    for i in 0u64..sers.top_defs.len() {
+        let def_idx: i32 = sers.top_defs[i]
+        let name: str = sers.defs[def_idx.to_u64()].name.clone()
+        if should_attach_serializer(name) {
+            traverse_def_fields(mut pc, mut sers, def_idx, name, [])
+        }
+    }
+}
+
+priv fn set_special_ids(mut pc: PropController, name: str, is_grenade_or_weapon: bool, id: u32) {
+    if is_grenade_or_weapon {
+        if name == "m_bIsIncGrenade" {
+            pc.special_ids.is_incendiary_grenade = .Some(id)
+        } else if name == "m_hOwnerEntity" {
+            pc.special_ids.h_owner_entity = .Some(id)
+        } else if name == "m_hPrevOwner" {
+            pc.special_ids.weapon_prev_owner = .Some(id)
+        } else if name == "m_nOwnerId" {
+            pc.special_ids.grenade_owner_id = .Some(id)
+        } else if name == "CBodyComponentBaseAnimGraph.m_vecX" {
+            pc.special_ids.m_vec_x_grenade = .Some(id)
+        } else if name == "CBodyComponentBaseAnimGraph.m_vecY" {
+            pc.special_ids.m_vec_y_grenade = .Some(id)
+        } else if name == "CBodyComponentBaseAnimGraph.m_vecZ" {
+            pc.special_ids.m_vec_z_grenade = .Some(id)
+        } else if name == "CBodyComponentBaseAnimGraph.m_cellX" {
+            pc.special_ids.m_cell_x_grenade = .Some(id)
+        } else if name == "CBodyComponentBaseAnimGraph.m_cellY" {
+            pc.special_ids.m_cell_y_grenade = .Some(id)
+        } else if name == "CBodyComponentBaseAnimGraph.m_cellZ" {
+            pc.special_ids.m_cell_z_grenade = .Some(id)
+        } else if name == "m_iItemDefinitionIndex" {
+            pc.special_ids.item_def = .Some(id)
+        } else if name == "m_OriginalOwnerXuidLow" {
+            pc.special_ids.orig_own_low = .Some(id)
+        } else if name == "m_OriginalOwnerXuidHigh" {
+            pc.special_ids.orig_own_high = .Some(id)
+        } else if name == "m_szCustomName" {
+            pc.special_ids.custom_name = .Some(id)
+        }
+    } else {
+        if name == "CCSGameRulesProxy.CCSGameRules.m_nRoundStartCount" {
+            pc.special_ids.round_start_count = .Some(id)
+        } else if name == "CCSGameRulesProxy.CCSGameRules.m_nRoundEndCount" {
+            pc.special_ids.round_end_count = .Some(id)
+        } else if name == "CCSGameRulesProxy.CCSGameRules.m_nMatchEndCount" {
+            pc.special_ids.match_end_count = .Some(id)
+        } else if name == "CCSGameRulesProxy.CCSGameRules.m_eRoundWinReason" {
+            pc.special_ids.round_win_reason = .Some(id)
+        } else if name == "CCSGameRulesProxy.CCSGameRules.m_totalRoundsPlayed" {
+            pc.special_ids.total_rounds_played = .Some(id)
+        } else if name == "CCSTeam.m_iTeamNum" {
+            pc.special_ids.team_team_num = .Some(id)
+        } else if name == "CCSPlayerPawn.m_iTeamNum" {
+            pc.special_ids.player_team_pointer = .Some(id)
+        } else if name == "CBasePlayerWeapon.m_nOwnerId" {
+            pc.special_ids.weapon_owner_pointer = .Some(id)
+        } else if name == "CCSPlayerController.m_iTeamNum" {
+            pc.special_ids.teamnum = .Some(id)
+        } else if name == "CCSPlayerController.m_iszPlayerName" {
+            pc.special_ids.player_name = .Some(id)
+        } else if name == "CCSPlayerController.m_steamID" {
+            pc.special_ids.steamid = .Some(id)
+        } else if name == "CCSPlayerController.m_hPlayerPawn" {
+            pc.special_ids.player_pawn = .Some(id)
+        } else if name == "CCSPlayerController.m_iPawnLifetimeStart" {
+            pc.special_ids.pawn_lifetime_start = .Some(id)
+        } else if name == "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_cellX" {
+            pc.special_ids.cell_x_player = .Some(id)
+        } else if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_nButtonDownMaskPrev" {
+            pc.special_ids.buttons = .Some(id)
+        } else if name == "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_vecX" {
+            pc.special_ids.cell_x_offset_player = .Some(id)
+        } else if name == "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_cellY" {
+            pc.special_ids.cell_y_player = .Some(id)
+        } else if name == "CCSPlayerPawn.m_angEyeAngles" {
+            pc.special_ids.eye_angles = .Some(id)
+        } else if name == "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_vecY" {
+            pc.special_ids.cell_y_offset_player = .Some(id)
+        } else if name == "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_cellZ" {
+            pc.special_ids.cell_z_player = .Some(id)
+        } else if name == "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_vecZ" {
+            pc.special_ids.cell_z_offset_player = .Some(id)
+        } else if name == "CCSPlayerPawn.CCSPlayer_WeaponServices.m_hActiveWeapon" {
+            pc.special_ids.active_weapon = .Some(id)
+        } else if name == "CCSPlayerPawn.m_lifeState" {
+            pc.special_ids.life_state = .Some(id)
+        } else if name == "CCSPlayerController.m_nPawnCharacterDefIndex" {
+            pc.special_ids.agent_skin_idx = .Some(id)
+        } else if name == "CCSPlayerPawn.m_bInBuyZone" {
+            pc.special_ids.in_buy_zone = .Some(id)
+        } else if name == "CCSPlayerPawn.m_hGroundEntity" {
+            pc.special_ids.is_airborn = .Some(id)
+        }
+    }
+}
+
+pub fn PropController.set_custom_propinfos(mut pc: PropController) {
+    if pc.name_to_id.get_cloned_str("CCSPlayerPawn.CCSPlayer_MovementServices.m_flStamina") is .Some(s) {
+        pc.special_ids.stamina = .Some(s)
+    } else if pc.name_to_id.get_cloned_str("CCSPlayerPawn.m_flStamina") is .Some(s) {
+        pc.special_ids.stamina = .Some(s)
+    }
+    let buttons = button_names()
+    let someid: u32 = BUTTONS_BASEID
+    let someid2: u32 = BUTTONS_BASEID
+    for bn in buttons {
+        if vec_has_str(pc.wanted_player_props, bn) {
+            pc.prop_infos.push(PropInfo {
+                id: someid
+                prop_type: PropType.Button
+                prop_name: bn.clone()
+                prop_friendly_name: bn.clone()
+                is_player_prop: true
+            })
+            someid += 1u32
+        }
+        if pc.wanted_prop_states.get_cloned_str(bn) is .Some(wanted_state) {
+            pc.wanted_prop_state_infos.push(WantedPropStateInfo {
+                base: PropInfo {
+                    id: someid2
+                    prop_type: PropType.Button
+                    prop_name: bn.clone()
+                    prop_friendly_name: bn.clone()
+                    is_player_prop: true
+                }
+                wanted_prop_state: wanted_state
+            })
+            someid2 += 1u32
+        }
+    }
+    for custom_prop_name in custom_player_prop_names() {
+        let custom_prop_id: u32 = custom_player_prop_id(custom_prop_name) ?? 0u32
+        let ptype: PropType = match type_hm_lookup(custom_prop_name) {
+            .Some(pt) => pt
+            .None => PropType.Custom
+        }
+        let friendly: str = match map_str_get(pc.real_name_to_og_name, custom_prop_name) {
+            .Some(f) => f
+            .None => custom_prop_name.clone()
+        }
+        if vec_has_str(pc.wanted_player_props, custom_prop_name) {
+            pc.prop_infos.push(PropInfo {
+                id: custom_prop_id
+                prop_type: ptype
+                prop_name: custom_prop_name.clone()
+                prop_friendly_name: friendly.clone()
+                is_player_prop: true
+            })
+        }
+        if pc.wanted_prop_states.get_cloned_str(custom_prop_name) is .Some(wanted_state) {
+            pc.wanted_prop_state_infos.push(WantedPropStateInfo {
+                base: PropInfo {
+                    id: custom_prop_id
+                    prop_type: ptype
+                    prop_name: custom_prop_name.clone()
+                    prop_friendly_name: friendly.clone()
+                    is_player_prop: true
+                }
+                wanted_prop_state: wanted_state
+            })
+        }
+    }
+    if vec_has_str(pc.wanted_player_props, "game_time") {
+        pc.prop_infos.push(PropInfo { id: GAME_TIME_ID, prop_type: PropType.GameTime, prop_name: "game_time", prop_friendly_name: "game_time", is_player_prop: true })
+    }
+    if vec_has_str(pc.wanted_player_props, "glove_paint_id") {
+        pc.prop_infos.push(PropInfo { id: GLOVE_PAINT_ID, prop_type: PropType.Custom, prop_name: "glove_paint_id", prop_friendly_name: "glove_paint_id", is_player_prop: true })
+    }
+    if vec_has_str(pc.wanted_player_props, "glove_paint_seed") {
+        pc.prop_infos.push(PropInfo { id: GLOVE_PAINT_SEED, prop_type: PropType.Custom, prop_name: "glove_paint_seed", prop_friendly_name: "glove_paint_seed", is_player_prop: true })
+    }
+    if vec_has_str(pc.wanted_player_props, "glove_paint_float") {
+        pc.prop_infos.push(PropInfo { id: GLOVE_PAINT_FLOAT, prop_type: PropType.Custom, prop_name: "glove_paint_float", prop_friendly_name: "glove_paint_float", is_player_prop: true })
+    }
+    if pc.wanted_prop_states.get_cloned_str("game_time") is .Some(wanted_state) {
+        pc.wanted_prop_state_infos.push(WantedPropStateInfo {
+            base: PropInfo { id: GAME_TIME_ID, prop_type: PropType.GameTime, prop_name: "game_time", prop_friendly_name: "game_time", is_player_prop: true }
+            wanted_prop_state: wanted_state
+        })
+    }
+    if vec_has_str(pc.wanted_other_props, "game_time") {
+        pc.prop_infos.push(PropInfo { id: GAME_TIME_ID, prop_type: PropType.GameTime, prop_name: "game_time", prop_friendly_name: "game_time", is_player_prop: false })
+    }
+    if pc.parse_projectiles {
+        pc.prop_infos.push(PropInfo { id: GRENADE_TYPE_ID, prop_type: PropType.Tick, prop_name: "grenade_type", prop_friendly_name: "grenade_type", is_player_prop: true })
+        pc.prop_infos.push(PropInfo { id: ENTITY_ID_ID, prop_type: PropType.Custom, prop_name: "grenade_entity_id", prop_friendly_name: "grenade_entity_id", is_player_prop: true })
+        pc.prop_infos.push(PropInfo { id: GRENADE_X, prop_type: PropType.Custom, prop_name: "x", prop_friendly_name: "x", is_player_prop: true })
+        pc.prop_infos.push(PropInfo { id: GRENADE_Y, prop_type: PropType.Custom, prop_name: "y", prop_friendly_name: "y", is_player_prop: true })
+        pc.prop_infos.push(PropInfo { id: GRENADE_Z, prop_type: PropType.Custom, prop_name: "z", prop_friendly_name: "z", is_player_prop: true })
+    }
+    if pc.parse_weapons {
+        pc.prop_infos.push(PropInfo { id: ENTITY_ID_ID, prop_type: PropType.Custom, prop_name: "entity_id", prop_friendly_name: "entity_id", is_player_prop: true })
+        pc.prop_infos.push(PropInfo { id: WEAPON_ENTITY_NAME_ID, prop_type: PropType.Custom, prop_name: "weapon", prop_friendly_name: "weapon", is_player_prop: true })
+        pc.prop_infos.push(PropInfo { id: GRENADE_X, prop_type: PropType.Custom, prop_name: "x", prop_friendly_name: "x", is_player_prop: true })
+        pc.prop_infos.push(PropInfo { id: GRENADE_Y, prop_type: PropType.Custom, prop_name: "y", prop_friendly_name: "y", is_player_prop: true })
+        pc.prop_infos.push(PropInfo { id: GRENADE_Z, prop_type: PropType.Custom, prop_name: "z", prop_friendly_name: "z", is_player_prop: true })
+    }
+    pc.prop_infos.push(PropInfo { id: TICK_ID, prop_type: PropType.Tick, prop_name: "tick", prop_friendly_name: "tick", is_player_prop: true })
+    pc.prop_infos.push(PropInfo { id: STEAMID_ID, prop_type: PropType.Steamid, prop_name: "steamid", prop_friendly_name: "steamid", is_player_prop: true })
+    pc.prop_infos.push(PropInfo { id: NAME_ID, prop_type: PropType.Name, prop_name: "name", prop_friendly_name: "name", is_player_prop: true })
+}
+
+pub const CONST_PROP_ID_MIN: u32 = 500000u32
+pub const NORMAL_PROP_ID_MIN: u32 = 1000u32
+
+@derive(Copy)
+pub struct NeededRange {
+    pub lo: u32
+    pub hi: u32
+}
+
+pub struct NeededSet {
+    bits: Vec<u64>
+    large: Vec<u32>
+    ranges: Vec<NeededRange>
+}
+
+pub fn NeededSet.new(ids: Vec<u32>, move ranges: Vec<NeededRange>) -> NeededSet {
+    let bits: Vec<u64> = []
+    let large: Vec<u32> = []
+    for id in ids {
+        if id < CONST_PROP_ID_MIN {
+            let w: u64 = (id >> 6u32).to_u64()
+            if bits.len() <= w {
+                let need: u64 = w + 1u64 - bits.len()
+                bits.reserve(need)
+                while bits.len() <= w {
+                    bits.push(0u64)
+                }
+            }
+            bits[w] = bits[w] | (1u64 << (id & 63u32).to_u64())
+        } else {
+            large.push(id)
+        }
+    }
+    large.sort()
+    let dedup: Vec<u32> = []
+    for v in large {
+        if dedup.len() == 0u64 || dedup[dedup.len() - 1u64] != v {
+            dedup.push(v)
+        }
+    }
+    NeededSet { bits, large: dedup, ranges }
+}
+
+pub fn NeededSet.contains(s: NeededSet, id: u32) -> bool {
+    if id < NORMAL_PROP_ID_MIN {
+        return false
+    }
+    if id < CONST_PROP_ID_MIN {
+        let w: u64 = (id >> 6u32).to_u64()
+        if w >= s.bits.len() {
+            return false
+        }
+        return (s.bits[w] >> (id & 63u32).to_u64()) & 1u64 == 1u64
+    }
+    for i in 0u64..s.large.len() {
+        if s.large[i] == id {
+            return true
+        }
+    }
+    for i in 0u64..s.ranges.len() {
+        if id >= s.ranges[i].lo && id < s.ranges[i].hi {
+            return true
+        }
+    }
+    false
+}
+
+fn add_opt_id(mut ids: Vec<u32>, o: Option<u32>) {
+    if o is .Some(v) {
+        ids.push(v)
+    }
+}
+
+fn add_opts(mut ids: Vec<u32>, opts: [Option<u32>; 6], n: u64) {
+    for i in 0u64..n {
+        if opts[i] is .Some(v) {
+            ids.push(v)
+        }
+    }
+}
+
+fn event_wanted(names: Vec<str>, wants_all: bool, name: str) -> bool {
+    if wants_all {
+        return true
+    }
+    vec_has_str(names, name)
+}
+
+pub fn compute_needed(pc: PropController, cfg: PropConfig) -> NeededSet {
+    let wanted_events: Vec<str> = cfg.wanted_events.clone()
+    let parse_projectiles: bool = cfg.parse_projectiles
+    let parse_grenades: bool = cfg.parse_grenades
+    let parse_weapons: bool = cfg.parse_weapons
+    let sp = pc.special_ids
+    let ids: Vec<u32> = []
+    let ranges: Vec<NeededRange> = []
+    for i in 0u64..pc.prop_infos.len() {
+        ids.push(pc.prop_infos[i].id)
+    }
+    for i in 0u64..pc.wanted_prop_state_infos.len() {
+        ids.push(pc.wanted_prop_state_infos[i].base.id)
+    }
+    add_opts(mut ids, [sp.teamnum, sp.player_name, sp.steamid, sp.player_pawn, sp.team_team_num, .None], 5u64)
+    add_opts(mut ids, [sp.total_rounds_played, sp.round_win_reason, sp.round_start_count, sp.round_end_count, sp.match_end_count, .None], 5u64)
+    add_opts(mut ids, [sp.h_owner_entity, sp.grenade_owner_id, .None, .None, .None, .None], 2u64)
+    let cells_player: [Option<u32>; 6] = [sp.cell_x_player, sp.cell_y_player, sp.cell_z_player, sp.cell_x_offset_player, sp.cell_y_offset_player, sp.cell_z_offset_player]
+    let my_weapons: NeededRange = NeededRange { lo: MY_WEAPONS_OFFSET, hi: MY_WEAPONS_OFFSET + FLATTENED_VEC_MAX_LEN }
+    let ammo: [NeededRange; 2] = [
+        NeededRange { lo: GRENADE_AMMO_ID, hi: GRENADE_AMMO_ID + 1u32 },
+        NeededRange { lo: FLASHBANG_AMMO_ID, hi: FLASHBANG_AMMO_ID + 1u32 },
+    ]
+    let weapon_skin: NeededRange = NeededRange { lo: WEAPON_SKIN_ID, hi: WEAPON_SKIN_ID + 1000u32 }
+    let glove: NeededRange = NeededRange { lo: GLOVE_PAINT_ID, hi: GLOVE_PAINT_ID + 1000u32 }
+    let everything: bool = false
+    if pc.needs_velocity || pc.event_with_velocity {
+        for o in cells_player {
+            add_opt_id(mut ids, o)
+        }
+        add_opt_id(mut ids, sp.pawn_lifetime_start)
+    }
+    for pass in 0u64..2u64 {
+        let n: u64 = if pass == 0u64 { pc.prop_infos.len() } else { pc.wanted_prop_state_infos.len() }
+        for i in 0u64..n {
+            let p: PropInfo = if pass == 0u64 { pc.prop_infos[i].clone() } else { pc.wanted_prop_state_infos[i].base.clone() }
+            if p.prop_type == PropType.Team {
+            add_opt_id(mut ids, sp.player_team_pointer)
+        } else if p.prop_type == PropType.Weapon {
+            add_opts(mut ids, [sp.active_weapon, sp.item_def, .None, .None, .None, .None], 2u64)
+        } else if p.prop_type == PropType.Button {
+            add_opt_id(mut ids, sp.buttons)
+        } else if p.prop_type == PropType.Custom {
+            if p.id == PLAYER_X_ID || p.id == PLAYER_Y_ID || p.id == PLAYER_Z_ID || p.id == VELOCITY_ID || p.id == VELOCITY_X_ID || p.id == VELOCITY_Y_ID || p.id == VELOCITY_Z_ID {
+                for o in cells_player {
+                    add_opt_id(mut ids, o)
+                }
+                add_opt_id(mut ids, sp.pawn_lifetime_start)
+            } else if p.id == PITCH_ID || p.id == YAW_ID {
+                add_opt_id(mut ids, sp.eye_angles)
+            } else if p.id == IS_ALIVE_ID {
+                add_opt_id(mut ids, sp.life_state)
+            } else if p.id == IS_AIRBORNE_ID {
+                add_opt_id(mut ids, sp.is_airborn)
+            } else if p.id == STAMINA_ID {
+                add_opt_id(mut ids, sp.stamina)
+            } else if p.id == AGENT_SKIN_ID {
+                add_opt_id(mut ids, sp.agent_skin_idx)
+            } else if p.id == WEAPON_NAME_ID {
+                add_opts(mut ids, [sp.active_weapon, sp.item_def, .None, .None, .None, .None], 2u64)
+            } else if p.id == WEAPON_ORIGINGAL_OWNER_ID {
+                add_opts(mut ids, [sp.active_weapon, sp.item_def, .None, .None, .None, .None], 2u64)
+                add_opts(mut ids, [sp.orig_own_low, sp.orig_own_high, sp.weapon_prev_owner, .None, .None, .None], 3u64)
+            } else if p.id == WEAPON_SKIN_NAME || p.id == WEAPON_SKIN_ID || p.id == WEAPON_PAINT_SEED || p.id == WEAPON_FLOAT || p.id == WEAPON_STICKERS_ID {
+                add_opts(mut ids, [sp.active_weapon, sp.item_def, .None, .None, .None, .None], 2u64)
+                ranges.push(weapon_skin)
+                ids.push(WEAPON_PAINT_SEED)
+                ids.push(WEAPON_FLOAT)
+            } else if p.id == INVENTORY_ID || p.id == INVENTORY_AS_IDS_ID || p.id == INVENTORY_AS_IDS_BITMASK {
+                add_opts(mut ids, [sp.active_weapon, sp.item_def, .None, .None, .None, .None], 2u64)
+                add_opt_id(mut ids, sp.life_state)
+                ranges.push(my_weapons)
+                for r in ammo {
+                    ranges.push(r)
+                }
+            } else if p.id == GLOVE_PAINT_ID || p.id == GLOVE_SKIN || p.id == GLOVE_PAINT_SEED || p.id == GLOVE_PAINT_FLOAT {
+                ranges.push(glove)
+                ids.push(GLOVE_PAINT_SEED)
+                ids.push(GLOVE_PAINT_FLOAT)
+                ids.push(GLOVE_SKIN)
+            } else if p.id == ENTITY_ID_ID || p.id == USERID_ID || p.id == USERCMD_INPUT_HISTORY_BASEID || p.id == USERCMD_SUBTICK_MOVES_BASEID {
+            } else if p.prop_name == "CCSPlayerPawn.m_bSpottedByMask" || p.prop_name == "CCSPlayerController.m_iCompTeammateColor" {
+            } else {
+                everything = true
+            }
+        }
+    }
+    }
+    if vec_has_str(pc.wanted_player_props, "inventory") {
+        add_opts(mut ids, [sp.active_weapon, sp.item_def, .None, .None, .None, .None], 2u64)
+        add_opt_id(mut ids, sp.life_state)
+        ranges.push(my_weapons)
+        for r in ammo {
+            ranges.push(r)
+        }
+    }
+    if parse_projectiles || parse_grenades {
+        add_opts(mut ids, [sp.m_vec_x_grenade, sp.m_vec_y_grenade, sp.m_vec_z_grenade, sp.m_cell_x_grenade, sp.m_cell_y_grenade, sp.m_cell_z_grenade], 6u64)
+        add_opt_id(mut ids, sp.is_incendiary_grenade)
+    }
+    if parse_weapons {
+        add_opts(mut ids, [sp.active_weapon, sp.item_def, .None, .None, .None, .None], 2u64)
+        add_opts(mut ids, [sp.orig_own_low, sp.orig_own_high, sp.weapon_prev_owner, .None, .None, .None], 3u64)
+    }
+    let wants_all: bool = false
+    if wanted_events.len() > 0u64 && wanted_events[0] == "all" {
+        wants_all = true
+    }
+    if event_wanted(wanted_events, wants_all, "item_purchase") || event_wanted(wanted_events, wants_all, "item_sold") {
+        add_opts(mut ids, [sp.in_buy_zone, sp.custom_name, sp.sellback_entry_def_idx, sp.sellback_entry_n_cost, sp.sellback_entry_prev_armor, sp.sellback_entry_prev_helmet], 6u64)
+        add_opt_id(mut ids, sp.sellback_entry_h_item)
+        add_opt_id(mut ids, sp.weapon_purchase_count)
+        add_opts(mut ids, [sp.active_weapon, sp.item_def, .None, .None, .None, .None], 2u64)
+        ranges.push(weapon_skin)
+        let bases: [u32; 5] = [ITEM_PURCHASE_COUNT, ITEM_PURCHASE_DEF_IDX, ITEM_PURCHASE_COST, ITEM_PURCHASE_HANDLE, ITEM_PURCHASE_NEW_DEF_IDX]
+        for b in bases {
+            ranges.push(NeededRange { lo: b, hi: b + FLATTENED_VEC_MAX_LEN })
+        }
+    }
+    if everything {
+        for v in SpecialIDs.all(sp) {
+            ids.push(v)
+        }
+        ranges.push(NeededRange { lo: CONST_PROP_ID_MIN, hi: 4294967295u32 })
+    }
+    NeededSet.new(ids, ranges)
+}
+
+// --- Generated lookup tables mirrored from the Rust oracle maps.rs ---
+pub fn friendly_name_lookup(name: str) -> Option<str> {
+    if name == "glove_paint_id" {
+        return .Some("glove_paint_id")
+    }
+    if name == "glove_paint_seed" {
+        return .Some("glove_paint_seed")
+    }
+    if name == "glove_paint_float" {
+        return .Some("glove_paint_float")
+    }
+    if name == "glove_skin" {
+        return .Some("glove_skin")
+    }
+    if name == "glove_item_idx" {
+        return .Some("CCSPlayerPawn.m_iItemDefinitionIndex")
+    }
+    if name == "usercmd_viewangle_x" {
+        return .Some("usercmd_viewangle_x")
+    }
+    if name == "usercmd_viewangle_y" {
+        return .Some("usercmd_viewangle_y")
+    }
+    if name == "usercmd_viewangle_z" {
+        return .Some("usercmd_viewangle_z")
+    }
+    if name == "usercmd_forward_move" {
+        return .Some("usercmd_forward_move")
+    }
+    if name == "usercmd_left_move" {
+        return .Some("usercmd_left_move")
+    }
+    if name == "usercmd_impulse" {
+        return .Some("usercmd_impulse")
+    }
+    if name == "usercmd_mouse_dx" {
+        return .Some("usercmd_mouse_dx")
+    }
+    if name == "usercmd_mouse_dy" {
+        return .Some("usercmd_mouse_dy")
+    }
+    if name == "usercmd_buttonstate_1" {
+        return .Some("usercmd_buttonstate_1")
+    }
+    if name == "usercmd_buttonstate_2" {
+        return .Some("usercmd_buttonstate_2")
+    }
+    if name == "usercmd_buttonstate_3" {
+        return .Some("usercmd_buttonstate_3")
+    }
+    if name == "usercmd_buttons_held" {
+        return .Some("usercmd_buttons_held")
+    }
+    if name == "usercmd_buttons_pressed" {
+        return .Some("usercmd_buttons_pressed")
+    }
+    if name == "usercmd_buttons_released" {
+        return .Some("usercmd_buttons_released")
+    }
+    if name == "usercmd_weapon_select" {
+        return .Some("usercmd_weapon_select")
+    }
+    if name == "usercmd_left_hand_desired" {
+        return .Some("usercmd_left_hand_desired")
+    }
+    if name == "usercmd_consumed_server_angle_changes" {
+        return .Some("usercmd_consumed_server_angle_changes")
+    }
+    if name == "usercmd_input_history" {
+        return .Some("usercmd_input_history")
+    }
+    if name == "usercmd_subtick_moves" {
+        return .Some("usercmd_subtick_moves")
+    }
+    if name == "active_weapon_skin" {
+        return .Some("weapon_skin")
+    }
+    if name == "weapon_skin_id" {
+        return .Some("weapon_skin_id")
+    }
+    if name == "FORWARD" {
+        return .Some("FORWARD")
+    }
+    if name == "LEFT" {
+        return .Some("LEFT")
+    }
+    if name == "RIGHT" {
+        return .Some("RIGHT")
+    }
+    if name == "BACK" {
+        return .Some("BACK")
+    }
+    if name == "JUMP" {
+        return .Some("JUMP")
+    }
+    if name == "DUCK" {
+        return .Some("DUCK")
+    }
+    if name == "FIRE" {
+        return .Some("FIRE")
+    }
+    if name == "RIGHTCLICK" {
+        return .Some("RIGHTCLICK")
+    }
+    if name == "RELOAD" {
+        return .Some("RELOAD")
+    }
+    if name == "INSPECT" {
+        return .Some("INSPECT")
+    }
+    if name == "USE" {
+        return .Some("USE")
+    }
+    if name == "ZOOM" {
+        return .Some("ZOOM")
+    }
+    if name == "SCOREBOARD" {
+        return .Some("SCOREBOARD")
+    }
+    if name == "WALK" {
+        return .Some("IN_WALK")
+    }
+    if name == "pitch" {
+        return .Some("pitch")
+    }
+    if name == "yaw" {
+        return .Some("yaw")
+    }
+    if name == "game_time" {
+        return .Some("game_time")
+    }
+    if name == "inventory" {
+        return .Some("inventory")
+    }
+    if name == "inventory_as_ids" {
+        return .Some("inventory_as_ids")
+    }
+    if name == "aim_punch_angle" {
+        return .Some("CCSPlayerPawn.m_aimPunchAngle")
+    }
+    if name == "aim_punch_angle_vel" {
+        return .Some("CCSPlayerPawn.m_aimPunchAngleVel")
+    }
+    if name == "entity_id" {
+        return .Some("entity_id")
+    }
+    if name == "is_alive" {
+        return .Some("is_alive")
+    }
+    if name == "agent_skin" {
+        return .Some("agent_skin")
+    }
+    if name == "rank" {
+        return .Some("CCSPlayerController.m_iCompetitiveRanking")
+    }
+    if name == "rank_if_win" {
+        return .Some("CCSPlayerController.m_iCompetitiveRankingPredicted_Win")
+    }
+    if name == "rank_if_loss" {
+        return .Some("CCSPlayerController.m_iCompetitiveRankingPredicted_Loss")
+    }
+    if name == "rank_if_tie" {
+        return .Some("CCSPlayerController.m_iCompetitiveRankingPredicted_Tie")
+    }
+    if name == "mvps" {
+        return .Some("CCSPlayerController.m_iMVPs")
+    }
+    if name == "active_weapon_original_owner" {
+        return .Some("active_weapon_original_owner")
+    }
+    if name == "buttons" {
+        return .Some("CCSPlayerPawn.CCSPlayer_MovementServices.m_nButtonDownMaskPrev")
+    }
+    if name == "team_surrendered" {
+        return .Some("CCSTeam.m_bSurrendered")
+    }
+    if name == "team_rounds_total" {
+        return .Some("CCSTeam.m_iScore")
+    }
+    if name == "team_name" {
+        return .Some("CCSTeam.m_szTeamname")
+    }
+    if name == "team_score_overtime" {
+        return .Some("CCSTeam.m_scoreOvertime")
+    }
+    if name == "team_match_stat" {
+        return .Some("CCSTeam.m_szTeamMatchStat")
+    }
+    if name == "team_num_map_victories" {
+        return .Some("CCSTeam.m_numMapVictories")
+    }
+    if name == "team_score_first_half" {
+        return .Some("CCSTeam.m_scoreFirstHalf")
+    }
+    if name == "team_score_second_half" {
+        return .Some("CCSTeam.m_scoreSecondHalf")
+    }
+    if name == "team_clan_name" {
+        return .Some("CCSTeam.m_szClanTeamname")
+    }
+    if name == "is_freeze_period" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_bFreezePeriod")
+    }
+    if name == "is_warmup_period" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_bWarmupPeriod")
+    }
+    if name == "warmup_period_end" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_fWarmupPeriodEnd")
+    }
+    if name == "warmup_period_start" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_fWarmupPeriodStart")
+    }
+    if name == "is_terrorist_timeout" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_bTerroristTimeOutActive")
+    }
+    if name == "is_ct_timeout" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_bCTTimeOutActive")
+    }
+    if name == "terrorist_timeout_remaining" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_flTerroristTimeOutRemaining")
+    }
+    if name == "ct_timeout_remaining" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_flCTTimeOutRemaining")
+    }
+    if name == "num_terrorist_timeouts" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_nTerroristTimeOuts")
+    }
+    if name == "num_ct_timeouts" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_nCTTimeOuts")
+    }
+    if name == "is_technical_timeout" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_bTechnicalTimeOut")
+    }
+    if name == "is_waiting_for_resume" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_bMatchWaitingForResume")
+    }
+    if name == "match_start_time" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_fMatchStartTime")
+    }
+    if name == "round_start_time" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_fRoundStartTime")
+    }
+    if name == "restart_round_time" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_flRestartRoundTime")
+    }
+    if name == "is_game_restart?" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_bGameRestart")
+    }
+    if name == "game_start_time" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_flGameStartTime")
+    }
+    if name == "time_until_next_phase_start" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_timeUntilNextPhaseStarts")
+    }
+    if name == "game_phase" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_gamePhase")
+    }
+    if name == "total_rounds_played" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_totalRoundsPlayed")
+    }
+    if name == "rounds_played_this_phase" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_nRoundsPlayedThisPhase")
+    }
+    if name == "hostages_remaining" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_iHostagesRemaining")
+    }
+    if name == "any_hostages_reached" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_bAnyHostageReached")
+    }
+    if name == "has_bombites" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_bMapHasBombTarget")
+    }
+    if name == "has_rescue_zone" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_bMapHasRescueZone")
+    }
+    if name == "has_buy_zone" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_bMapHasBuyZone")
+    }
+    if name == "is_matchmaking" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_bIsQueuedMatchmaking")
+    }
+    if name == "match_making_mode" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_nQueuedMatchmakingMode")
+    }
+    if name == "is_valve_dedicated_server" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_bIsValveDS")
+    }
+    if name == "gungame_prog_weap_ct" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_iNumGunGameProgressiveWeaponsCT")
+    }
+    if name == "gungame_prog_weap_t" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_iNumGunGameProgressiveWeaponsT")
+    }
+    if name == "spectator_slot_count" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_iSpectatorSlotCount")
+    }
+    if name == "is_match_started" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_bHasMatchStarted")
+    }
+    if name == "n_best_of_maps" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_numBestOfMaps")
+    }
+    if name == "is_bomb_dropped" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_bBombDropped")
+    }
+    if name == "is_bomb_planted" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_bBombPlanted")
+    }
+    if name == "c4_blow" {
+        return .Some("m_flC4Blow")
+    }
+    if name == "round_win_status" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_iRoundWinStatus")
+    }
+    if name == "round_win_reason" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_eRoundWinReason")
+    }
+    if name == "round_start_count" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_nRoundStartCount")
+    }
+    if name == "round_end_count" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_nRoundEndCount")
+    }
+    if name == "match_end_count" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_nMatchEndCount")
+    }
+    if name == "terrorist_cant_buy" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_bTCantBuy")
+    }
+    if name == "ct_cant_buy" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_bCTCantBuy")
+    }
+    if name == "num_player_alive_ct" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_iMatchStats_PlayersAlive_CT")
+    }
+    if name == "num_player_alive_t" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_iMatchStats_PlayersAlive_T")
+    }
+    if name == "ct_losing_streak" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_iNumConsecutiveCTLoses")
+    }
+    if name == "t_losing_streak" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_iNumConsecutiveTerroristLoses")
+    }
+    if name == "survival_start_time" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_flSurvivalStartTime")
+    }
+    if name == "round_in_progress" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_bRoundInProgress")
+    }
+    if name == "i_bomb_site?" {
+        return .Some("CCSGameRulesProxy.CCSGameRules.m_iBombSite")
+    }
+    if name == "is_auto_muted" {
+        return .Some("CCSPlayerController.m_bHasCommunicationAbuseMute")
+    }
+    if name == "crosshair_code" {
+        return .Some("CCSPlayerController.m_szCrosshairCodes")
+    }
+    if name == "pending_team_num" {
+        return .Some("CCSPlayerController.m_iPendingTeamNum")
+    }
+    if name == "player_color" {
+        return .Some("CCSPlayerController.m_iCompTeammateColor")
+    }
+    if name == "ever_played_on_team" {
+        return .Some("CCSPlayerController.m_bEverPlayedOnTeam")
+    }
+    if name == "clan_name" {
+        return .Some("CCSPlayerController.m_szClan")
+    }
+    if name == "is_coach_team" {
+        return .Some("CCSPlayerController.m_iCoachingTeam")
+    }
+    if name == "comp_wins" {
+        return .Some("CCSPlayerController.m_iCompetitiveWins")
+    }
+    if name == "comp_rank_type" {
+        return .Some("CCSPlayerController.m_iCompetitiveRankType")
+    }
+    if name == "is_controlling_bot" {
+        return .Some("CCSPlayerController.m_bControllingBot")
+    }
+    if name == "has_controlled_bot_this_round" {
+        return .Some("CCSPlayerController.m_bHasControlledBotThisRound")
+    }
+    if name == "can_control_bot" {
+        return .Some("CCSPlayerController.m_bCanControlObservedBot")
+    }
+    if name == "user_id" {
+        return .Some("user_id")
+    }
+    if name == "armor" {
+        return .Some("CCSPlayerController.m_iPawnArmor")
+    }
+    if name == "has_defuser" {
+        return .Some("CCSPlayerPawn.CCSPlayer_ItemServices.m_bHasDefuser")
+    }
+    if name == "has_helmet" {
+        return .Some("CCSPlayerPawn.CCSPlayer_ItemServices.m_bHasHelmet")
+    }
+    if name == "spawn_time" {
+        return .Some("CCSPlayerController.m_iPawnLifetimeStart")
+    }
+    if name == "death_time" {
+        return .Some("CCSPlayerController.m_iPawnLifetimeEnd")
+    }
+    if name == "score" {
+        return .Some("CCSPlayerController.m_iScore")
+    }
+    if name == "is_connected" {
+        return .Some("CCSPlayerController.m_iConnected")
+    }
+    if name == "player_name" {
+        return .Some("CCSPlayerController.m_iszPlayerName")
+    }
+    if name == "player_steamid" {
+        return .Some("CCSPlayerController.m_steamID")
+    }
+    if name == "fov" {
+        return .Some("CCSPlayerController.m_iDesiredFOV")
+    }
+    if name == "viewmodel_fov" {
+        return .Some("CCSPlayerPawn.m_flViewmodelFOV")
+    }
+    if name == "viewmodel_offset_x" {
+        return .Some("CCSPlayerPawn.m_flViewmodelOffsetX")
+    }
+    if name == "viewmodel_offset_y" {
+        return .Some("CCSPlayerPawn.m_flViewmodelOffsetY")
+    }
+    if name == "viewmodel_offset_z" {
+        return .Some("CCSPlayerPawn.m_flViewmodelOffsetZ")
+    }
+    if name == "viewmodel_left_handed" {
+        return .Some("CCSPlayerPawn.m_bLeftHanded")
+    }
+    if name == "balance" {
+        return .Some("CCSPlayerController.CCSPlayerController_InGameMoneyServices.m_iAccount")
+    }
+    if name == "start_balance" {
+        return .Some("CCSPlayerController.CCSPlayerController_InGameMoneyServices.m_iStartAccount")
+    }
+    if name == "total_cash_spent" {
+        return .Some("CCSPlayerController.CCSPlayerController_InGameMoneyServices.m_iTotalCashSpent")
+    }
+    if name == "cash_spent_this_round" {
+        return .Some("CCSPlayerController.CCSPlayerController_InGameMoneyServices.m_iCashSpentThisRound")
+    }
+    if name == "music_kit_id" {
+        return .Some("CCSPlayerController.CCSPlayerController_InventoryServices.m_unMusicID")
+    }
+    if name == "leader_honors" {
+        return .Some("CCSPlayerController.CCSPlayerController_InventoryServices.m_nPersonaDataPublicCommendsLeader")
+    }
+    if name == "teacher_honors" {
+        return .Some("CCSPlayerController.CCSPlayerController_InventoryServices.m_nPersonaDataPublicCommendsTeacher")
+    }
+    if name == "friendly_honors" {
+        return .Some("CCSPlayerController.CCSPlayerController_InventoryServices.m_nPersonaDataPublicCommendsFriendly")
+    }
+    if name == "kills_this_round" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iKills")
+    }
+    if name == "deaths_this_round" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iDeaths")
+    }
+    if name == "assists_this_round" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iAssists")
+    }
+    if name == "alive_time_this_round" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iLiveTime")
+    }
+    if name == "headshot_kills_this_round" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iHeadShotKills")
+    }
+    if name == "damage_this_round" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iDamage")
+    }
+    if name == "objective_this_round" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iObjective")
+    }
+    if name == "utility_damage_this_round" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iUtilityDamage")
+    }
+    if name == "enemies_flashed_this_round" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iEnemiesFlashed")
+    }
+    if name == "equipment_value_this_round" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iEquipmentValue")
+    }
+    if name == "money_saved_this_round" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iMoneySaved")
+    }
+    if name == "kill_reward_this_round" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iKillReward")
+    }
+    if name == "cash_earned_this_round" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iCashEarned")
+    }
+    if name == "kills_total" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iKills")
+    }
+    if name == "deaths_total" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iDeaths")
+    }
+    if name == "assists_total" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iAssists")
+    }
+    if name == "alive_time_total" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iLiveTime")
+    }
+    if name == "headshot_kills_total" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iHeadShotKills")
+    }
+    if name == "ace_rounds_total" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iEnemy5Ks")
+    }
+    if name == "4k_rounds_total" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iEnemy4Ks")
+    }
+    if name == "3k_rounds_total" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iEnemy3Ks")
+    }
+    if name == "damage_total" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iDamage")
+    }
+    if name == "objective_total" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iObjective")
+    }
+    if name == "utility_damage_total" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iUtilityDamage")
+    }
+    if name == "enemies_flashed_total" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iEnemiesFlashed")
+    }
+    if name == "equipment_value_total" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iEquipmentValue")
+    }
+    if name == "money_saved_total" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iMoneySaved")
+    }
+    if name == "kill_reward_total" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iKillReward")
+    }
+    if name == "cash_earned_total" {
+        return .Some("CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iCashEarned")
+    }
+    if name == "ping" {
+        return .Some("CCSPlayerController.m_iPing")
+    }
+    if name == "move_collide" {
+        return .Some("CCSPlayerPawn.m_MoveCollide")
+    }
+    if name == "move_type" {
+        return .Some("CCSPlayerPawn.m_MoveType")
+    }
+    if name == "team_num" {
+        return .Some("CCSPlayerPawn.m_iTeamNum")
+    }
+    if name == "active_weapon" {
+        return .Some("CCSPlayerPawn.CCSPlayer_WeaponServices.m_hActiveWeapon")
+    }
+    if name == "looking_at_weapon" {
+        return .Some("CCSPlayerPawn.CCSPlayer_WeaponServices.m_bIsLookingAtWeapon")
+    }
+    if name == "holding_look_at_weapon" {
+        return .Some("CCSPlayerPawn.CCSPlayer_WeaponServices.m_bIsHoldingLookAtWeapon")
+    }
+    if name == "next_attack_time" {
+        return .Some("CCSPlayerPawn.CCSPlayer_WeaponServices.m_flNextAttack")
+    }
+    if name == "duck_time_ms" {
+        return .Some("CCSPlayerPawn.CCSPlayer_MovementServices.m_nDuckTimeMsecs")
+    }
+    if name == "max_speed" {
+        return .Some("CCSPlayerPawn.CCSPlayer_MovementServices.m_flMaxspeed")
+    }
+    if name == "max_fall_velo" {
+        return .Some("CCSPlayerPawn.CCSPlayer_MovementServices.m_flMaxFallVelocity")
+    }
+    if name == "duck_amount" {
+        return .Some("CCSPlayerPawn.CCSPlayer_MovementServices.m_flDuckAmount")
+    }
+    if name == "duck_speed" {
+        return .Some("CCSPlayerPawn.CCSPlayer_MovementServices.m_flDuckSpeed")
+    }
+    if name == "duck_override" {
+        return .Some("CCSPlayerPawn.CCSPlayer_MovementServices.m_bDuckOverride")
+    }
+    if name == "duck_overrdie" {
+        return .Some("CCSPlayerPawn.CCSPlayer_MovementServices.m_bDuckOverride")
+    }
+    if name == "old_jump_pressed" {
+        return .Some("CCSPlayerPawn.CCSPlayer_MovementServices.m_bOldJumpPressed")
+    }
+    if name == "jump_until" {
+        return .Some("CCSPlayerPawn.CCSPlayer_MovementServices.m_flJumpUntil")
+    }
+    if name == "jump_velo" {
+        return .Some("CCSPlayerPawn.CCSPlayer_MovementServices.m_flJumpVel")
+    }
+    if name == "fall_velo" {
+        return .Some("CCSPlayerPawn.CCSPlayer_MovementServices.m_flFallVelocity")
+    }
+    if name == "in_crouch" {
+        return .Some("CCSPlayerPawn.CCSPlayer_MovementServices.m_bInCrouch")
+    }
+    if name == "crouch_state" {
+        return .Some("CCSPlayerPawn.CCSPlayer_MovementServices.m_nCrouchState")
+    }
+    if name == "ducked" {
+        return .Some("CCSPlayerPawn.CCSPlayer_MovementServices.m_bDucked")
+    }
+    if name == "ducking" {
+        return .Some("CCSPlayerPawn.CCSPlayer_MovementServices.m_bDucking")
+    }
+    if name == "in_duck_jump" {
+        return .Some("CCSPlayerPawn.CCSPlayer_MovementServices.m_bInDuckJump")
+    }
+    if name == "allow_auto_movement" {
+        return .Some("CCSPlayerPawn.CCSPlayer_MovementServices.m_bAllowAutoMovement")
+    }
+    if name == "jump_time_ms" {
+        return .Some("CCSPlayerPawn.CCSPlayer_MovementServices.m_nJumpTimeMsecs")
+    }
+    if name == "last_duck_time" {
+        return .Some("CCSPlayerPawn.CCSPlayer_MovementServices.m_flLastDuckTime")
+    }
+    if name == "is_rescuing" {
+        return .Some("CCSPlayerPawn.CCSPlayer_ActionTrackingServices.m_bIsRescuing")
+    }
+    if name == "weapon_purchases_this_match" {
+        return .Some("CCSPlayerPawn.CCSPlayer_ActionTrackingServices.m_iWeaponPurchasesThisMatch")
+    }
+    if name == "weapon_purchases_this_round" {
+        return .Some("CCSPlayerPawn.CCSPlayer_ActionTrackingServices.m_iWeaponPurchasesThisRound")
+    }
+    if name == "spotted" {
+        return .Some("CCSPlayerPawn.m_bSpotted")
+    }
+    if name == "approximate_spotted_by" {
+        return .Some("CCSPlayerPawn.m_bSpottedByMask")
+    }
+    if name == "time_last_injury" {
+        return .Some("CCSPlayerPawn.m_flTimeOfLastInjury")
+    }
+    if name == "direction_last_injury" {
+        return .Some("CCSPlayerPawn.m_nRelativeDirectionOfLastInjury")
+    }
+    if name == "player_state" {
+        return .Some("CCSPlayerPawn.m_iPlayerState")
+    }
+    if name == "passive_items" {
+        return .Some("CCSPlayerPawn.m_passiveItems")
+    }
+    if name == "is_scoped" {
+        return .Some("CCSPlayerPawn.m_bIsScoped")
+    }
+    if name == "is_walking" {
+        return .Some("CCSPlayerPawn.m_bIsWalking")
+    }
+    if name == "resume_zoom" {
+        return .Some("CCSPlayerPawn.m_bResumeZoom")
+    }
+    if name == "is_defusing" {
+        return .Some("CCSPlayerPawn.m_bIsDefusing")
+    }
+    if name == "is_grabbing_hostage" {
+        return .Some("CCSPlayerPawn.m_bIsGrabbingHostage")
+    }
+    if name == "blocking_use_in_progess" {
+        return .Some("CCSPlayerPawn.m_iBlockingUseActionInProgress")
+    }
+    if name == "molotov_damage_time" {
+        return .Some("CCSPlayerPawn.m_fMolotovDamageTime")
+    }
+    if name == "moved_since_spawn" {
+        return .Some("CCSPlayerPawn.m_bHasMovedSinceSpawn")
+    }
+    if name == "in_bomb_zone" {
+        return .Some("CCSPlayerPawn.m_bInBombZone")
+    }
+    if name == "in_buy_zone" {
+        return .Some("CCSPlayerPawn.m_bInBuyZone")
+    }
+    if name == "in_no_defuse_area" {
+        return .Some("CCSPlayerPawn.m_bInNoDefuseArea")
+    }
+    if name == "killed_by_taser" {
+        return .Some("CCSPlayerPawn.m_bKilledByTaser")
+    }
+    if name == "move_state" {
+        return .Some("CCSPlayerPawn.m_iMoveState")
+    }
+    if name == "which_bomb_zone" {
+        return .Some("CCSPlayerPawn.m_nWhichBombZone")
+    }
+    if name == "in_hostage_rescue_zone" {
+        return .Some("CCSPlayerPawn.m_bInHostageRescueZone")
+    }
+    if name == "stamina" {
+        return .Some("stamina")
+    }
+    if name == "direction" {
+        return .Some("CCSPlayerPawn.m_iDirection")
+    }
+    if name == "shots_fired" {
+        return .Some("CCSPlayerPawn.m_iShotsFired")
+    }
+    if name == "armor_value" {
+        return .Some("CCSPlayerPawn.m_ArmorValue")
+    }
+    if name == "velo_modifier" {
+        return .Some("CCSPlayerPawn.m_flVelocityModifier")
+    }
+    if name == "ground_accel_linear_frac_last_time" {
+        return .Some("CCSPlayerPawn.m_flGroundAccelLinearFracLastTime")
+    }
+    if name == "flash_duration" {
+        return .Some("CCSPlayerPawn.m_flFlashDuration")
+    }
+    if name == "flash_max_alpha" {
+        return .Some("CCSPlayerPawn.m_flFlashMaxAlpha")
+    }
+    if name == "wait_for_no_attack" {
+        return .Some("CCSPlayerPawn.m_bWaitForNoAttack")
+    }
+    if name == "last_place_name" {
+        return .Some("CCSPlayerPawn.m_szLastPlaceName")
+    }
+    if name == "is_strafing" {
+        return .Some("CCSPlayerPawn.m_bStrafing")
+    }
+    if name == "round_start_equip_value" {
+        return .Some("CCSPlayerPawn.m_unRoundStartEquipmentValue")
+    }
+    if name == "current_equip_value" {
+        return .Some("CCSPlayerPawn.m_unCurrentEquipmentValue")
+    }
+    if name == "time" {
+        return .Some("CCSPlayerPawn.m_flSimulationTime")
+    }
+    if name == "health" {
+        return .Some("CCSPlayerPawn.m_iHealth")
+    }
+    if name == "life_state" {
+        return .Some("CCSPlayerPawn.m_lifeState")
+    }
+    if name == "weapon_paint_seed" {
+        return .Some("weapon_paint_seed")
+    }
+    if name == "weapon_float" {
+        return .Some("weapon_float")
+    }
+    if name == "weapon_stickers" {
+        return .Some("weapon_stickers")
+    }
+    if name == "X" {
+        return .Some("X")
+    }
+    if name == "Y" {
+        return .Some("Y")
+    }
+    if name == "Z" {
+        return .Some("Z")
+    }
+    if name == "velocity" {
+        return .Some("velocity")
+    }
+    if name == "velocity_X" {
+        return .Some("velocity_X")
+    }
+    if name == "velocity_Y" {
+        return .Some("velocity_Y")
+    }
+    if name == "velocity_Z" {
+        return .Some("velocity_Z")
+    }
+    if name == "active_weapon_name" {
+        return .Some("weapon_name")
+    }
+    if name == "active_weapon_ammo" {
+        return .Some("m_iClip1")
+    }
+    if name == "total_ammo_left" {
+        return .Some("m_pReserveAmmo")
+    }
+    if name == "item_def_idx" {
+        return .Some("m_iItemDefinitionIndex")
+    }
+    if name == "weapon_quality" {
+        return .Some("m_iEntityQuality")
+    }
+    if name == "entity_lvl" {
+        return .Some("m_iEntityLevel")
+    }
+    if name == "item_id_high" {
+        return .Some("m_iItemIDHigh")
+    }
+    if name == "item_id_low" {
+        return .Some("m_iItemIDLow")
+    }
+    if name == "item_account_id" {
+        return .Some("m_iAccountID")
+    }
+    if name == "inventory_position" {
+        return .Some("m_iInventoryPosition")
+    }
+    if name == "is_initialized" {
+        return .Some("m_bInitialized")
+    }
+    if name == "econ_item_attribute_def_idx" {
+        return .Some("CEconItemAttribute.m_iAttributeDefinitionIndex")
+    }
+    if name == "econ_raw_val_32" {
+        return .Some("CEconItemAttribute.m_iRawValue32")
+    }
+    if name == "initial_value" {
+        return .Some("CEconItemAttribute.m_flInitialValue")
+    }
+    if name == "refundable_currency" {
+        return .Some("CEconItemAttribute.m_nRefundableCurrency")
+    }
+    if name == "set_bonus" {
+        return .Some("CEconItemAttribute.m_bSetBonus")
+    }
+    if name == "custom_name" {
+        return .Some("m_szCustomName")
+    }
+    if name == "orig_owner_xuid_low" {
+        return .Some("m_OriginalOwnerXuidLow")
+    }
+    if name == "orig_owner_xuid_high" {
+        return .Some("m_OriginalOwnerXuidHigh")
+    }
+    if name == "fall_back_paint_kit" {
+        return .Some("m_nFallbackPaintKit")
+    }
+    if name == "fall_back_seed" {
+        return .Some("m_nFallbackSeed")
+    }
+    if name == "fall_back_wear" {
+        return .Some("m_flFallbackWear")
+    }
+    if name == "fall_back_stat_track" {
+        return .Some("m_nFallbackStatTrak")
+    }
+    if name == "m_iState" {
+        return .Some("m_iState")
+    }
+    if name == "fire_seq_start_time" {
+        return .Some("m_flFireSequenceStartTime")
+    }
+    if name == "fire_seq_start_time_change" {
+        return .Some("m_nFireSequenceStartTimeChange")
+    }
+    if name == "is_player_fire_event_primary" {
+        return .Some("m_bPlayerFireEventIsPrimary")
+    }
+    if name == "weapon_mode" {
+        return .Some("m_weaponMode")
+    }
+    if name == "accuracy_penalty" {
+        return .Some("m_fAccuracyPenalty")
+    }
+    if name == "i_recoil_idx" {
+        return .Some("m_iRecoilIndex")
+    }
+    if name == "fl_recoil_idx" {
+        return .Some("m_flRecoilIndex")
+    }
+    if name == "is_burst_mode" {
+        return .Some("m_bBurstMode")
+    }
+    if name == "post_pone_fire_ready_time" {
+        return .Some("m_flPostponeFireReadyTime")
+    }
+    if name == "is_in_reload" {
+        return .Some("m_bInReload")
+    }
+    if name == "reload_visually_complete" {
+        return .Some("m_bReloadVisuallyComplete")
+    }
+    if name == "dropped_at_time" {
+        return .Some("m_flDroppedAtTime")
+    }
+    if name == "is_hauled_back" {
+        return .Some("m_bIsHauledBack")
+    }
+    if name == "is_silencer_on" {
+        return .Some("m_bSilencerOn")
+    }
+    if name == "time_silencer_switch_complete" {
+        return .Some("m_flTimeSilencerSwitchComplete")
+    }
+    if name == "orig_team_number" {
+        return .Some("m_iOriginalTeamNumber")
+    }
+    if name == "prev_owner" {
+        return .Some("m_hPrevOwner")
+    }
+    if name == "last_shot_time" {
+        return .Some("m_fLastShotTime")
+    }
+    if name == "iron_sight_mode" {
+        return .Some("m_iIronSightMode")
+    }
+    if name == "num_empty_attacks" {
+        return .Some("m_iNumEmptyAttacks")
+    }
+    if name == "zoom_lvl" {
+        return .Some("m_zoomLevel")
+    }
+    if name == "burst_shots_remaining" {
+        return .Some("m_iBurstShotsRemaining")
+    }
+    if name == "needs_bolt_action" {
+        return .Some("m_bNeedsBoltAction")
+    }
+    if name == "next_primary_attack_tick" {
+        return .Some("m_nNextPrimaryAttackTick")
+    }
+    if name == "next_primary_attack_tick_ratio" {
+        return .Some("m_flNextPrimaryAttackTickRatio")
+    }
+    if name == "next_secondary_attack_tick" {
+        return .Some("m_nNextSecondaryAttackTick")
+    }
+    if name == "next_secondary_attack_tick_ratio" {
+        return .Some("m_flNextSecondaryAttackTickRatio")
+    }
+    if name == "is_airborne" {
+        return .Some("is_airborne")
+    }
+    .None
+}
+
+pub fn custom_player_prop_names() -> Vec<str> {
+    let out: Vec<str> = []
+    out.push("X")
+    out.push("inventory_as_bitmask")
+    out.push("stamina")
+    out.push("pitch")
+    out.push("usercmd_mouse_dy")
+    out.push("usercmd_buttons_released")
+    out.push("weapon_skin_id")
+    out.push("weapon_stickers")
+    out.push("usercmd_weapon_select")
+    out.push("usercmd_mouse_dx")
+    out.push("inventory")
+    out.push("is_alive")
+    out.push("weapon_name")
+    out.push("velocity_Z")
+    out.push("weapon_paint_seed")
+    out.push("weapon_skin")
+    out.push("entity_id")
+    out.push("usercmd_subtick_moves")
+    out.push("user_id")
+    out.push("usercmd_consumed_server_angle_changes")
+    out.push("usercmd_buttonstate_1")
+    out.push("usercmd_buttons_held")
+    out.push("velocity_X")
+    out.push("usercmd_left_move")
+    out.push("usercmd_input_history")
+    out.push("usercmd_buttons_pressed")
+    out.push("is_airborne")
+    out.push("weapon_float")
+    out.push("active_weapon_original_owner")
+    out.push("usercmd_impulse")
+    out.push("usercmd_left_hand_desired")
+    out.push("usercmd_buttonstate_2")
+    out.push("velocity")
+    out.push("Y")
+    out.push("usercmd_viewangle_y")
+    out.push("usercmd_viewangle_x")
+    out.push("inventory_as_ids")
+    out.push("glove_skin")
+    out.push("Z")
+    out.push("yaw")
+    out.push("usercmd_buttonstate_3")
+    out.push("usercmd_viewangle_z")
+    out.push("velocity_Y")
+    out.push("agent_skin")
+    out.push("usercmd_forward_move")
+    out
+}
+
+pub fn custom_player_prop_id(name: str) -> Option<u32> {
+    if name == "entity_id" {
+        return .Some(100000003u32)
+    }
+    if name == "user_id" {
+        return .Some(100000008u32)
+    }
+    if name == "X" {
+        return .Some(100000016u32)
+    }
+    if name == "Y" {
+        return .Some(100000017u32)
+    }
+    if name == "Z" {
+        return .Some(100000018u32)
+    }
+    if name == "velocity_X" {
+        return .Some(100000004u32)
+    }
+    if name == "velocity_Y" {
+        return .Some(100000005u32)
+    }
+    if name == "velocity_Z" {
+        return .Some(100000006u32)
+    }
+    if name == "velocity" {
+        return .Some(100000007u32)
+    }
+    if name == "pitch" {
+        return .Some(100000012u32)
+    }
+    if name == "yaw" {
+        return .Some(100000111u32)
+    }
+    if name == "is_alive" {
+        return .Some(100000001u32)
+    }
+    if name == "is_airborne" {
+        return .Some(100100021u32)
+    }
+    if name == "stamina" {
+        return .Some(100100028u32)
+    }
+    if name == "agent_skin" {
+        return .Some(100000009u32)
+    }
+    if name == "inventory" {
+        return .Some(100000000u32)
+    }
+    if name == "inventory_as_ids" {
+        return .Some(100100020u32)
+    }
+    if name == "inventory_as_bitmask" {
+        return .Some(100100026u32)
+    }
+    if name == "active_weapon_original_owner" {
+        return .Some(6942000u32)
+    }
+    if name == "weapon_name" {
+        return .Some(100000010u32)
+    }
+    if name == "weapon_skin" {
+        return .Some(420420420u32)
+    }
+    if name == "weapon_skin_id" {
+        return .Some(10000000u32)
+    }
+    if name == "weapon_paint_seed" {
+        return .Some(10000001u32)
+    }
+    if name == "weapon_float" {
+        return .Some(10000002u32)
+    }
+    if name == "weapon_stickers" {
+        return .Some(100000019u32)
+    }
+    if name == "glove_skin" {
+        return .Some(20000003u32)
+    }
+    if name == "usercmd_viewangle_x" {
+        return .Some(100000022u32)
+    }
+    if name == "usercmd_viewangle_y" {
+        return .Some(100000023u32)
+    }
+    if name == "usercmd_viewangle_z" {
+        return .Some(100000024u32)
+    }
+    if name == "usercmd_buttonstate_1" {
+        return .Some(100000029u32)
+    }
+    if name == "usercmd_buttonstate_2" {
+        return .Some(100000030u32)
+    }
+    if name == "usercmd_buttonstate_3" {
+        return .Some(100000031u32)
+    }
+    if name == "usercmd_buttons_held" {
+        return .Some(100000043u32)
+    }
+    if name == "usercmd_buttons_pressed" {
+        return .Some(100000044u32)
+    }
+    if name == "usercmd_buttons_released" {
+        return .Some(100000045u32)
+    }
+    if name == "usercmd_consumed_server_angle_changes" {
+        return .Some(100000032u32)
+    }
+    if name == "usercmd_forward_move" {
+        return .Some(100000025u32)
+    }
+    if name == "usercmd_left_move" {
+        return .Some(100000033u32)
+    }
+    if name == "usercmd_impulse" {
+        return .Some(100000026u32)
+    }
+    if name == "usercmd_mouse_dx" {
+        return .Some(100000027u32)
+    }
+    if name == "usercmd_mouse_dy" {
+        return .Some(100000028u32)
+    }
+    if name == "usercmd_left_hand_desired" {
+        return .Some(100000039u32)
+    }
+    if name == "usercmd_weapon_select" {
+        return .Some(100000034u32)
+    }
+    if name == "usercmd_input_history" {
+        return .Some(100001000u32)
+    }
+    if name == "usercmd_subtick_moves" {
+        return .Some(100001001u32)
+    }
+    .None
+}
+
+pub fn button_names() -> Vec<str> {
+    let out: Vec<str> = []
+    out.push("RIGHTCLICK")
+    out.push("RELOAD")
+    out.push("FORWARD")
+    out.push("SCOREBOARD")
+    out.push("RIGHT")
+    out.push("BACK")
+    out.push("WALK")
+    out.push("INSPECT")
+    out.push("DUCK")
+    out.push("USE")
+    out.push("ZOOM")
+    out.push("JUMP")
+    out.push("FIRE")
+    out.push("LEFT")
+    out
+}
+
+pub fn type_hm_lookup(name: str) -> Option<PropType> {
+    if name == "FORWARD" {
+        return .Some(PropType.Button)
+    }
+    if name == "LEFT" {
+        return .Some(PropType.Button)
+    }
+    if name == "RIGHT" {
+        return .Some(PropType.Button)
+    }
+    if name == "BACK" {
+        return .Some(PropType.Button)
+    }
+    if name == "JUMP" {
+        return .Some(PropType.Button)
+    }
+    if name == "DUCK" {
+        return .Some(PropType.Button)
+    }
+    if name == "FIRE" {
+        return .Some(PropType.Button)
+    }
+    if name == "RIGHTCLICK" {
+        return .Some(PropType.Button)
+    }
+    if name == "RELOAD" {
+        return .Some(PropType.Button)
+    }
+    if name == "INSPECT" {
+        return .Some(PropType.Button)
+    }
+    if name == "USE" {
+        return .Some(PropType.Button)
+    }
+    if name == "ZOOM" {
+        return .Some(PropType.Button)
+    }
+    if name == "SCOREBOARD" {
+        return .Some(PropType.Button)
+    }
+    if name == "WALK" {
+        return .Some(PropType.Button)
+    }
+    if name == "usercmd_viewangle_x" {
+        return .Some(PropType.Player)
+    }
+    if name == "usercmd_viewangle_y" {
+        return .Some(PropType.Player)
+    }
+    if name == "usercmd_viewangle_z" {
+        return .Some(PropType.Player)
+    }
+    if name == "usercmd_forward_move" {
+        return .Some(PropType.Player)
+    }
+    if name == "usercmd_left_move" {
+        return .Some(PropType.Player)
+    }
+    if name == "usercmd_impulse" {
+        return .Some(PropType.Player)
+    }
+    if name == "usercmd_mouse_dx" {
+        return .Some(PropType.Player)
+    }
+    if name == "usercmd_mouse_dy" {
+        return .Some(PropType.Player)
+    }
+    if name == "usercmd_buttonstate_1" {
+        return .Some(PropType.Player)
+    }
+    if name == "usercmd_buttonstate_2" {
+        return .Some(PropType.Player)
+    }
+    if name == "usercmd_buttonstate_3" {
+        return .Some(PropType.Player)
+    }
+    if name == "usercmd_buttons_held" {
+        return .Some(PropType.Player)
+    }
+    if name == "usercmd_buttons_pressed" {
+        return .Some(PropType.Player)
+    }
+    if name == "usercmd_buttons_released" {
+        return .Some(PropType.Player)
+    }
+    if name == "usercmd_weapon_select" {
+        return .Some(PropType.Player)
+    }
+    if name == "usercmd_left_hand_desired" {
+        return .Some(PropType.Player)
+    }
+    if name == "usercmd_consumed_server_angle_changes" {
+        return .Some(PropType.Player)
+    }
+    if name == "usercmd_input_history" {
+        return .Some(PropType.Custom)
+    }
+    if name == "usercmd_subtick_moves" {
+        return .Some(PropType.Custom)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_nButtonDownMaskPrev" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSTeam.m_iTeamNum" {
+        return .Some(PropType.Team)
+    }
+    if name == "CCSTeam.m_aPlayers" {
+        return .Some(PropType.Team)
+    }
+    if name == "CCSTeam.m_aPawns" {
+        return .Some(PropType.Team)
+    }
+    if name == "CCSTeam.m_iScore" {
+        return .Some(PropType.Team)
+    }
+    if name == "CCSTeam.m_szTeamname" {
+        return .Some(PropType.Team)
+    }
+    if name == "CCSTeam.m_bSurrendered" {
+        return .Some(PropType.Team)
+    }
+    if name == "CCSTeam.m_szTeamMatchStat" {
+        return .Some(PropType.Team)
+    }
+    if name == "CCSTeam.m_numMapVictories" {
+        return .Some(PropType.Team)
+    }
+    if name == "CCSTeam.m_scoreFirstHalf" {
+        return .Some(PropType.Team)
+    }
+    if name == "CCSTeam.m_scoreSecondHalf" {
+        return .Some(PropType.Team)
+    }
+    if name == "CCSTeam.m_scoreOvertime" {
+        return .Some(PropType.Team)
+    }
+    if name == "CCSTeam.m_szClanTeamname" {
+        return .Some(PropType.Team)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bFreezePeriod" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bWarmupPeriod" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_fWarmupPeriodEnd" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_fWarmupPeriodStart" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bTerroristTimeOutActive" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bCTTimeOutActive" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_flTerroristTimeOutRemaining" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_flCTTimeOutRemaining" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_nTerroristTimeOuts" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_nCTTimeOuts" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bTechnicalTimeOut" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bMatchWaitingForResume" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_iRoundTime" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_fMatchStartTime" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_fRoundStartTime" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_nRoundStartCount" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_nRoundEndCount" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_flRestartRoundTime" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bGameRestart" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_flGameStartTime" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_timeUntilNextPhaseStarts" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_gamePhase" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_totalRoundsPlayed" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_nRoundsPlayedThisPhase" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_nOvertimePlaying" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_iHostagesRemaining" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bAnyHostageReached" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bMapHasBombTarget" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bMapHasRescueZone" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bMapHasBuyZone" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bIsQueuedMatchmaking" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_nQueuedMatchmakingMode" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bIsValveDS" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bLogoMap" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bPlayAllStepSoundsOnServer" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_iNumGunGameProgressiveWeaponsCT" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_iNumGunGameProgressiveWeaponsT" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_iSpectatorSlotCount" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_GGProgressiveWeaponOrderCT" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_GGProgressiveWeaponOrderT" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_GGProgressiveWeaponKillUpgradeOrderCT" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_GGProgressiveWeaponKillUpgradeOrderT" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_MatchDevice" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bHasMatchStarted" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_flDMBonusStartTime" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_flDMBonusTimeLength" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_unDMBonusWeaponLoadoutSlot" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bDMBonusActive" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_nNextMapInMapgroup" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_szTournamentEventName" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_szTournamentEventStage" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_szMatchStatTxt" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_szTournamentPredictionsTxt" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_nTournamentPredictionsPct" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_flCMMItemDropRevealStartTime" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_flCMMItemDropRevealEndTime" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bIsDroppingItems" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bIsQuestEligible" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_nGuardianModeWaveNumber" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_nGuardianModeSpecialKillsRemaining" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_nGuardianModeSpecialWeaponNeeded" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_numGlobalGiftsGiven" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_numGlobalGifters" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_numGlobalGiftsPeriodSeconds" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_arrFeaturedGiftersAccounts" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_arrFeaturedGiftersGifts" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_arrProhibitedItemIndices" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_arrTournamentActiveCasterAccounts" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_numBestOfMaps" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_nHalloweenMaskListSeed" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bBombDropped" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bBombPlanted" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_iRoundWinStatus" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_eRoundWinReason" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bTCantBuy" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bCTCantBuy" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_flGuardianBuyUntilTime" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_iMatchStats_RoundResults" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_iMatchStats_PlayersAlive_CT" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_iMatchStats_PlayersAlive_T" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_TeamRespawnWaveTimes" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_flNextRespawnWave" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_nServerQuestID" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_nEndMatchMapGroupVoteTypes" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_nEndMatchMapGroupVoteOptions" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_nEndMatchMapVoteWinner" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_iNumConsecutiveCTLoses" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_iNumConsecutiveTerroristLoses" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_vecPlayAreaMins" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_vecPlayAreaMaxs" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_iPlayerSpawnHexIndices" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_SpawnTileState" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_flSpawnSelectionTimeStartCurrentStage" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_flSpawnSelectionTimeEndCurrentStage" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_flSpawnSelectionTimeEndLastStage" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_spawnStage" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_flTabletHexOriginX" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_flTabletHexOriginY" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_flTabletHexSize" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_roundData_playerXuids" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_roundData_playerPositions" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_roundData_playerTeams" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_SurvivalGameRuleDecisionTypes" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_SurvivalGameRuleDecisionValues" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_flSurvivalStartTime" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_nMatchSeed" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bBlockersPresent" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bRoundInProgress" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_iFirstSecondHalfRound" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_iBombSite" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_nMatchEndCount" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSGameRulesProxy.CCSGameRules.m_bTeamIntroPeriod" {
+        return .Some(PropType.Rules)
+    }
+    if name == "CCSPlayerController.m_iMVPs" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iCompetitiveRankingPredicted_Win" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iCompetitiveRankingPredicted_Loss" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iCompetitiveRankingPredicted_Tie" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_bHasCommunicationAbuseMute" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_szCrosshairCodes" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iPendingTeamNum" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_flForceTeamTime" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iCompTeammateColor" {
+        return .Some(PropType.Custom)
+    }
+    if name == "CCSPlayerController.m_bEverPlayedOnTeam" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_szClan" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iCoachingTeam" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_nPlayerDominated" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_nPlayerDominatingMe" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iCompetitiveRanking" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iCompetitiveWins" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iCompetitiveRankType" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_nEndMatchNextMapVote" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_unActiveQuestId" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_nQuestProgressReason" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_unPlayerTvControlFlags" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_nDisconnectionTick" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_bControllingBot" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_bHasControlledBotThisRound" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_bCanControlObservedBot" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_hPlayerPawn" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_hObserverPawn" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iPawnHealth" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iPawnArmor" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_bPawnHasDefuser" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_bPawnHasHelmet" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iPawnLifetimeStart" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iPawnLifetimeEnd" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iPawnGunGameLevel" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iPawnBotDifficulty" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_hOriginalControllerOfCurrentPawn" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iScore" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_flSimulationTime" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_nTickBase" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_fFlags" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CEntityIdentity.m_nameStringableIndex" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_flCreateTime" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iTeamNum" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_bSimulatedEveryTick" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_hPawn" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iConnected" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iszPlayerName" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_steamID" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iDesiredFOV" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_unTotalRoundDamageDealt" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_bPawnIsAlive" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_nPawnCharacterDefIndex" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InGameMoneyServices.m_iAccount" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InGameMoneyServices.m_iStartAccount" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InGameMoneyServices.m_iTotalCashSpent" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InGameMoneyServices.m_iCashSpentThisRound" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InventoryServices.m_unMusicID" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InventoryServices.m_rank" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InventoryServices.m_nPersonaDataPublicLevel" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InventoryServices.m_nPersonaDataPublicCommendsLeader" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InventoryServices.m_nPersonaDataPublicCommendsTeacher" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InventoryServices.m_nPersonaDataPublicCommendsFriendly" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InventoryServices.CEconItemView.m_iItemDefinitionIndex" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InventoryServices.CEconItemView.m_iEntityQuality" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InventoryServices.CEconItemView.m_iEntityLevel" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InventoryServices.CEconItemView.m_iItemIDHigh" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InventoryServices.CEconItemView.m_iItemIDLow" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InventoryServices.CEconItemView.m_iAccountID" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InventoryServices.CEconItemView.m_iInventoryPosition" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InventoryServices.CEconItemView.m_bInitialized" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InventoryServices.CEconItemView.CEconItemAttribute.m_iAttributeDefinitionIndex" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InventoryServices.CEconItemView.CEconItemAttribute.m_iRawValue32" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InventoryServices.CEconItemView.CEconItemAttribute.m_flInitialValue" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InventoryServices.CEconItemView.CEconItemAttribute.m_nRefundableCurrency" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InventoryServices.CEconItemView.CEconItemAttribute.m_bSetBonus" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_InventoryServices.CEconItemView.m_szCustomName" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iKills" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iDeaths" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iAssists" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iLiveTime" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iHeadShotKills" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iDamage" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iObjective" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iUtilityDamage" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iEnemiesFlashed" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iEquipmentValue" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iMoneySaved" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iKillReward" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.CSPerRoundStats_t.m_iCashEarned" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iKills" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iDeaths" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iAssists" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iLiveTime" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iHeadShotKills" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iEnemy5Ks" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iEnemy4Ks" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iEnemy3Ks" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iNumRoundKills" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iNumRoundKillsHeadshots" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iDamage" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iObjective" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iUtilityDamage" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iEnemiesFlashed" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iEquipmentValue" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iMoneySaved" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iKillReward" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iCashEarned" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_DamageServices.m_nSendUpdate" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_DamageServices.CDamageRecord.m_PlayerDamager" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_DamageServices.CDamageRecord.m_PlayerRecipient" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_DamageServices.CDamageRecord.m_hPlayerControllerDamager" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_DamageServices.CDamageRecord.m_hPlayerControllerRecipient" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_DamageServices.CDamageRecord.m_szPlayerDamagerName" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_DamageServices.CDamageRecord.m_szPlayerRecipientName" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_DamageServices.CDamageRecord.m_DamagerXuid" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_DamageServices.CDamageRecord.m_RecipientXuid" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_DamageServices.CDamageRecord.m_iDamage" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_DamageServices.CDamageRecord.m_iActualHealthRemoved" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_DamageServices.CDamageRecord.m_iNumHits" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_DamageServices.CDamageRecord.m_iLastBulletUpdate" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_DamageServices.CDamageRecord.m_bIsOtherEnemy" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.CCSPlayerController_DamageServices.CDamageRecord.m_killType" {
+        return .Some(PropType.Controller)
+    }
+    if name == "CCSPlayerController.m_iPing" {
+        return .Some(PropType.Controller)
+    }
+    if name == "entity_id" {
+        return .Some(PropType.Custom)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_ItemServices.m_bHasDefuser" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_ItemServices.m_bHasHelmet" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_MoveCollide" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_MoveType" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_iTeamNum" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_WeaponServices.m_hActiveWeapon" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_WeaponServices.m_iAmmo" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_WeaponServices.m_bIsLookingAtWeapon" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_WeaponServices.m_bIsHoldingLookAtWeapon" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_WeaponServices.m_flNextAttack" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_nDuckTimeMsecs" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_flMaxspeed" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_flMaxFallVelocity" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_flDuckAmount" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_flDuckSpeed" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_bDuckOverride" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_bOldJumpPressed" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_flJumpUntil" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_flJumpVel" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_flFallVelocity" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_bInCrouch" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_nCrouchState" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_bDucked" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_bDucking" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_bInDuckJump" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_bAllowAutoMovement" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_nJumpTimeMsecs" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_flLastDuckTime" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_ActionTrackingServices.m_bIsRescuing" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_ActionTrackingServices.m_iWeaponPurchasesThisMatch" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_ActionTrackingServices.m_iWeaponPurchasesThisRound" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_bSpotted" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_flTimeOfLastInjury" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_nRelativeDirectionOfLastInjury" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_iPlayerState" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_passiveItems" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_bIsScoped" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_bIsWalking" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_bResumeZoom" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_bIsDefusing" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_bIsGrabbingHostage" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_iBlockingUseActionInProgress" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_fMolotovDamageTime" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_bHasMovedSinceSpawn" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_bInBombZone" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_bInBuyZone" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_bInNoDefuseArea" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_bKilledByTaser" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_iMoveState" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_nWhichBombZone" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_bInHostageRescueZone" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_flStamina" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_iDirection" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_iShotsFired" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_ArmorValue" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_flVelocityModifier" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_flGroundAccelLinearFracLastTime" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_flFlashDuration" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_flFlashMaxAlpha" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_bWaitForNoAttack" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_szLastPlaceName" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_bStrafing" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_unRoundStartEquipmentValue" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_unCurrentEquipmentValue" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_flSimulationTime" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_iHealth" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_lifeState" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_flLowerBodyYawTarget" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_flDeathTime" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_thirdPersonHeading" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_flSlopeDropOffset" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_flSlopeDropHeight" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_vHeadConstraintOffset" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_angEyeAngles" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_fFlags" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_flLastTeleportTime" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_flCreateTime" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_bClientSideRagdoll" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_ubInterpolationFrame" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_nInteractsAs" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_nInteractsWith" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_nInteractsExclude" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_nEntityId" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_nHierarchyId" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_nCollisionFunctionMask" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_vecMaxs" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_nEnablePhysics" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_nAddDecal" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_vDecalPosition" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_vDecalForwardAxis" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_vecForce" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_nForceBone" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_bClientRagdoll" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_arrForceSubtickMoveWhen" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_vecLadderNormal" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_nLadderSurfacePropIndex" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_bDesiresDuck" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_fStashGrenadeParameterWhen" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_flOffsetTickCompleteTime" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_flOffsetTickStashedSpeed" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_MovementServices.m_flStamina" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_flEmitSoundTime" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_flHitHeading" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_nHitBodyPart" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_flProgressBarStartTime" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_iProgressBarDuration" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_nLastKillerIndex" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_nLastConcurrentKilled" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_unFreezetimeEndEquipmentValue" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_bKilledByHeadshot" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.CCSPlayer_BulletServices.m_totalHitsOnServer" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_aimPunchAngle" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_aimPunchAngleVel" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_aimPunchTickBase" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_aimPunchTickFraction" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_bIsBuyMenuOpen" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_nRagdollDamageBone" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_vRagdollDamageForce" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_vRagdollDamagePosition" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_szRagdollDamageWeaponName" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_bRagdollDamageHeadshot" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_vRagdollServerOrigin" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_qDeathEyeAngles" {
+        return .Some(PropType.Player)
+    }
+    if name == "CCSPlayerPawn.m_iItemDefinitionIndex" {
+        return .Some(PropType.Player)
+    }
+    if name == "X" {
+        return .Some(PropType.Custom)
+    }
+    if name == "user_id" {
+        return .Some(PropType.Custom)
+    }
+    if name == "Y" {
+        return .Some(PropType.Custom)
+    }
+    if name == "Z" {
+        return .Some(PropType.Custom)
+    }
+    if name == "pitch" {
+        return .Some(PropType.Custom)
+    }
+    if name == "yaw" {
+        return .Some(PropType.Custom)
+    }
+    if name == "weapon_name" {
+        return .Some(PropType.Custom)
+    }
+    if name == "active_weapon_original_owner" {
+        return .Some(PropType.Custom)
+    }
+    if name == "game_time" {
+        return .Some(PropType.GameTime)
+    }
+    if name == "inventory" {
+        return .Some(PropType.Custom)
+    }
+    if name == "inventory_as_ids" {
+        return .Some(PropType.Custom)
+    }
+    if name == "CCSPlayerPawn.m_bSpottedByMask" {
+        return .Some(PropType.Custom)
+    }
+    if name == "agent_skin" {
+        return .Some(PropType.Custom)
+    }
+    if name == "is_alive" {
+        return .Some(PropType.Custom)
+    }
+    if name == "weapon_paint_seed" {
+        return .Some(PropType.Custom)
+    }
+    if name == "weapon_float" {
+        return .Some(PropType.Custom)
+    }
+    if name == "weapon_stickers" {
+        return .Some(PropType.Custom)
+    }
+    if name == "is_airborne" {
+        return .Some(PropType.Custom)
+    }
+    if name == "glove_paint_id" {
+        return .Some(PropType.Custom)
+    }
+    if name == "glove_paint_seed" {
+        return .Some(PropType.Custom)
+    }
+    if name == "glove_paint_float" {
+        return .Some(PropType.Custom)
+    }
+    if name == "glove_skin" {
+        return .Some(PropType.Custom)
+    }
+    if name == "m_flC4Blow" {
+        return .Some(PropType.C4)
+    }
+    if name == "m_flAnimTime" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_flSimulationTime" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_hOwnerEntity" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_iClip1" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_cellX" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_cellY" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_cellZ" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_vecX" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_vecY" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_vecZ" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_hParent" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_angRotation" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_flScale" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_hSequence" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_flPlaybackRate" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_nNewSequenceParity" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_nResetEventsParity" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_name" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_hierarchyAttachName" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_hModel" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_bClientClothCreationSuppressed" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_MeshGroupMask" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_nIdealMotionType" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_bIsAnimationEnabled" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_bUseParentRenderBounds" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_materialGroup" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_nHitboxSet" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_flWeight" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_bClientSideAnimation" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_nAnimLoopMode" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_PredBoolVariables" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_PredByteVariables" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_PredUInt16Variables" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_PredIntVariables" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_PredUInt32Variables" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_PredUInt64Variables" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_PredFloatVariables" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_PredVectorVariables" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_PredQuaternionVariables" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_OwnerOnlyPredNetBoolVariables" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_OwnerOnlyPredNetByteVariables" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_OwnerOnlyPredNetUInt16Variables" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_OwnerOnlyPredNetIntVariables" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_OwnerOnlyPredNetUInt32Variables" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_OwnerOnlyPredNetUInt64Variables" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_OwnerOnlyPredNetFloatVariables" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_OwnerOnlyPredNetVectorVariables" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_OwnerOnlyPredNetQuaternionVariables" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_nBoolVariablesCount" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_nOwnerOnlyBoolVariablesCount" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_nRandomSeedOffset" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_flLastTeleportTime" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CBodyComponentBaseAnimGraph.m_nOutsideWorld" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CEntityIdentity.m_nameStringableIndex" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_MoveCollide" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_MoveType" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nSubclassID" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_flCreateTime" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_bClientSideRagdoll" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_ubInterpolationFrame" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_iTeamNum" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_hEffectEntity" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_fEffects" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_flElasticity" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_bSimulatedEveryTick" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_bAnimatedEveryTick" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_flNavIgnoreUntilTime" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nRenderMode" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nRenderFX" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_clrRender" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "EntityRenderAttribute_t.m_ID" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "EntityRenderAttribute_t.m_Values" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_LightGroup" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_bRenderToCubemaps" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nInteractsAs" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nInteractsWith" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nInteractsExclude" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nEntityId" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nOwnerId" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nHierarchyId" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nCollisionGroup" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nCollisionFunctionMask" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_vecMins" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_vecMaxs" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_usSolidFlags" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nSolidType" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_triggerBloat" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nSurroundType" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_CollisionGroup" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nEnablePhysics" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_vecSpecifiedSurroundingMins" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_vecSpecifiedSurroundingMaxs" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_vCapsuleCenter1" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_vCapsuleCenter2" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_flCapsuleRadius" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_iGlowType" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_iGlowTeam" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nGlowRange" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nGlowRangeMin" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_glowColorOverride" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_bFlashing" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_flGlowTime" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_flGlowStartTime" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_bEligibleForScreenHighlight" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_flGlowBackfaceMult" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_fadeMinDist" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_fadeMaxDist" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_flFadeScale" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_flShadowStrength" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nObjectCulling" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nAddDecal" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_vDecalPosition" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_vDecalForwardAxis" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_flDecalHealBloodRate" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_flDecalHealHeightRate" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_ConfigEntitiesToPropagateMaterialDecalsTo" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_bInitiallyPopulateInterpHistory" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_bShouldAnimateDuringGameplayPause" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_bAnimGraphUpdateEnabled" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_vecForce" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nForceBone" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "PhysicsRagdollPose_t.m_Transforms" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_bClientRagdoll" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_vLookTargetPosition" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_iReapplyProvisionParity" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_hOuter" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_ProviderType" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_iItemDefinitionIndex" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_iEntityQuality" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_iEntityLevel" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_iItemIDHigh" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_iItemIDLow" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_iAccountID" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_iInventoryPosition" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_bInitialized" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CEconItemAttribute.m_iAttributeDefinitionIndex" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CEconItemAttribute.m_iRawValue32" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CEconItemAttribute.m_flInitialValue" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CEconItemAttribute.m_nRefundableCurrency" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "CEconItemAttribute.m_bSetBonus" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_szCustomName" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_OriginalOwnerXuidLow" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_OriginalOwnerXuidHigh" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nFallbackPaintKit" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nFallbackSeed" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_flFallbackWear" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nFallbackStatTrak" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_iState" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_flFireSequenceStartTime" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nFireSequenceStartTimeChange" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_bPlayerFireEventIsPrimary" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nRefundable" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_weaponMode" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_fAccuracyPenalty" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_iRecoilIndex" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_flRecoilIndex" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_bBurstMode" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_flPostponeFireReadyTime" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_bInReload" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_bReloadVisuallyComplete" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_flDroppedAtTime" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_bIsHauledBack" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_bSilencerOn" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_flTimeSilencerSwitchComplete" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_iOriginalTeamNumber" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_hPrevOwner" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_fLastShotTime" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_iIronSightMode" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_iNumEmptyAttacks" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_zoomLevel" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_iBurstShotsRemaining" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_bNeedsBoltAction" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_bvDisabledHitGroups" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nNextThinkTick" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nNextPrimaryAttackTick" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_flNextPrimaryAttackTickRatio" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nNextSecondaryAttackTick" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_flNextSecondaryAttackTickRatio" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_iClip2" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_pReserveAmmo" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nViewModelIndex" {
+        return .Some(PropType.Weapon)
+    }
+    if name == "m_nDropTick" {
+        return .Some(PropType.Weapon)
+    }
+    .None
+}

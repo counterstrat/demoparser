@@ -16,6 +16,11 @@ use counterstrat_demoparser::parse_demo::{DemoOutput, Parser, ParsingMode};
 use counterstrat_demoparser::second_pass::parser_settings::{create_huffman_lookup_table, SecondPassParser};
 use counterstrat_demoparser::second_pass::variants::{PropColumn, VarVec};
 use read_bits::{Bitreader, DemoParserError};
+use counterstrat_demoparser::first_pass::read_bits::{Bitreader as DecBitreader, DemoParserError as DecError};
+use counterstrat_demoparser::second_pass::decoder::{Decoder, QfMapper, QuantalizedFloat};
+use counterstrat_demoparser::second_pass::variants::Variant as DecVariant;
+use ahash::AHashMap as AhashMap;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Write as _;
@@ -2986,8 +2991,634 @@ fn capture_packet_entities(bytes: &[u8]) -> Result<Vec<PacketEntCapture>, String
     Ok(out)
 }
 
+
+// ---------------------------------------------------------------------------
+// decoder-values fixture generator (task #64)
+// ---------------------------------------------------------------------------
+
+struct QfSpec {
+    bit_count: u32,
+    flags: i32,
+    low: f32,
+    high: f32,
+}
+
+#[derive(Clone, PartialEq)]
+enum SnapVal {
+    Bool(bool),
+    U32(u32),
+    I32(i32),
+    F32(u32),
+    U64(u64),
+    Str(Vec<u8>),
+    VecXYZ([u32; 3]),
+    Other(String),
+}
+
+impl SnapVal {
+    fn from_variant(v: &DecVariant) -> SnapVal {
+        match v {
+            DecVariant::Bool(b) => SnapVal::Bool(*b),
+            DecVariant::U32(x) => SnapVal::U32(*x),
+            DecVariant::I32(x) => SnapVal::I32(*x),
+            DecVariant::F32(x) => SnapVal::F32(x.to_bits()),
+            DecVariant::U64(x) => SnapVal::U64(*x),
+            DecVariant::String(s) => SnapVal::Str(s.as_bytes().to_vec()),
+            DecVariant::VecXYZ(v) => SnapVal::VecXYZ([v[0].to_bits(), v[1].to_bits(), v[2].to_bits()]),
+            other => SnapVal::Other(format!("{:?}", other)),
+        }
+    }
+    fn to_j_obj_fields(&self) -> Vec<(&'static str, J)> {
+        match self {
+            SnapVal::Bool(b) => vec![("kind", js("Bool")), ("bv", jb(*b))],
+            SnapVal::U32(x) => vec![("kind", js("U32")), ("u32v", ji(*x))],
+            SnapVal::I32(x) => vec![("kind", js("I32")), ("i32v", ji(*x))],
+            SnapVal::F32(bits) => vec![("kind", js("F32")), ("f32_bits", ji(*bits))],
+            SnapVal::U64(x) => vec![("kind", js("U64")), ("u64v", ji(*x))],
+            SnapVal::Str(bytes) => vec![("kind", js("String")), ("str_hex", js(&hex(bytes)))],
+            SnapVal::VecXYZ(bits) => vec![
+                ("kind", js("VecXYZ")),
+                ("vecx", ji(bits[0])),
+                ("vecy", ji(bits[1])),
+                ("vecz", ji(bits[2])),
+            ],
+            SnapVal::Other(s) => vec![("kind", js("Other")), ("debug", js(s))],
+        }
+    }
+}
+
+fn dec_err_name(e: &DecError) -> &'static str {
+    match e {
+        DecError::OutOfBytesError => "OutOfBytesError",
+        DecError::MalformedMessage => "MalformedMessage",
+        DecError::FailedByteRead(_) => "FailedByteRead",
+        DecError::IllegalPathOp => "IllegalPathOp",
+        DecError::FieldNoDecoder => "FieldNoDecoder",
+        DecError::EntityNotFound => "EntityNotFound",
+        DecError::ClassNotFound => "ClassNotFound",
+        DecError::UnknownPathOP => "UnknownPathOp",
+        DecError::StringTableNotFound => "StringTableNotFound",
+        _ => "Other",
+    }
+}
+
+fn decoder_kind_name(dec: &Decoder) -> &'static str {
+    match dec {
+        Decoder::QuantalizedFloatDecoder(_) => "QuantizedFloat",
+        Decoder::Qangle3Decoder(_) => "Qangle3",
+        Decoder::VectorNormalDecoder => "VectorNormal",
+        Decoder::VectorNoscaleDecoder => "VectorNoscale",
+        Decoder::VectorFloatCoordDecoder => "VectorFloatCoord",
+        Decoder::Unsigned64Decoder => "Unsigned64",
+        Decoder::CentityHandleDecoder => "CentityHandle",
+        Decoder::NoscaleDecoder => "Noscale",
+        Decoder::BooleanDecoder => "Boolean",
+        Decoder::StringDecoder => "String",
+        Decoder::SignedDecoder => "Signed",
+        Decoder::UnsignedDecoder => "Unsigned",
+        Decoder::ComponentDecoder => "Component",
+        Decoder::FloatCoordDecoder => "FloatCoord",
+        Decoder::FloatSimulationTimeDecoder => "FloatSimulationTime",
+        Decoder::Fixed64Decoder => "Fixed64",
+        Decoder::Fixed8Decoder => "Fixed8",
+        Decoder::Fixed8SignedDecoder => "Fixed8Signed",
+        Decoder::Fixed8Unsigned64Decoder => "Fixed8Unsigned64",
+        Decoder::QanglePitchYawDecoder => "QanglePitchYaw",
+        Decoder::QangleVarDecoder => "QangleVar",
+        Decoder::BaseDecoder => "Base",
+        Decoder::AmmoDecoder => "Ammo",
+        Decoder::QanglePresDecoder => "QanglePres",
+        Decoder::GameModeRulesDecoder => "GameModeRules",
+        Decoder::BinaryBlockDecoder => "BinaryBlock",
+    }
+}
+
+fn decoder_spec_j(dec: &Decoder, qf: &Option<QfSpec>) -> J {
+    let mut fields: Vec<(&'static str, J)> = Vec::new();
+    match dec {
+        Decoder::QuantalizedFloatDecoder(idx) => {
+            fields.push(("name", js("QuantizedFloat")));
+            fields.push(("qf_idx", ji(*idx)));
+        }
+        Decoder::Qangle3Decoder(bits) => {
+            fields.push(("name", js("Qangle3")));
+            fields.push(("qbits", ji(*bits)));
+        }
+        Decoder::VectorNormalDecoder => fields.push(("name", js("VectorNormal"))),
+        Decoder::VectorNoscaleDecoder => fields.push(("name", js("VectorNoscale"))),
+        Decoder::VectorFloatCoordDecoder => fields.push(("name", js("VectorFloatCoord"))),
+        Decoder::Unsigned64Decoder => fields.push(("name", js("Unsigned64"))),
+        Decoder::CentityHandleDecoder => fields.push(("name", js("CentityHandle"))),
+        Decoder::NoscaleDecoder => fields.push(("name", js("Noscale"))),
+        Decoder::BooleanDecoder => fields.push(("name", js("Boolean"))),
+        Decoder::StringDecoder => fields.push(("name", js("String"))),
+        Decoder::SignedDecoder => fields.push(("name", js("Signed"))),
+        Decoder::UnsignedDecoder => fields.push(("name", js("Unsigned"))),
+        Decoder::ComponentDecoder => fields.push(("name", js("Component"))),
+        Decoder::FloatCoordDecoder => fields.push(("name", js("FloatCoord"))),
+        Decoder::FloatSimulationTimeDecoder => fields.push(("name", js("FloatSimulationTime"))),
+        Decoder::Fixed64Decoder => fields.push(("name", js("Fixed64"))),
+        Decoder::Fixed8Decoder => fields.push(("name", js("Fixed8"))),
+        Decoder::Fixed8SignedDecoder => fields.push(("name", js("Fixed8Signed"))),
+        Decoder::Fixed8Unsigned64Decoder => fields.push(("name", js("Fixed8Unsigned64"))),
+        Decoder::QanglePitchYawDecoder => fields.push(("name", js("QanglePitchYaw"))),
+        Decoder::QangleVarDecoder => fields.push(("name", js("QangleVar"))),
+        Decoder::BaseDecoder => fields.push(("name", js("Base"))),
+        Decoder::AmmoDecoder => fields.push(("name", js("Ammo"))),
+        Decoder::QanglePresDecoder => fields.push(("name", js("QanglePres"))),
+        Decoder::GameModeRulesDecoder => fields.push(("name", js("GameModeRules"))),
+        Decoder::BinaryBlockDecoder => fields.push(("name", js("BinaryBlock"))),
+    }
+    if let Some(q) = qf {
+        fields.push((
+            "qf",
+            J::Obj(vec![
+                ("bit_count", ji(q.bit_count)),
+                ("flags", ji(q.flags)),
+                ("low_bits", ji(q.low.to_bits())),
+                ("high_bits", ji(q.high.to_bits())),
+            ]),
+        ));
+    }
+    J::Obj(fields)
+}
+
+fn variant_value_j(v: &DecVariant) -> Vec<(&'static str, J)> {
+    match v {
+        DecVariant::Bool(b) => vec![("kind", js("Bool")), ("bv", jb(*b))],
+        DecVariant::U32(x) => vec![("kind", js("U32")), ("u32v", ji(*x))],
+        DecVariant::I32(x) => vec![("kind", js("I32")), ("i32v", ji(*x))],
+        DecVariant::F32(x) => vec![("kind", js("F32")), ("f32_bits", ji(x.to_bits()))],
+        DecVariant::U64(x) => vec![("kind", js("U64")), ("u64v", ji(*x))],
+        DecVariant::String(s) => vec![("kind", js("String")), ("str_hex", js(&hex(s.as_bytes())))],
+        DecVariant::VecXYZ(v) => vec![
+            ("kind", js("VecXYZ")),
+            ("vecx", ji(v[0].to_bits())),
+            ("vecy", ji(v[1].to_bits())),
+            ("vecz", ji(v[2].to_bits())),
+        ],
+        _ => vec![("kind", js("Other"))],
+    }
+}
+
+fn decoder_case_j(name: &str, data: &[u8], dec: &Decoder, qfm: &QfMapper, qf: &Option<QfSpec>) -> J {
+    let mut br = DecBitreader::new(data);
+    let res = br.decode(dec, qfm);
+    let bit_pos = br.bit_pos() as u64;
+    let rem = br.bits_remaining().unwrap_or(0) as u64;
+    let mut fields: Vec<(&'static str, J)> = vec![
+        ("name", js(name)),
+        ("data_hex", js(&hex(data))),
+        ("decoder", decoder_spec_j(dec, qf)),
+        ("bit_pos", ji(bit_pos)),
+        ("bits_remaining", ji(rem)),
+    ];
+    match res {
+        Ok(v) => {
+            fields.push(("ok", jb(true)));
+            for (k, val) in variant_value_j(&v) {
+                fields.push((k, val));
+            }
+        }
+        Err(e) => {
+            fields.push(("ok", jb(false)));
+            fields.push(("error", js(dec_err_name(&e))));
+        }
+    }
+    J::Obj(fields)
+}
+
+fn build_decoder_cases() -> Vec<J> {
+    let mut cases: Vec<J> = Vec::new();
+    let datas: Vec<(&str, Vec<u8>)> = vec![
+        ("empty", vec![]),
+        ("zero", vec![0x00]),
+        ("ff", vec![0xff]),
+        ("mixed", vec![0x5a, 0xa5, 0x3c]),
+        ("seq", vec![0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c]),
+        ("eight", vec![0x53, 0xc8, 0x91, 0xf2, 0x77, 0x04, 0xa5, 0x32]),
+        ("specials", vec![0xc3, 0x28, 0x00, 0x03, 0x41, 0x42, 0x43, 0x10, 0x41]),
+    ];
+    let qf_specs: Vec<QfSpec> = vec![
+        QfSpec { bit_count: 8, flags: 0, low: 0.0, high: 1.0 },
+        QfSpec { bit_count: 8, flags: 1, low: 0.0, high: 1.0 },
+        QfSpec { bit_count: 8, flags: 2, low: 0.0, high: 1.0 },
+        QfSpec { bit_count: 8, flags: 4, low: -64.0, high: 64.0 },
+        QfSpec { bit_count: 10, flags: 5, low: -4.0, high: 12.0 },
+        QfSpec { bit_count: 18, flags: 4, low: -4096.0, high: 4096.0 },
+        QfSpec { bit_count: 11, flags: 8, low: -1.0, high: 63.0 },
+        QfSpec { bit_count: 15, flags: 1, low: 0.0, high: 1024.0 },
+        QfSpec { bit_count: 16, flags: 2, low: 0.0, high: 1024.0 },
+        QfSpec { bit_count: 7, flags: 1, low: 0.0, high: 360.0 },
+        QfSpec { bit_count: 13, flags: 2, low: -25.0, high: 25.0 },
+        QfSpec { bit_count: 20, flags: 4, low: 0.0, high: 128.0 },
+        QfSpec { bit_count: 31, flags: 0, low: -1.0, high: 1.0 },
+        QfSpec { bit_count: 5, flags: 0, low: 0.0, high: 100.0 },
+        QfSpec { bit_count: 1, flags: 0, low: 0.0, high: 1.0 },
+        QfSpec { bit_count: 8, flags: -8, low: 0.0, high: 1.0 },
+        QfSpec { bit_count: 15, flags: 3, low: -2.0, high: 2.0 },
+        QfSpec { bit_count: 10, flags: 6, low: -10.0, high: 10.0 },
+        QfSpec { bit_count: 12, flags: 7, low: 0.0, high: 255.0 },
+        QfSpec { bit_count: 14, flags: 12, low: 1.0, high: 7.0 },
+        QfSpec { bit_count: 4, flags: 0, low: 0.0, high: 0.0 },
+        QfSpec { bit_count: 17, flags: 0, low: 5.0, high: 5.0 },
+    ];
+    for (qi, q) in qf_specs.iter().enumerate() {
+        let qf = QuantalizedFloat::new(q.bit_count, Some(q.flags), Some(q.low), Some(q.high));
+        let mut map = AhashMap::default();
+        map.insert(0u32, qf);
+        let qfm = QfMapper { idx: 1, map };
+        let dec = Decoder::QuantalizedFloatDecoder(0);
+        for (dn, data) in &datas {
+            let name = format!("qf{}_{}", qi, dn);
+            let qopt = Some(QfSpec {
+                bit_count: q.bit_count,
+                flags: q.flags,
+                low: q.low,
+                high: q.high,
+            });
+            cases.push(decoder_case_j(&name, data, &dec, &qfm, &qopt));
+        }
+    }
+    let empty_map = QfMapper { idx: 0, map: AhashMap::default() };
+    let simple: Vec<(&str, Decoder)> = vec![
+        ("noscale", Decoder::NoscaleDecoder),
+        ("float_sim_time", Decoder::FloatSimulationTimeDecoder),
+        ("unsigned", Decoder::UnsignedDecoder),
+        ("signed", Decoder::SignedDecoder),
+        ("vector_noscale", Decoder::VectorNoscaleDecoder),
+        ("boolean", Decoder::BooleanDecoder),
+        ("component", Decoder::ComponentDecoder),
+        ("float_coord", Decoder::FloatCoordDecoder),
+        ("string", Decoder::StringDecoder),
+        ("qangle_pitch_yaw", Decoder::QanglePitchYawDecoder),
+        ("qangle_var", Decoder::QangleVarDecoder),
+        ("vector_normal", Decoder::VectorNormalDecoder),
+        ("unsigned64", Decoder::Unsigned64Decoder),
+        ("fixed64", Decoder::Fixed64Decoder),
+        ("fixed8", Decoder::Fixed8Decoder),
+        ("fixed8_signed", Decoder::Fixed8SignedDecoder),
+        ("fixed8_unsigned64", Decoder::Fixed8Unsigned64Decoder),
+        ("vector_float_coord", Decoder::VectorFloatCoordDecoder),
+        ("ammo", Decoder::AmmoDecoder),
+        ("qangle_pres", Decoder::QanglePresDecoder),
+        ("game_mode_rules", Decoder::GameModeRulesDecoder),
+        ("centity_handle", Decoder::CentityHandleDecoder),
+        ("base", Decoder::BaseDecoder),
+    ];
+    for (sn, dec) in &simple {
+        for (dn, data) in &datas {
+            let name = format!("{}_{}", sn, dn);
+            cases.push(decoder_case_j(&name, data, dec, &empty_map, &None));
+        }
+    }
+    {
+        let bin_cases: Vec<(&str, Vec<u8>)> = vec![
+            ("zero", vec![0x00]),
+            ("one", vec![0x01, 0x41, 0x00]),
+            ("three", vec![0x03, 0x41, 0x42, 0x7f, 0x00]),
+            ("two", vec![0x02, 0xc3, 0x28, 0x00]),
+            ("five", vec![0x05, 0x00, 0x01, 0x02, 0x03, 0x04, 0x00]),
+        ];
+        for (dn, data) in &bin_cases {
+            let name = format!("binary_block_{}", dn);
+            cases.push(decoder_case_j(&name, data, &Decoder::BinaryBlockDecoder, &empty_map, &None));
+        }
+    }
+    for bits in [0u8, 1, 8, 13, 32, 64] {
+        let dec = Decoder::Qangle3Decoder(bits);
+        for (dn, data) in &datas {
+            let name = format!("qangle3_{}_{}", bits, dn);
+            cases.push(decoder_case_j(&name, data, &dec, &empty_map, &None));
+        }
+    }
+    cases
+}
+
+struct ReplayCtx {
+    baselines: Vec<(u32, Vec<u8>)>,
+}
+
+fn read_replay_baselines(path: &str) -> Result<ReplayCtx, String> {
+    let bytes = fs::read(path).map_err(|e| format!("read replay_context: {}", e))?;
+    if bytes.len() < 12 || &bytes[0..8] != b"BREP0001" {
+        return Err("bad replay_context magic".to_string());
+    }
+    let mut off = 8usize;
+    let st_len = u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap()) as usize;
+    off += 4 + st_len;
+    let ci_len = u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap()) as usize;
+    off += 4 + ci_len;
+    let base_count = u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap()) as usize;
+    off += 4;
+    let mut out = Vec::with_capacity(base_count);
+    for _ in 0..base_count {
+        let k = u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
+        off += 4;
+        let blen = u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap()) as usize;
+        off += 4;
+        let v = bytes[off..off + blen].to_vec();
+        off += blen;
+        out.push((k, v));
+    }
+    Ok(ReplayCtx { baselines: out })
+}
+
+struct SampleMsg {
+    tick: i32,
+    fullpacket: bool,
+    payload: Vec<u8>,
+}
+
+fn read_sample_messages(path: &str) -> Result<Vec<SampleMsg>, String> {
+    let s = fs::read(path).map_err(|e| format!("read sample: {}", e))?;
+    if s.len() < 12 || &s[0..8] != b"BPEV0001" {
+        return Err("bad packet sample magic".to_string());
+    }
+    let count = u32::from_le_bytes(s[8..12].try_into().unwrap()) as usize;
+    let mut off = 12usize;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let tick = i32::from_le_bytes(s[off..off + 4].try_into().unwrap());
+        off += 4;
+        let _cmd = s[off];
+        off += 1;
+        let fullpacket = s[off] != 0;
+        off += 1;
+        let _midx = u32::from_le_bytes(s[off..off + 4].try_into().unwrap());
+        off += 4;
+        let len = u32::from_le_bytes(s[off..off + 4].try_into().unwrap()) as usize;
+        off += 4;
+        let payload = s[off..off + len].to_vec();
+        off += len;
+        out.push(SampleMsg { tick, fullpacket, payload });
+    }
+    Ok(out)
+}
+
+fn make_prop_inputs<'a>(
+    huf: &'a Vec<(u8, u8)>,
+    wanted_player: Vec<String>,
+    wanted_other: Vec<String>,
+    list_props: bool,
+) -> ParserInputs<'a> {
+    let mut og = ahash::AHashMap::default();
+    for n in wanted_player.iter().chain(wanted_other.iter()) {
+        og.insert(n.clone(), n.clone());
+    }
+    ParserInputs {
+        wanted_players: vec![],
+        real_name_to_og_name: og,
+        wanted_player_props: wanted_player,
+        wanted_other_props: wanted_other,
+        wanted_events: vec![],
+        collect_ticks: false,
+        parse_voice: false,
+        parse_ents: true,
+        wanted_ticks: vec![],
+        parse_projectiles: false,
+        parse_grenades: false,
+        parse_weapons: false,
+        vector_props_as_lists: false,
+        grenade_classes: None,
+        list_props,
+        only_convars: false,
+        huffman_lookup_table: huf,
+        order_by_steamid: false,
+        wanted_prop_states: ahash::AHashMap::default(),
+        fallback_bytes: None,
+    }
+}
+
+fn collect_class_decoders(
+    cls: &counterstrat_demoparser::second_pass::other_netmessages::Class,
+    targets: &std::collections::HashSet<u32>,
+    out: &mut std::collections::BTreeSet<String>,
+) {
+    use counterstrat_demoparser::first_pass::sendtables::Field;
+    fn walk(f: &Field, targets: &std::collections::HashSet<u32>, out: &mut std::collections::BTreeSet<String>) {
+        match f {
+            Field::Value(v) => {
+                if targets.contains(&v.prop_id) {
+                    out.insert(decoder_kind_name(&v.decoder).to_string());
+                }
+            }
+            Field::Array(a) => walk(&a.field_enum, targets, out),
+            Field::Vector(v) => {
+                if targets.contains(&u32::MAX) {
+                    let _ = v;
+                }
+                walk(&v.field_enum, targets, out)
+            }
+            Field::Serializer(s) => {
+                for x in &s.serializer.fields {
+                    walk(x, targets, out);
+                }
+            }
+            Field::Pointer(p) => {
+                if targets.contains(&u32::MAX) {
+                    let _ = p;
+                }
+                for x in &p.serializer.fields {
+                    walk(x, targets, out);
+                }
+            }
+            Field::None => {}
+        }
+    }
+    for f in &cls.serializer.fields {
+        walk(f, targets, out);
+    }
+}
+
+fn write_decoder_values(demo_path: &str, out_dir: &std::path::Path) -> Result<(), String> {
+    let bytes = fs::read(demo_path).map_err(|e| format!("read demo: {}", e))?;
+    let huf = create_huffman_lookup_table();
+    let replay = read_replay_baselines(&out_dir.join("replay_context.bin").to_string_lossy())?;
+    let sample = read_sample_messages(&out_dir.join("packet_entities_sample.bin").to_string_lossy())?;
+
+    // list_props expected output over the full demo
+    let list_inputs = make_prop_inputs(&huf, vec![], vec![], true);
+    let mut parser = Parser::new(list_inputs, ParsingMode::ForceSingleThreaded);
+    let mut list_out = parser
+        .parse_demo(&bytes)
+        .map_err(|e| format!("list_props parse failed: {:?}", e))?;
+    list_out.uniq_prop_names.sort();
+    let list_props_j = j_str_vec(&list_out.uniq_prop_names);
+
+    // wanted prop sets covering the decoder kinds present in test_demo
+    let wanted_player: Vec<String> = vec![
+        "CCSPlayerPawn.m_iHealth".to_string(),
+        "CCSPlayerPawn.m_fFlags".to_string(),
+        "CCSPlayerPawn.m_lifeState".to_string(),
+        "CCSPlayerPawn.m_flSimulationTime".to_string(),
+        "CCSPlayerPawn.m_flElasticity".to_string(),
+        "CCSPlayerPawn.m_flFriction".to_string(),
+        "CCSPlayerPawn.m_aimPunchAngle".to_string(),
+        "CCSPlayerPawn.m_qDeathEyeAngles".to_string(),
+        "CCSPlayerPawn.m_szCustomName".to_string(),
+        "CCSPlayerPawn.m_vecForce".to_string(),
+        "CCSPlayerPawn.m_vLookTargetPosition".to_string(),
+        "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_angRotation".to_string(),
+        "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_vecX".to_string(),
+        "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_hModel".to_string(),
+        "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_PredBoolVariables".to_string(),
+        "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_PredIntVariables".to_string(),
+        "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_PredFloatVariables".to_string(),
+        "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_PredVectorVariables".to_string(),
+        "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_PredQuaternionVariables".to_string(),
+        "CCSPlayerPawn.CBodyComponentBaseAnimGraph.m_OwnerOnlyPredNetVectorVariables".to_string(),
+        "CCSPlayerPawn.PhysicsRagdollPose_t.m_Transforms".to_string(),
+        "CCSPlayerPawn.CCSPlayer_MovementServices.m_vecLadderNormal".to_string(),
+        "CCSPlayerController.m_steamID".to_string(),
+        "CCSPlayerController.m_iszPlayerName".to_string(),
+        "CCSPlayerController.m_flFriction".to_string(),
+        "CCSPlayerController.m_vecX".to_string(),
+    ];
+    let wanted_other: Vec<String> = vec![
+        "m_iClip1".to_string(),
+        "CCSGameRulesProxy.CCSGameRules.m_totalRoundsPlayed".to_string(),
+        "CCSGameRulesProxy.CCSGameRules.m_bFreezePeriod".to_string(),
+    ];
+
+    let mut prop_sets_j: Vec<J> = Vec::new();
+    {
+        let pre_inputs = make_prop_inputs(&huf, wanted_player.clone(), wanted_other.clone(), false);
+        let parser = Parser::new(pre_inputs, ParsingMode::ForceSingleThreaded);
+        let mut shared = parser.preparse(&bytes).map_err(|e| format!("preparse: {:?}", e))?;
+        let mut bl = ahash::AHashMap::default();
+        for (k, v) in &replay.baselines {
+            bl.insert(*k, v.clone());
+        }
+        shared.baselines = bl;
+        let target_ids: Vec<u32> = shared
+            .prop_controller
+            .prop_infos
+            .iter()
+            .filter(|p| p.id < 500_000)
+            .map(|p| p.id)
+            .collect();
+        let target_set: std::collections::HashSet<u32> = target_ids.iter().cloned().collect();
+        let mut coverage: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for cls in shared.cls_by_id.iter() {
+            collect_class_decoders(cls, &target_set, &mut coverage);
+        }
+        let infos_j: Vec<J> = shared
+            .prop_controller
+            .prop_infos
+            .iter()
+            .map(|p| {
+                J::Obj(vec![
+                    ("id", ji(p.id)),
+                    ("prop_name", js(&p.prop_name)),
+                    ("prop_friendly_name", js(&p.prop_friendly_name)),
+                    ("prop_type", js(&format!("{:?}", p.prop_type))),
+                    ("is_player_prop", jb(p.is_player_prop)),
+                ])
+            })
+            .collect();
+        let second_inputs = make_prop_inputs(&huf, wanted_player.clone(), wanted_other.clone(), false);
+        let mut sp = SecondPassParser::new(&shared, &second_inputs, 16, true, None)
+            .map_err(|e| format!("second pass init: {:?}", e))?;
+        let mut prev: HashMap<(i32, u32), SnapVal> = HashMap::new();
+        let mut messages_j: Vec<J> = Vec::new();
+        for (mi, msg) in sample.iter().enumerate() {
+            if msg.fullpacket {
+                continue;
+            }
+            sp.tick = msg.tick;
+            sp.parse_packet_ents(&msg.payload, false)
+                .map_err(|e| format!("parse sample msg {}: {:?}", mi, e))?;
+            let mut cur: HashMap<(i32, u32), SnapVal> = HashMap::new();
+            for (eid, ent_opt) in sp.entities.iter().enumerate() {
+                if let Some(ent) = ent_opt {
+                    for pid in &target_ids {
+                        if let Some(v) = ent.props.get(pid) {
+                            cur.insert((eid as i32, *pid), SnapVal::from_variant(v));
+                        }
+                    }
+                }
+            }
+            let mut changes: Vec<((i32, u32), Option<SnapVal>)> = Vec::new();
+            for (k, v) in &cur {
+                if prev.get(k) != Some(v) {
+                    changes.push((*k, Some(v.clone())));
+                }
+            }
+            for k in prev.keys() {
+                if !cur.contains_key(k) {
+                    changes.push((*k, None));
+                }
+            }
+            changes.sort_by_key(|(k, _)| *k);
+            let mut ch_j: Vec<J> = Vec::new();
+            for (k, v) in &changes {
+                match v {
+                    Some(val) => {
+                        let mut fields: Vec<(&'static str, J)> =
+                            vec![("entity_id", ji(k.0)), ("prop_id", ji(k.1))];
+                        for (fk, fv) in val.to_j_obj_fields() {
+                            fields.push((fk, fv));
+                        }
+                        ch_j.push(J::Obj(fields));
+                        prev.insert(*k, val.clone());
+                    }
+                    None => {
+                        ch_j.push(J::Obj(vec![
+                            ("entity_id", ji(k.0)),
+                            ("prop_id", ji(k.1)),
+                            ("kind", js("Absent")),
+                        ]));
+                        prev.remove(k);
+                    }
+                }
+            }
+            messages_j.push(J::Obj(vec![
+                ("msg_index", ji(mi)),
+                ("tick", ji(msg.tick)),
+                ("changes", J::Arr(ch_j)),
+            ]));
+        }
+        prop_sets_j.push(J::Obj(vec![
+            ("name", js("decoders")),
+            ("wanted_player_props", j_str_vec(&wanted_player)),
+            ("wanted_other_props", j_str_vec(&wanted_other)),
+            ("prop_infos", J::Arr(infos_j)),
+            ("coverage", j_str_vec(&coverage.into_iter().collect::<Vec<_>>())),
+            ("messages", J::Arr(messages_j)),
+        ]));
+    }
+
+    let fixture = J::Obj(vec![
+        ("version", ji(1)),
+        ("decoder_cases", J::Arr(build_decoder_cases())),
+        ("list_props", list_props_j),
+        ("prop_sets", J::Arr(prop_sets_j)),
+    ]);
+    let mut out = String::new();
+    write_j(&fixture, &mut out);
+    out.push('\n');
+    let path = out_dir.join("decoder_values.json");
+    fs::write(&path, out).map_err(|e| format!("write decoder fixture: {}", e))?;
+    eprintln!("wrote decoder values fixture to {}", path.display());
+    Ok(())
+}
+
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() > 1 && args[1] == "decoders" {
+        let demo = args.get(2).map(|s| s.as_str()).unwrap_or("src/parser/test_demo.dem");
+        let out_dir = args
+            .get(3)
+            .map(|s| s.as_str())
+            .unwrap_or("parser/testdata/entities");
+        if let Err(e) = write_decoder_values(demo, std::path::Path::new(out_dir)) {
+            eprintln!("error: {}", e);
+            std::process::exit(1);
+        }
+        return;
+    }
     if args.len() > 1 && args[1] == "entities" {
         let demo = args.get(2).map(|s| s.as_str()).unwrap_or("src/parser/test_demo.dem");
         let out_dir = args.get(3).map(|s| s.as_str()).unwrap_or("spike/golden/entities");

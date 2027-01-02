@@ -26,6 +26,8 @@ pub enum DecoderKind {
     QanglePres
     GameModeRules
     BinaryBlock
+    CentityHandle
+    Base
 }
 
 pub const KIND_VALUE: u8 = 0u8
@@ -79,15 +81,19 @@ priv fn qf_assign_multipliers(mut q: QuantizedFloat, steps: u32) {
     let range: f32 = q.high - q.low
     let high: u32 = if q.bit_count == 32u32 { 0xffff_fffeu32 } else { (1u32 << q.bit_count) - 1u32 }
     let high_mul: f32 = if range.abs() <= 0.0f32 { high.to_f32() } else { high.to_f32() / range }
-    if (high_mul * range > high.to_f32()) || ((high_mul * range).to_f64() > high.to_f32().to_f64()) {
+    let high_mul: f32 = if (high_mul * range > high.to_f32()) || ((high_mul * range).to_f64() > high.to_f32().to_f64()) {
         let multipliers: [f32; 5] = [0.9999f32, 0.99f32, 0.9f32, 0.8f32, 0.7f32]
+        let chosen: f32 = high_mul
         for i in 0u64..5u64 {
-            high_mul = high.to_f32() / range * multipliers[i]
-            if (high_mul * range > high.to_f32()) || ((high_mul * range).to_f64() > high.to_f32().to_f64()) {
+            chosen = high.to_f32() / range * multipliers[i]
+            if (chosen * range > high.to_f32()) || ((chosen * range).to_f64() > high.to_f32().to_f64()) {
                 continue
             }
             break
         }
+        chosen
+    } else {
+        high_mul
     }
     q.high_low_mul = high_mul
     q.dec_mul = 1.0f32 / (steps - 1u32).to_f32()
@@ -201,6 +207,37 @@ pub fn QuantizedFloat.decode(q: QuantizedFloat, mut r: Bitreader) -> f32 {
     q.low + (q.high - q.low) * bits.to_f32() * q.dec_mul
 }
 
+pub fn QuantizedFloat.fixed_bits(q: QuantizedFloat) -> Option<u32> {
+    if (q.flags & (QFF_ROUNDDOWN | QFF_ROUNDUP | QFF_ENCODE_ZERO)) == 0u32 {
+        .Some(q.bit_count)
+    } else {
+        .None
+    }
+}
+
+pub fn decoder_fixed_bits(dec: DecoderKind, qf_idx: u32, qfs: Vec<QuantizedFloat>) -> Option<u32> {
+    match dec {
+        .Noscale => .Some(32u32)
+        .VectorNoscale => .Some(96u32)
+        .Boolean => .Some(1u32)
+        .Component => .Some(1u32)
+        .Fixed8 => .Some(8u32)
+        .Fixed8Signed => .Some(8u32)
+        .Fixed8Unsigned64 => .Some(8u32)
+        .Fixed64 => .Some(64u32)
+        .Qangle3 { bits } => .Some(3u32 * bits.to_u32())
+        .QuantalizedFloat => {
+            let idx: u64 = qf_idx.to_u64()
+            if idx < qfs.len() {
+                qfs[idx].fixed_bits()
+            } else {
+                .None
+            }
+        }
+        _ => .None,
+    }
+}
+
 pub struct FieldNode {
     pub kind: u8
     pub decoder: DecoderKind
@@ -208,6 +245,15 @@ pub struct FieldNode {
     pub inner: u32
     pub ser_idx: i32
     pub var_name: str
+    pub element_base: str
+    pub prop_id: u32
+    pub full_name: str
+    pub should_parse: bool
+    pub vec_depth: i8
+    pub collect_vec: bool
+    pub vec_bytes: bool
+    pub listen_emit: bool
+    pub listen_name: str
 }
 
 pub struct SerDef {
@@ -219,7 +265,16 @@ pub struct Serializers {
     pub defs: Vec<SerDef>
     pub nodes: Vec<FieldNode>
     pub qf: Vec<QuantizedFloat>
-    pub by_name: Map<str, i32>
+    pub by_name: std.SecureMap<str, i32>
+    pub top_defs: Vec<i32>
+}
+
+priv fn serializer_map_key() -> std.crypto.SipKey {
+    std.crypto.SipKey.from_bytes([0x9eu8, 0x37u8, 0x79u8, 0xb9u8, 0x7fu8, 0x4au8, 0x7cu8, 0x15u8, 0x53u8, 0xc8u8, 0x91u8, 0xf2u8, 0x77u8, 0x04u8, 0xa5u8, 0x32u8])
+}
+
+pub fn new_serializer_map() -> std.SecureMap<str, i32> {
+    std.SecureMap.with_key<str, i32>(serializer_map_key())
 }
 
 struct CtorField {
@@ -240,6 +295,7 @@ struct CtorField {
     is_pointer: bool
     is_vector: bool
     is_array: bool
+    element_base: str
     category: u8
     decoder: DecoderKind
     qf_idx: u32
@@ -271,7 +327,6 @@ fn type_base(s: str) -> str {
 fn parse_field_type(type_name: str) -> CtorField {
     let base: str = type_base(type_name).clone()
     let n: u64 = type_name.len()
-    // Locate the syntactic tail after the base token.
     let pos: u64 = 0u64
     while pos < n {
         let c: u8 = type_name.byte(pos)
@@ -282,8 +337,9 @@ fn parse_field_type(type_name: str) -> CtorField {
     }
     let generic_base: str = ""
     let has_generic: bool = false
+    let generic_start: u64 = pos
+    let generic_end: u64 = pos
     if pos < n && type_name.byte(pos) == '<' {
-        // Skip the '<' and one whitespace, then find the matching '>' preceded by whitespace.
         let depth: i32 = 1i32
         let i: u64 = pos + 1u64
         let close_pos: u64 = n
@@ -333,9 +389,9 @@ fn parse_field_type(type_name: str) -> CtorField {
     }
     let ptr_type: bool = pointer || base == "CBodyComponent" || base == "CLightComponent" || base == "CPhysicsComponent" || base == "CRenderComponent" || base == "CPlayerLocalData"
     let is_array: bool = has_count && base != "char"
-    let is_vector: bool = false
     let category: u8 = if ptr_type { KIND_POINTER } else { KIND_VALUE }
-    let base_owned: str = base.clone()
+    let _ = generic_start
+    let _ = generic_end
     CtorField {
         var_name: ""
         type_name: type_name.clone()
@@ -345,15 +401,16 @@ fn parse_field_type(type_name: str) -> CtorField {
         low: 0.0f32
         high: 0.0f32
         flags: 0i32
-        base: base_owned
+        base
         generic_base
         has_generic
         has_count
         count
         pointer
         is_pointer: ptr_type
-        is_vector
+        is_vector: false
         is_array
+        element_base: ""
         category
         decoder: DecoderKind.Unsigned
         qf_idx: 0u32
@@ -510,22 +567,30 @@ priv fn apply_decoder_overrides(ctor: CtorField) -> DecoderKind {
     d
 }
 
-priv fn symbol_at(symbols: Vec<str>, idx: i32) -> str {
-    let i: u64 = idx.to_u64()
-    if i < symbols.len() {
-        return symbols[i].clone()
+priv fn symbol_at(symbols: Vec<str>, idx: i32) -> str fails { DemoParserError } {
+    if idx < 0i32 {
+        fail DemoParserError.MalformedMessage
     }
-    ""
+    let i: u64 = idx.to_u64()
+    if i >= symbols.len() {
+        fail DemoParserError.MalformedMessage
+    }
+    symbols[i].clone()
 }
 
-priv fn build_ctor_fields(msg: CSVCMsg_FlattenedSerializer, mut qf: Vec<QuantizedFloat>) -> Vec<CtorField> {
+priv fn build_ctor_fields(msg: CSVCMsg_FlattenedSerializer, mut qf: Vec<QuantizedFloat>) -> Vec<CtorField> fails { DemoParserError } {
     let fields: Vec<CtorField> = Vec.with_capacity(msg.fields.len())
     for i in 0u64..msg.fields.len() {
         let f = msg.fields[i]
-        let var_type: str = symbol_at(msg.symbols, f.var_type_sym ?? 0i32)
-        let var_name: str = symbol_at(msg.symbols, f.var_name_sym ?? 0i32)
-        let enc_name: str = match f.var_encoder_sym { .Some(s) => symbol_at(msg.symbols, s), .None => "" }
-        let ser_name_opt: Option<str> = match f.field_serializer_name_sym { .Some(s) => .Some(symbol_at(msg.symbols, s)), .None => .None }
+        let var_type: str = symbol_at(msg.symbols, f.var_type_sym ?? 0i32)?
+        let var_name: str = symbol_at(msg.symbols, f.var_name_sym ?? 0i32)?
+        let enc_name: str = match f.var_encoder_sym { .Some(s) => symbol_at(msg.symbols, s)?, .None => "" }
+        let ser_name_opt: Option<str> = match f.field_serializer_name_sym {
+            .Some(s) => .Some(symbol_at(msg.symbols, s)?)
+            .None => .None
+        }
+        let send_node: str = symbol_at(msg.symbols, f.send_node_sym ?? 0i32)?
+        let _ = send_node
         let c = parse_field_type(var_type)
         c.var_name = var_name
         c.encoder = enc_name
@@ -544,6 +609,17 @@ priv fn build_ctor_fields(msg: CSVCMsg_FlattenedSerializer, mut qf: Vec<Quantize
         } else {
             c.category = KIND_VALUE
         }
+        if c.category == KIND_VECTOR {
+            if c.has_generic {
+                c.element_base = c.generic_base.clone()
+            } else {
+                c.element_base = ""
+            }
+        } else if c.category == KIND_ARRAY {
+            c.element_base = c.base.clone()
+        } else {
+            c.element_base = ""
+        }
         let dec_res = find_decoder(mut qf, c)
         c.decoder = dec_res.0
         c.qf_idx = dec_res.1
@@ -553,8 +629,24 @@ priv fn build_ctor_fields(msg: CSVCMsg_FlattenedSerializer, mut qf: Vec<Quantize
     fields
 }
 
-priv fn new_node(kind: u8, decoder: DecoderKind, qf_idx: u32, inner: u32, ser_idx: i32, var_name: str) -> FieldNode {
-    FieldNode { kind, decoder, qf_idx, inner, ser_idx, var_name: var_name.clone() }
+priv fn new_node(kind: u8, decoder: DecoderKind, qf_idx: u32, inner: u32, ser_idx: i32, var_name: str, element_base: str) -> FieldNode {
+    FieldNode {
+        kind
+        decoder
+        qf_idx
+        inner
+        ser_idx
+        var_name: var_name.clone()
+        element_base: element_base.clone()
+        prop_id: 0u32
+        full_name: ""
+        should_parse: false
+        vec_depth: -1i8
+        collect_vec: false
+        vec_bytes: false
+        listen_emit: false
+        listen_name: ""
+    }
 }
 
 pub fn Serializers.new_empty() -> Serializers {
@@ -562,25 +654,96 @@ pub fn Serializers.new_empty() -> Serializers {
         defs: []
         nodes: []
         qf: []
-        by_name: Map.new<str, i32>()
+        by_name: new_serializer_map()
+        top_defs: []
     }
+}
+
+priv fn clone_def(mut sers: Serializers, src_def: i32) -> i32 {
+    let src_u: u64 = src_def.to_u64()
+    let src_name: str = sers.defs[src_u].name.clone()
+    let src_fields: Vec<u32> = sers.defs[src_u].fields.clone()
+    let out_fields: Vec<u32> = Vec.with_capacity(src_fields.len())
+    for r in src_fields {
+        let nr: u32 = clone_node(mut sers, r)
+        out_fields.push(nr)
+    }
+    let idx: i32 = sers.defs.len().to_i32()
+    sers.defs.push(SerDef { name: src_name, fields: out_fields })
+    idx
+}
+
+priv fn clone_node(mut sers: Serializers, src_idx: u32) -> u32 {
+    let n = sers.nodes[src_idx.to_u64()].clone()
+    if n.kind == KIND_ARRAY || n.kind == KIND_VECTOR {
+        n.inner = clone_node(mut sers, n.inner)
+    } else if n.kind == KIND_SERIALIZER || n.kind == KIND_POINTER {
+        if n.ser_idx >= 0i32 {
+            n.ser_idx = clone_def(mut sers, n.ser_idx)
+        }
+    }
+    let idx: u32 = sers.nodes.len().to_u32()
+    sers.nodes.push(n)
+    idx
+}
+
+priv fn build_field_occurrence(mut sers: Serializers, ctors: Vec<CtorField>, fidx: u64) -> u32 fails { DemoParserError } {
+    let ctor = ctors[fidx].clone()
+    let element_node: u32 = 0u32
+    if ctor.serializer_name is .Some(sname) {
+        let nested_idx: i32 = match sers.by_name.get_cloned_str(sname) {
+            .Some(v) => v
+            .None => fail DemoParserError.MalformedMessage
+        }
+        let nested_copy: i32 = clone_def(mut sers, nested_idx)
+        if ctor.category == KIND_POINTER {
+            let nested_name: str = sers.defs[nested_copy.to_u64()].name.clone()
+            let pdec: DecoderKind = if nested_name == "CCSGameModeRules" { DecoderKind.GameModeRules } else { DecoderKind.Boolean }
+            let node_i: u32 = sers.nodes.len().to_u32()
+            sers.nodes.push(new_node(KIND_POINTER, pdec, 0u32, 0u32, nested_copy, "", ""))
+            element_node = node_i
+        } else {
+            let node_i: u32 = sers.nodes.len().to_u32()
+            sers.nodes.push(new_node(KIND_SERIALIZER, DecoderKind.Boolean, 0u32, 0u32, nested_copy, "", ""))
+            element_node = node_i
+        }
+    } else {
+        let node_i: u32 = sers.nodes.len().to_u32()
+        let n = new_node(KIND_VALUE, ctor.decoder, ctor.qf_idx, 0u32, -1i32, ctor.var_name, "")
+        n.full_name = ctor.var_name.clone()
+        sers.nodes.push(n)
+        element_node = node_i
+    }
+    let root_node: u32 = element_node
+    if ctor.category == KIND_ARRAY {
+        let node_i: u32 = sers.nodes.len().to_u32()
+        sers.nodes.push(new_node(KIND_ARRAY, DecoderKind.Unsigned, 0u32, element_node, -1i32, "", ctor.element_base))
+        root_node = node_i
+    } else if ctor.category == KIND_VECTOR {
+        let node_i: u32 = sers.nodes.len().to_u32()
+        sers.nodes.push(new_node(KIND_VECTOR, DecoderKind.Unsigned, 0u32, element_node, -1i32, "", ctor.element_base))
+        root_node = node_i
+    }
+    root_node
 }
 
 pub fn Serializers.from_flattened(msg: CSVCMsg_FlattenedSerializer) -> Serializers fails { DemoParserError } {
     let qf: Vec<QuantizedFloat> = []
-    let ctors: Vec<CtorField> = build_ctor_fields(msg, mut qf)
-    let defs: Vec<SerDef> = Vec.with_capacity(msg.serializers.len())
-    let nodes: Vec<FieldNode> = Vec.with_capacity(msg.fields.len() * 2u64 + 64u64)
-    let by_name: Map<str, i32> = Map.with_capacity<str, i32>(msg.serializers.len())
-    let field_roots: Vec<u32> = Vec.with_capacity(msg.fields.len())
-    for _ in 0u64..msg.fields.len() {
-        field_roots.push(0xffff_ffffu32)
+    let ctors: Vec<CtorField> = build_ctor_fields(msg, mut qf)?
+    let sers = Serializers {
+        defs: []
+        nodes: Vec.with_capacity(msg.fields.len() * 2u64 + 64u64)
+        qf
+        by_name: new_serializer_map()
+        top_defs: []
     }
-    let sers = Serializers { defs, nodes, qf, by_name }
+    let templates: Vec<u32> = Vec.with_capacity(msg.fields.len())
+    for _ in 0u64..msg.fields.len() {
+        templates.push(0xffff_ffffu32)
+    }
     for si in 0u64..msg.serializers.len() {
         let ser_msg = msg.serializers[si]
-        let ser_name: str = symbol_at(msg.symbols, ser_msg.serializer_name_sym ?? 0i32)
-        let ser_idx: i32 = sers.defs.len().to_i32()
+        let ser_name: str = symbol_at(msg.symbols, ser_msg.serializer_name_sym ?? 0i32)?
         let ser_fields: Vec<u32> = Vec.with_capacity(ser_msg.fields_index.len())
         for fi in 0u64..ser_msg.fields_index.len() {
             let fidx_raw: i32 = ser_msg.fields_index[fi]
@@ -588,43 +751,17 @@ pub fn Serializers.from_flattened(msg: CSVCMsg_FlattenedSerializer) -> Serialize
                 fail DemoParserError.MalformedMessage
             }
             let fidx: u64 = fidx_raw.to_u64()
-            let root_node: u32 = field_roots[fidx]
-            if root_node == 0xffff_ffffu32 {
-                let ctor = ctors[fidx].clone()
-                let element_node: u32 = 0u32
-                if ctor.serializer_name is .Some(sname) {
-                    let nested_idx: i32 = match sers.by_name.lookup_str(sname) { .Some(v) => v, .None => fail DemoParserError.MalformedMessage }
-                    let n = new_node(KIND_SERIALIZER, DecoderKind.Boolean, 0u32, 0u32, nested_idx, "")
-                    if ctor.category == KIND_POINTER {
-                        let pdec: DecoderKind = if sers.defs[nested_idx.to_u64()].name == "CCSGameModeRules" { DecoderKind.GameModeRules } else { DecoderKind.Boolean }
-                        n.kind = KIND_POINTER
-                        n.decoder = pdec
-                    }
-                    let node_i: u32 = sers.nodes.len().to_u32()
-                    sers.nodes.push(n)
-                    element_node = node_i
-                } else {
-                    let node_i: u32 = sers.nodes.len().to_u32()
-                    sers.nodes.push(new_node(KIND_VALUE, ctor.decoder, ctor.qf_idx, 0u32, -1i32, ctor.var_name))
-                    element_node = node_i
-                }
-                if ctor.category == KIND_ARRAY {
-                    let node_i: u32 = sers.nodes.len().to_u32()
-                    sers.nodes.push(new_node(KIND_ARRAY, DecoderKind.Unsigned, 0u32, element_node, -1i32, ""))
-                    root_node = node_i
-                } else if ctor.category == KIND_VECTOR {
-                    let node_i: u32 = sers.nodes.len().to_u32()
-                    sers.nodes.push(new_node(KIND_VECTOR, DecoderKind.Unsigned, 0u32, element_node, -1i32, ""))
-                    root_node = node_i
-                } else {
-                    root_node = element_node
-                }
-                field_roots[fidx] = root_node
+            if templates[fidx] == 0xffff_ffffu32 {
+                let tmpl: u32 = build_field_occurrence(mut sers, ctors, fidx)?
+                templates[fidx] = tmpl
             }
+            let root_node: u32 = clone_node(mut sers, templates[fidx])
             ser_fields.push(root_node)
         }
+        let ser_idx: i32 = sers.defs.len().to_i32()
         sers.defs.push(SerDef { name: ser_name.clone(), fields: ser_fields })
         sers.by_name.insert(ser_name, ser_idx)
+        sers.top_defs.push(ser_idx)
     }
     sers
 }
@@ -646,6 +783,10 @@ pub struct NeededEntry {
     pub path: [i32; 7]
     pub last: u8
     pub slot: u8
+    pub prop_id: u32
+    pub wild: u8
+    pub index: u16
+    pub decoder: DecoderKind
 }
 
 pub struct NeededClass {
@@ -654,6 +795,7 @@ pub struct NeededClass {
     pub entries: Vec<NeededEntry>
 }
 
+pub const SLOT_NONE: u8 = 255u8
 pub const SLOT_CELL_X: u8 = 0u8
 pub const SLOT_OFF_X: u8 = 1u8
 pub const SLOT_CELL_Y: u8 = 2u8
@@ -671,6 +813,9 @@ pub const DEC_U32: u8 = 1u8
 pub const DEC_I32: u8 = 2u8
 pub const DEC_F32: u8 = 3u8
 pub const DEC_U64: u8 = 4u8
+pub const DEC_BOOL: u8 = 5u8
+pub const DEC_VEC3: u8 = 6u8
+pub const DEC_STRING: u8 = 7u8
 
 @derive(Copy)
 pub struct DecodedValue {
@@ -679,6 +824,19 @@ pub struct DecodedValue {
     pub i32v: i32
     pub f32v: f32
     pub u64v: u64
+    pub bv: bool
+    pub vec: [f32; 3]
+    pub len: u32
+}
+
+@derive(Copy)
+pub struct FieldInfo {
+    pub decoder: DecoderKind
+    pub should_parse: bool
+    pub prop_id: u32
+    pub vec_index: i64
+    pub vec_size: bool
+    pub vec_bytes: bool
 }
 
 pub fn empty_path_bound() -> PathBound {
@@ -732,14 +890,16 @@ fn path_with(path: [i32; 7], at: u8, value: i32) -> [i32; 7] {
     out
 }
 
-priv fn push_needed_entry(mut entries: Vec<NeededEntry>, path: [i32; 7], len: u8, full: str) {
+priv fn push_needed_entry(mut entries: Vec<NeededEntry>, path: [i32; 7], len: u8, full: str, prop_id: u32, wild: u8, decoder: DecoderKind) {
     let slot: i32 = slot_for_name(full)
-    if slot >= 0i32 && len > 0u8 && len <= 7u8 {
-        entries.push(NeededEntry { path, last: len - 1u8, slot: slot.to_u8() })
+    if len > 0u8 && len <= 7u8 {
+        let slot_u: u8 = if slot >= 0i32 { slot.to_u8() } else { SLOT_NONE }
+        let idx: u16 = entries.len().to_u16()
+        entries.push(NeededEntry { path, last: len - 1u8, slot: slot_u, prop_id, wild, index: idx, decoder })
     }
 }
 
-priv fn walk_ser_needed(ser_idx: i32, prefix: str, path: [i32; 7], depth: u8, sers: Serializers, mut entries: Vec<NeededEntry>) {
+priv fn walk_ser_needed_legacy(ser_idx: i32, prefix: str, path: [i32; 7], depth: u8, sers: Serializers, mut entries: Vec<NeededEntry>) {
     if ser_idx < 0i32 || ser_idx.to_u64() >= sers.defs.len() {
         return
     }
@@ -752,19 +912,19 @@ priv fn walk_ser_needed(ser_idx: i32, prefix: str, path: [i32; 7], depth: u8, se
         let node = sers.nodes[def.fields[i].to_u64()]
         if node.kind == KIND_VALUE {
             let full: str = "${prefix}.${node.var_name}"
-            push_needed_entry(mut entries, p2, depth + 1u8, full)
+            push_needed_entry(mut entries, p2, depth + 1u8, full, node.prop_id, 0u8, node.decoder)
         } else if node.kind == KIND_POINTER || node.kind == KIND_SERIALIZER {
             let nested_idx: i32 = node.ser_idx
             if nested_idx >= 0i32 && nested_idx.to_u64() < sers.defs.len() {
                 let nested_name: str = sers.defs[nested_idx.to_u64()].name.clone()
                 let nested_prefix: str = "${prefix}.${nested_name}"
-                walk_ser_needed(nested_idx, nested_prefix, p2, depth + 1u8, sers, mut entries)
+                walk_ser_needed_legacy(nested_idx, nested_prefix, p2, depth + 1u8, sers, mut entries)
             }
         } else if node.kind == KIND_ARRAY || node.kind == KIND_VECTOR {
             let inner = sers.nodes[node.inner.to_u64()]
             if inner.kind == KIND_VALUE {
                 let full: str = "${prefix}.${inner.var_name}"
-                push_needed_entry(mut entries, p2, depth + 1u8, full)
+                push_needed_entry(mut entries, p2, depth + 1u8, full, inner.prop_id, 0u8, inner.decoder)
             }
         }
     }
@@ -791,13 +951,7 @@ fn path_cmp(a: [i32; 7], alen: u8, b: [i32; 7], blen: u8) -> i32 {
     0i32
 }
 
-pub fn build_needed_class(sers: Serializers, root_ser: i32) -> NeededClass {
-    let entries: Vec<NeededEntry> = []
-    if root_ser >= 0i32 && root_ser.to_u64() < sers.defs.len() {
-        let prefix: str = sers.defs[root_ser.to_u64()].name.clone()
-        let zero_path: [i32; 7] = [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32]
-        walk_ser_needed(root_ser, prefix, zero_path, 0u8, sers, mut entries)
-    }
+priv fn bound_from_entries(move entries: Vec<NeededEntry>) -> NeededClass {
     let bound: PathBound = empty_path_bound()
     let has_best: bool = false
     for i in 0u64..entries.len() {
@@ -813,6 +967,124 @@ pub fn build_needed_class(sers: Serializers, root_ser: i32) -> NeededClass {
     NeededClass { has_needed, bound, entries }
 }
 
+pub fn build_needed_class(sers: Serializers, root_ser: i32) -> NeededClass {
+    let entries: Vec<NeededEntry> = []
+    if root_ser >= 0i32 && root_ser.to_u64() < sers.defs.len() {
+        let prefix: str = sers.defs[root_ser.to_u64()].name.clone()
+        let zero_path: [i32; 7] = [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32]
+        walk_ser_needed_legacy(root_ser, prefix, zero_path, 0u8, sers, mut entries)
+    }
+    bound_from_entries(move entries)
+}
+
+priv fn record_needed_entry(
+    mut entries: Vec<NeededEntry>,
+    path: [i32; 7],
+    last: u8,
+    wild: u8,
+    node: FieldNode,
+    prop_id: u32,
+    mut best: [i32; 7],
+    mut best_len: u8,
+    mut has_best: bool
+) {
+    let slot: i32 = slot_for_name(node.full_name)
+    let slot_u: u8 = if slot >= 0i32 { slot.to_u8() } else { SLOT_NONE }
+    let idx: u16 = entries.len().to_u16()
+    entries.push(NeededEntry { path, last, slot: slot_u, prop_id, wild, index: idx, decoder: node.decoder })
+    let elen: u8 = last + 1u8
+    if !has_best || path_cmp(path, elen, best, best_len) > 0i32 {
+        best = path
+        best_len = elen
+        has_best = true
+    }
+}
+
+priv fn walk_node_needed(
+    mut entries: Vec<NeededEntry>,
+    mut best: [i32; 7],
+    mut best_len: u8,
+    mut has_best: bool,
+    mut overflow: bool,
+    sers: Serializers,
+    needed: NeededSet,
+    node_idx: u32,
+    path: [i32; 7],
+    wild: u8,
+    depth: u8
+) {
+    let node = sers.nodes[node_idx.to_u64()]
+    if node.kind == KIND_VALUE {
+        if needed.contains(node.prop_id) {
+            if depth < 7u8 {
+                record_needed_entry(mut entries, path, depth, wild, node, node.prop_id, mut best, mut best_len, mut has_best)
+            } else {
+                overflow = true
+            }
+        }
+    } else if node.kind == KIND_ARRAY || node.kind == KIND_VECTOR {
+        if depth + 1u8 < 7u8 {
+            let before: u64 = entries.len()
+            let p2: [i32; 7] = path_with(path, depth + 1u8, 2147483647i32)
+            let w2: u8 = wild | (1u8 << (depth + 1u8))
+            walk_node_needed(mut entries, mut best, mut best_len, mut has_best, mut overflow, sers, needed, node.inner, p2, w2, depth + 1u8)
+            let inner_node = sers.nodes[node.inner.to_u64()]
+            if node.kind == KIND_VECTOR && inner_node.kind == KIND_VALUE && needed.contains(inner_node.prop_id) && entries.len() > before {
+                let shared = entries[before]
+                entries.push(NeededEntry {
+                    path
+                    last: depth
+                    slot: shared.slot
+                    prop_id: inner_node.prop_id
+                    wild
+                    index: shared.index
+                    decoder: node.decoder
+                })
+            }
+        } else {
+            overflow = true
+        }
+    } else if node.kind == KIND_SERIALIZER || node.kind == KIND_POINTER {
+        let si: i32 = node.ser_idx
+        if si >= 0i32 && si.to_u64() < sers.defs.len() {
+            if depth + 1u8 < 7u8 {
+                let def = sers.defs[si.to_u64()]
+                for i in 0u64..def.fields.len() {
+                    let p2: [i32; 7] = path_with(path, depth + 1u8, i.to_i32())
+                    walk_node_needed(mut entries, mut best, mut best_len, mut has_best, mut overflow, sers, needed, def.fields[i], p2, wild, depth + 1u8)
+                }
+            } else {
+                overflow = true
+            }
+        }
+    }
+}
+
+pub fn build_needed_class_for_ids(sers: Serializers, root_ser: i32, needed: NeededSet) -> NeededClass {
+    let entries: Vec<NeededEntry> = []
+    let best: [i32; 7] = [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32]
+    let best_len: u8 = 0u8
+    let has_best: bool = false
+    let overflow: bool = false
+    if root_ser >= 0i32 && root_ser.to_u64() < sers.defs.len() {
+        let def = sers.defs[root_ser.to_u64()]
+        let zero_path: [i32; 7] = [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32]
+        for i in 0u64..def.fields.len() {
+            let p: [i32; 7] = path_with(zero_path, 0u8, i.to_i32())
+            walk_node_needed(mut entries, mut best, mut best_len, mut has_best, mut overflow, sers, needed, def.fields[i], p, 0u8, 0u8)
+        }
+    }
+    if overflow {
+        return NeededClass {
+            has_needed: entries.len() > 0u64
+            bound: PathBound { path: [2147483647i32, 2147483647i32, 2147483647i32, 2147483647i32, 2147483647i32, 2147483647i32, 2147483647i32], len: 7u8 }
+            entries
+        }
+    }
+    let bound = PathBound { path: best, len: best_len }
+    NeededClass { has_needed: entries.len() > 0u64, bound, entries }
+}
+
 pub fn PathBound.is_past(bound: PathBound, fp: FieldPath) -> bool {
     let n: u8 = fp.last + 1u8
     let m: u8 = if n < bound.len { n } else { bound.len }
@@ -826,11 +1098,14 @@ pub fn PathBound.is_past(bound: PathBound, fp: FieldPath) -> bool {
     n > bound.len
 }
 
-pub fn find_needed_slot(needed: NeededClass, fp: FieldPath) -> i32 {
+pub fn find_needed_entry(needed: NeededClass, fp: FieldPath) -> Option<NeededEntry> {
     for i in 0u64..needed.entries.len() {
         let e = needed.entries[i]
         if e.last == fp.last {
             let ok: bool = for k in 0u8..=e.last {
+                if (e.wild & (1u8 << k)) != 0u8 {
+                    continue
+                }
                 if e.path[k.to_u64()] != fp.path[k.to_u64()] {
                     break false
                 }
@@ -838,8 +1113,17 @@ pub fn find_needed_slot(needed: NeededClass, fp: FieldPath) -> i32 {
                 true
             }
             if ok {
-                return e.slot.to_i32()
+                return .Some(e)
             }
+        }
+    }
+    .None
+}
+
+pub fn find_needed_slot(needed: NeededClass, fp: FieldPath) -> i32 {
+    if find_needed_entry(needed, fp) is .Some(e) {
+        if e.slot != SLOT_NONE {
+            return e.slot.to_i32()
         }
     }
     -1i32
@@ -858,8 +1142,7 @@ pub fn find_field_node(sers: Serializers, root_ser: i32, fp: FieldPath) -> u32 f
         fail DemoParserError.IllegalPathOp
     }
     let node_first: u32 = def0.fields[idx0.to_u64()]
-    let node_idx: u32 = node_first
-    let cur_node: u32 = node_idx
+    let cur_node: u32 = node_first
     let i: u8 = 1u8
     while i <= fp.last {
         let node = sers.nodes[cur_node.to_u64()]
@@ -902,6 +1185,153 @@ pub fn node_qf_idx(sers: Serializers, node_idx: u32) -> u32 {
     sers.nodes[node_idx.to_u64()].qf_idx
 }
 
+pub fn get_decoder_from_field(sers: Serializers, node_idx: u32) -> DecoderKind fails { DemoParserError } {
+    decoder_from_node(sers, node_idx)?
+}
+
+// Per-remappable-base element limits (valid element index < limit; MY_WEAPONS_OFFSET
+// maps element k to base + k + 1, so offsets 1..=limit). Observed maxima are from the
+// test_demo.dem packet-entity corpus.
+// MY_WEAPONS_OFFSET (64): CNetworkUtlVectorBase<CHandle<CBasePlayerWeapon>>; player weapon
+//   services hold at most 64 weapon entries; corpus max index 7.
+// WEAPON_SKIN_ID (32): CUtlVector<CEconItemAttribute> on item views; attribute lists cap at
+//   32 entries in the protocol; corpus max index 23.
+// GLOVE_PAINT_ID (32): same CEconItemAttribute list on CCSPlayerPawn.m_EconGloves; no glove
+//   attribute indices observed in the corpus.
+// GRENADE_AMMO_ID (32): m_iAmmo is fixed uint16[32]; corpus remap at index 14 (flashbang).
+// ITEM_PURCHASE_COUNT (32): CUtlVectorEmbeddedNetworkVar<WeaponPurchaseCount_t>; a buy window
+//   has primary/secondary/armor/kit/four grenades plus spares; corpus max index 6.
+// ITEM_PURCHASE_DEF_IDX (32): CUtlVectorEmbeddedNetworkVar<SellbackPurchaseEntry_t>; corpus
+//   max index 13.
+// ITEM_PURCHASE_COST (32): same sellback vector; corpus max index 13.
+// ITEM_PURCHASE_HANDLE (32): same sellback vector; corpus max index 13.
+// ITEM_PURCHASE_NEW_DEF_IDX (32): same purchase-count vector; corpus max index 6.
+pub fn remap_base_limit(prop_id: u32) -> u32 {
+    if prop_id == MY_WEAPONS_OFFSET { return 64u32 }
+    if prop_id == WEAPON_SKIN_ID { return 32u32 }
+    if prop_id == GLOVE_PAINT_ID { return 32u32 }
+    if prop_id == GRENADE_AMMO_ID { return 32u32 }
+    if prop_id == ITEM_PURCHASE_COUNT { return 32u32 }
+    if prop_id == ITEM_PURCHASE_DEF_IDX { return 32u32 }
+    if prop_id == ITEM_PURCHASE_COST { return 32u32 }
+    if prop_id == ITEM_PURCHASE_HANDLE { return 32u32 }
+    if prop_id == ITEM_PURCHASE_NEW_DEF_IDX { return 32u32 }
+    0u32
+}
+
+pub fn remap_path_allowed(base_prop: u32, fp: FieldPath) -> bool {
+    let limit: u32 = remap_base_limit(base_prop)
+    if limit == 0u32 {
+        return true
+    }
+    if base_prop == MY_WEAPONS_OFFSET {
+        if fp.last == 1u8 {
+            return true
+        }
+        let idx: i32 = fp.path[2]
+        return idx >= 0i32 && idx.to_u64() < limit.to_u64()
+    }
+    if base_prop == WEAPON_SKIN_ID || base_prop == GLOVE_PAINT_ID {
+        let idx: i32 = fp.path[1]
+        return idx >= 0i32 && idx.to_u64() < limit.to_u64()
+    }
+    if base_prop == GRENADE_AMMO_ID {
+        let idx: i32 = fp.path[2]
+        return idx >= 0i32 && idx.to_u64() < limit.to_u64()
+    }
+    if fp.path[1] == 1i32 {
+        return true
+    }
+    let idx: i32 = fp.path[2]
+    idx >= 0i32 && idx.to_u64() < limit.to_u64()
+}
+
+pub fn remap_prop_allowed(base_prop: u32, effective_prop: u32) -> bool {
+    let limit: u32 = remap_base_limit(base_prop)
+    if limit == 0u32 || effective_prop == base_prop {
+        return true
+    }
+    if base_prop == GRENADE_AMMO_ID {
+        return effective_prop == FLASHBANG_AMMO_ID
+    }
+    if effective_prop <= base_prop {
+        return false
+    }
+    let off: u64 = (effective_prop - base_prop).to_u64()
+    if base_prop == MY_WEAPONS_OFFSET {
+        return off >= 1u64 && off <= limit.to_u64()
+    }
+    off < limit.to_u64()
+}
+
+pub fn get_propinfo(sers: Serializers, node_idx: u32, fp: FieldPath) -> Option<FieldInfo> {
+    let node = sers.nodes[node_idx.to_u64()]
+    let fi: FieldInfo = if node.kind == KIND_VALUE {
+        let vec_idx: i64 = if node.collect_vec && node.vec_depth >= 0i8 && node.vec_depth.to_u8() <= fp.last {
+            fp.path[node.vec_depth.to_u8().to_u64()].to_i64()
+        } else {
+            -1i64
+        }
+        FieldInfo {
+            decoder: node.decoder
+            should_parse: node.should_parse
+            prop_id: node.prop_id
+            vec_index: vec_idx
+            vec_size: false
+            vec_bytes: node.vec_bytes
+        }
+    } else if node.kind == KIND_VECTOR {
+        let inner = sers.nodes[node.inner.to_u64()]
+        if inner.kind != KIND_VALUE {
+            return .None
+        }
+        let is_size: bool = inner.collect_vec && inner.vec_depth >= 0i8 && fp.last + 1u8 == inner.vec_depth.to_u8()
+        FieldInfo {
+            decoder: node.decoder
+            should_parse: inner.should_parse
+            prop_id: inner.prop_id
+            vec_index: -1i64
+            vec_size: is_size
+            vec_bytes: inner.vec_bytes
+        }
+    } else {
+        return .None
+    }
+    let out = fi
+    if out.prop_id == MY_WEAPONS_OFFSET {
+        if fp.last != 1u8 {
+            out.prop_id = MY_WEAPONS_OFFSET + fp.path[2].to_u32() + 1u32
+        }
+    }
+    if out.prop_id == WEAPON_SKIN_ID {
+        out.prop_id = WEAPON_SKIN_ID + fp.path[1].to_u32()
+    }
+    if out.prop_id == GLOVE_PAINT_ID {
+        out.prop_id = GLOVE_PAINT_ID + fp.path[1].to_u32()
+    }
+    if out.prop_id == GRENADE_AMMO_ID && fp.path[2] == 14i32 {
+        out.prop_id = FLASHBANG_AMMO_ID
+    }
+    if fp.path[1] != 1i32 {
+        if out.prop_id >= ITEM_PURCHASE_COUNT && out.prop_id < ITEM_PURCHASE_COUNT + FLATTENED_VEC_MAX_LEN {
+            out.prop_id = ITEM_PURCHASE_COUNT + fp.path[2].to_u32()
+        }
+        if out.prop_id >= ITEM_PURCHASE_DEF_IDX && out.prop_id < ITEM_PURCHASE_DEF_IDX + FLATTENED_VEC_MAX_LEN {
+            out.prop_id = ITEM_PURCHASE_DEF_IDX + fp.path[2].to_u32()
+        }
+        if out.prop_id >= ITEM_PURCHASE_COST && out.prop_id < ITEM_PURCHASE_COST + FLATTENED_VEC_MAX_LEN {
+            out.prop_id = ITEM_PURCHASE_COST + fp.path[2].to_u32()
+        }
+        if out.prop_id >= ITEM_PURCHASE_HANDLE && out.prop_id < ITEM_PURCHASE_HANDLE + FLATTENED_VEC_MAX_LEN {
+            out.prop_id = ITEM_PURCHASE_HANDLE + fp.path[2].to_u32()
+        }
+        if out.prop_id >= ITEM_PURCHASE_NEW_DEF_IDX && out.prop_id < ITEM_PURCHASE_NEW_DEF_IDX + FLATTENED_VEC_MAX_LEN {
+            out.prop_id = ITEM_PURCHASE_NEW_DEF_IDX + fp.path[2].to_u32()
+        }
+    }
+    .Some(out)
+}
+
 fn popcount3(v: u32) -> u32 {
     let a: u32 = if (v & 1u32) != 0u32 { 1u32 } else { 0u32 }
     let b: u32 = if (v & 2u32) != 0u32 { 1u32 } else { 0u32 }
@@ -922,7 +1352,7 @@ pub fn skip_value(mut r: Bitreader, dec: DecoderKind, qf_idx: u32, qfs: Vec<Quan
         r.skip(64u32)
     } else if dec is DecoderKind.Qangle3 { bits } {
         r.skip(3u32 * bits.to_u32())
-    } else if dec is DecoderKind.Unsigned || dec is DecoderKind.FloatSimulationTime || dec is DecoderKind.Signed || dec is DecoderKind.Ammo {
+    } else if dec is DecoderKind.Unsigned || dec is DecoderKind.FloatSimulationTime || dec is DecoderKind.Signed || dec is DecoderKind.Ammo || dec is DecoderKind.CentityHandle || dec is DecoderKind.Base {
         r.skip_varint()
     } else if dec is DecoderKind.QanglePres {
         let present: u32 = r.read_nbits(3u32)
@@ -944,7 +1374,7 @@ pub fn skip_value(mut r: Bitreader, dec: DecoderKind, qf_idx: u32, qfs: Vec<Quan
         }
     } else if dec is DecoderKind.BinaryBlock {
         let n: u32 = r.read_varint()
-        let bits: u32 = if n > 536_870_911u32 { 0xffff_ffffu32 } else { n * 8u32 }
+        let bits: u32 = std.u32.saturating_mul(n, 8u32)
         r.skip(bits)
     } else if dec is DecoderKind.FloatCoord {
         let _ = r.read_bit_coord()
@@ -987,9 +1417,65 @@ pub fn skip_value(mut r: Bitreader, dec: DecoderKind, qf_idx: u32, qfs: Vec<Quan
     }
 }
 
-pub fn decode_scalar(mut r: Bitreader, dec: DecoderKind, qf_idx: u32, qfs: Vec<QuantizedFloat>) -> DecodedValue fails { DemoParserError } {
-    let out = DecodedValue { kind: DEC_NONE, u32v: 0u32, i32v: 0i32, f32v: 0.0f32, u64v: 0u64 }
-    if dec is DecoderKind.Unsigned {
+fn decode_normal(mut r: Bitreader) -> f32 {
+    let is_neg: bool = r.read_boolean()
+    let len: u32 = r.read_nbits(11u32)
+    let denom: f64 = (1u32 << 11u32).to_f64()
+    let result: f32 = (len.to_f64() * (1.0f64 / denom - 1.0f64)).to_f32()
+    if is_neg {
+        -result
+    } else {
+        result
+    }
+}
+
+fn read_bit_coord_pres(mut r: Bitreader) -> f32 {
+    let bits: u32 = r.read_nbits(20u32)
+    (bits.to_f32() * 360.0f32) / 1048576.0f32 - 180.0f32
+}
+
+fn decode_into_string(mut r: Bitreader, mut out_bytes: Vec<u8>) -> u32 {
+    let base: u64 = out_bytes.len()
+    loop {
+        let c: u8 = r.read_nbits(8u32).to_u8()
+        if c == 0u8 {
+            break
+        }
+        out_bytes.push(c)
+    }
+    (out_bytes.len() - base).to_u32()
+}
+
+fn decode_binary_block(mut r: Bitreader, mut out_bytes: Vec<u8>) -> u32 fails { DemoParserError } {
+    let n: u32 = r.read_varint()
+    let n64: u64 = n.to_u64()
+    let remaining: u64 = r.bits_remaining()
+    if n64 * 8u64 > remaining {
+        let left: u64 = remaining / 8u64
+        let msg: str = "Failed to read message/command. bytes left in stream: ${left}, requested bytes: $n"
+        fail DemoParserError.FailedByteRead { msg }
+    }
+    let k: u64 = 0u64
+    while k < n64 {
+        let b: u8 = r.read_nbits(8u32).to_u8()
+        out_bytes.push(b)
+        k += 1u64
+    }
+    n
+}
+
+pub fn decode_value(mut r: Bitreader, dec: DecoderKind, qf_idx: u32, qfs: Vec<QuantizedFloat>, mut out_bytes: Vec<u8>) -> DecodedValue fails { DemoParserError } {
+    let out = DecodedValue {
+        kind: DEC_NONE
+        u32v: 0u32
+        i32v: 0i32
+        f32v: 0.0f32
+        u64v: 0u64
+        bv: false
+        vec: [0.0f32, 0.0f32, 0.0f32]
+        len: 0u32
+    }
+    if dec is DecoderKind.Unsigned || dec is DecoderKind.CentityHandle || dec is DecoderKind.Base {
         out.kind = DEC_U32
         out.u32v = r.read_varint()
         return out
@@ -1009,6 +1495,12 @@ pub fn decode_scalar(mut r: Bitreader, dec: DecoderKind, qf_idx: u32, qfs: Vec<Q
         return out
     }
     if dec is DecoderKind.Fixed64 {
+        let remaining: u64 = r.bits_remaining()
+        if remaining < 64u64 {
+            let left: u64 = remaining / 8u64
+            let msg: str = "Failed to read message/command. bytes left in stream: ${left}, requested bytes: 8"
+            fail DemoParserError.FailedByteRead { msg }
+        }
         out.kind = DEC_U64
         out.u64v = r.read_fixed64_le()?
         return out
@@ -1049,6 +1541,124 @@ pub fn decode_scalar(mut r: Bitreader, dec: DecoderKind, qf_idx: u32, qfs: Vec<Q
         out.f32v = r.read_bit_coord()
         return out
     }
-    skip_value(mut r, dec, qf_idx, qfs)?
+    if dec is DecoderKind.Boolean || dec is DecoderKind.Component {
+        out.kind = DEC_BOOL
+        out.bv = r.read_boolean()
+        out.u32v = if out.bv { 1u32 } else { 0u32 }
+        return out
+    }
+    if dec is DecoderKind.Ammo {
+        let ammo: u32 = r.read_varint()
+        out.kind = DEC_U32
+        out.u32v = if ammo > 0u32 { ammo - 1u32 } else { ammo }
+        return out
+    }
+    if dec is DecoderKind.String {
+        out.kind = DEC_STRING
+        let n: u32 = decode_into_string(mut r, mut out_bytes)
+        out.len = n
+        return out
+    }
+    if dec is DecoderKind.BinaryBlock {
+        out.kind = DEC_STRING
+        let n: u32 = decode_binary_block(mut r, mut out_bytes)?
+        out.len = n
+        return out
+    }
+    if dec is DecoderKind.Qangle3 { bits } {
+        out.kind = DEC_VEC3
+        for k in 0u64..3u64 {
+            out.vec[k] = std.f32.from_bits(r.read_nbits(bits.to_u32()))
+        }
+        return out
+    }
+    if dec is DecoderKind.QanglePitchYaw {
+        out.kind = DEC_VEC3
+        for k in 0u64..3u64 {
+            out.vec[k] = std.f32.from_bits(r.read_nbits(32u32))
+        }
+        return out
+    }
+    if dec is DecoderKind.QangleVar {
+        out.kind = DEC_VEC3
+        let has_x: bool = r.read_boolean()
+        let has_y: bool = r.read_boolean()
+        let has_z: bool = r.read_boolean()
+        if has_x {
+            out.vec[0] = r.read_bit_coord()
+        }
+        if has_y {
+            out.vec[1] = r.read_bit_coord()
+        }
+        if has_z {
+            out.vec[2] = r.read_bit_coord()
+        }
+        return out
+    }
+    if dec is DecoderKind.QanglePres {
+        out.kind = DEC_VEC3
+        let has_x: bool = r.read_boolean()
+        let has_y: bool = r.read_boolean()
+        let has_z: bool = r.read_boolean()
+        if has_x {
+            out.vec[0] = read_bit_coord_pres(mut r)
+        }
+        if has_y {
+            out.vec[1] = read_bit_coord_pres(mut r)
+        }
+        if has_z {
+            out.vec[2] = read_bit_coord_pres(mut r)
+        }
+        return out
+    }
+    if dec is DecoderKind.VectorNoscale {
+        out.kind = DEC_VEC3
+        for k in 0u64..3u64 {
+            out.vec[k] = std.f32.from_bits(r.read_nbits(32u32))
+        }
+        return out
+    }
+    if dec is DecoderKind.VectorFloatCoord {
+        out.kind = DEC_VEC3
+        for k in 0u64..3u64 {
+            out.vec[k] = r.read_bit_coord()
+        }
+        return out
+    }
+    if dec is DecoderKind.VectorNormal {
+        out.kind = DEC_VEC3
+        let has_x: bool = r.read_boolean()
+        let has_y: bool = r.read_boolean()
+        if has_x {
+            out.vec[0] = decode_normal(mut r)
+        }
+        if has_y {
+            out.vec[1] = decode_normal(mut r)
+        }
+        let neg_z: bool = r.read_boolean()
+        let prod_sum: f32 = out.vec[0] * out.vec[0] + out.vec[1] * out.vec[1]
+        if prod_sum < 1.0f32 {
+            out.vec[2] = std.f32.sqrt(1.0f32 - prod_sum)
+        } else {
+            out.vec[2] = 0.0f32
+        }
+        if neg_z {
+            out.vec[2] = -out.vec[2]
+        }
+        return out
+    }
+    if dec is DecoderKind.GameModeRules {
+        let b: bool = r.read_boolean()
+        let _idx: u32 = r.read_u_bit_var()
+        out.kind = DEC_BOOL
+        out.bv = b
+        out.u32v = if b { 1u32 } else { 0u32 }
+        return out
+    }
     out
+}
+
+pub fn decode_scalar(mut r: Bitreader, dec: DecoderKind, qf_idx: u32, qfs: Vec<QuantizedFloat>) -> DecodedValue fails { DemoParserError } {
+    let bytes: Vec<u8> = []
+    decode_value(mut r, dec, qf_idx, qfs, mut bytes)?
 }

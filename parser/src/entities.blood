@@ -11,6 +11,26 @@ pub struct PropValue {
     pub f32v: f32
 }
 
+@derive(Copy)
+pub struct EntityExtra {
+    pub prop_id: u32
+    pub vec_index: i64
+    pub present: bool
+    pub kind: u8
+    pub u32v: u32
+    pub i32v: i32
+    pub f32v: f32
+    pub u64v: u64
+    pub bv: bool
+    pub vec: [f32; 3]
+    pub len: u32
+    pub offset: u32
+}
+
+fn empty_extra() -> EntityExtra {
+    EntityExtra { prop_id: 0u32, vec_index: -1i64, present: false, kind: DEC_NONE, u32v: 0u32, i32v: 0i32, f32v: 0.0f32, u64v: 0u64, bv: false, vec: [0.0f32, 0.0f32, 0.0f32], len: 0u32, offset: 0u32 }
+}
+
 pub const PROP_SLOTS: u64 = 11u64
 
 pub struct EntityState {
@@ -18,6 +38,8 @@ pub struct EntityState {
     pub kind: u8
     pub cls_id: u32
     pub props: [PropValue; 11]
+    pub extra: Vec<EntityExtra>
+    pub extra_bytes: Vec<u8>
     pub name_len: u32
     pub name_bytes: [u8; 256]
 }
@@ -32,6 +54,8 @@ pub fn empty_entity() -> EntityState {
         kind: 0u8
         cls_id: 0u32
         props: [empty_prop(); 11]
+        extra: []
+        extra_bytes: []
         name_len: 0u32
         name_bytes: [0u8; 256]
     }
@@ -113,7 +137,7 @@ priv fn path_do_op(opcode: u8, mut r: Bitreader, mut fp: FieldPath) fails { Demo
         fp_push(mut fp, 0i32, false)?
     } else if opcode == 10u8 {
         fp_bump(mut fp, fp.last, r.read_ubit_var_fp().to_i32() + 2i32)?
-        fp_push(mut fp, r.read_ubit_var_fp().to_i32() + 1i32, true)?
+        fp_push(mut fp, r.read_ubit_var_fp().to_i32() + 1i32, false)?
     } else if opcode == 11u8 {
         fp_bump(mut fp, fp.last, r.read_nbits(3u32).to_i32() + 2i32)?
         fp_push(mut fp, r.read_nbits(3u32).to_i32() + 1i32, false)?
@@ -317,7 +341,164 @@ priv fn decode_name_into(mut r: Bitreader, mut ent: EntityState) fails { DemoPar
     ent.name_len = len.to_u32()
 }
 
-@budget(max_heap_allocs: 0)
+pub const MAX_COLLECTED_VEC_LEN: u64 = 65536u64
+
+priv fn store_extra_value(mut ent: EntityState, prop_id: u32, vec_index: i64, val: DecodedValue, base: u64) {
+    let found: i64 = -1i64
+    for i in 0u64..ent.extra.len() {
+        if ent.extra[i].prop_id == prop_id && ent.extra[i].vec_index == vec_index {
+            found = i.to_i64()
+            break
+        }
+    }
+    let entry = EntityExtra {
+        prop_id
+        vec_index
+        present: true
+        kind: val.kind
+        u32v: val.u32v
+        i32v: val.i32v
+        f32v: val.f32v
+        u64v: val.u64v
+        bv: val.bv
+        vec: val.vec
+        len: val.len
+        offset: base.to_u32()
+    }
+    if found >= 0i64 {
+        ent.extra[found.to_u64()] = entry
+    } else {
+        ent.extra.push(entry)
+    }
+}
+
+priv fn truncate_collected_extra(mut ent: EntityState, prop_id: u32, count: u64) {
+    for i in 0u64..ent.extra.len() {
+        let ex = ent.extra[i]
+        if ex.prop_id == prop_id && ex.vec_index >= 0i64 && ex.vec_index.to_u64() >= count {
+            ent.extra[i].present = false
+            ent.extra[i].kind = DEC_NONE
+            ent.extra[i].u32v = 0u32
+            ent.extra[i].i32v = 0i32
+            ent.extra[i].f32v = 0.0f32
+            ent.extra[i].u64v = 0u64
+            ent.extra[i].bv = false
+            ent.extra[i].len = 0u32
+            ent.extra[i].offset = 0u32
+        }
+    }
+}
+
+priv fn compact_extra_bytes(mut ent: EntityState) {
+    let old_len: u64 = ent.extra_bytes.len()
+    for i in 0u64..ent.extra.len() {
+        let ex = ent.extra[i]
+        if ex.present && ex.kind == DEC_STRING {
+            let off: u64 = ex.offset.to_u64()
+            let l: u64 = ex.len.to_u64()
+            if l > 0u64 && off + l <= old_len {
+                ent.extra[i].u32v = 1u32
+            } else {
+                ent.extra[i].u32v = 0u32
+                if l > 0u64 {
+                    ent.extra[i].len = 0u32
+                }
+            }
+        }
+    }
+    let written: u64 = 0u64
+    loop {
+        let best_i: i64 = -1i64
+        let best_off: u64 = 0u64
+        for i in 0u64..ent.extra.len() {
+            let ex = ent.extra[i]
+            if ex.present && ex.kind == DEC_STRING && ex.u32v == 1u32 {
+                let off: u64 = ex.offset.to_u64()
+                if best_i < 0i64 || off < best_off {
+                    best_i = i.to_i64()
+                    best_off = off
+                }
+            }
+        }
+        if best_i < 0i64 {
+            break
+        }
+        let bi: u64 = best_i.to_u64()
+        let ex = ent.extra[bi]
+        let src: u64 = ex.offset.to_u64()
+        let l: u64 = ex.len.to_u64()
+        let rem: u64 = old_len - written
+        let copy_len: u64 = if l <= rem { l } else { rem }
+        if copy_len > 0u64 && written != src {
+            if written < src {
+                let k: u64 = 0u64
+                while k < copy_len {
+                    ent.extra_bytes[written + k] = ent.extra_bytes[src + k]
+                    k += 1u64
+                }
+            } else {
+                let k: u64 = copy_len
+                while k > 0u64 {
+                    k -= 1u64
+                    ent.extra_bytes[written + k] = ent.extra_bytes[src + k]
+                }
+            }
+        }
+        ent.extra[bi].offset = written.to_u32()
+        ent.extra[bi].len = copy_len.to_u32()
+        ent.extra[bi].u32v = 2u32
+        written += copy_len
+    }
+    for i in 0u64..ent.extra.len() {
+        let ex = ent.extra[i]
+        if ex.present && ex.kind == DEC_STRING {
+            if ex.u32v == 2u32 {
+                ent.extra[i].u32v = 0u32
+            } else {
+                ent.extra[i].offset = written.to_u32()
+                ent.extra[i].len = 0u32
+                ent.extra[i].u32v = 0u32
+            }
+        }
+    }
+    ent.extra_bytes.truncate(written)
+}
+
+priv fn decode_fields_list_budgeted(
+    mut r: Bitreader,
+    sers: Serializers,
+    mut paths: Vec<FieldPath>,
+    huf: [u8],
+    root_ser: i32,
+    mut seen: Vec<u8>
+) -> DecodeOutcome fails { DemoParserError } {
+    let max_path: [i32; 7] = [2147483647i32, 2147483647i32, 2147483647i32, 2147483647i32, 2147483647i32, 2147483647i32, 2147483647i32]
+    let bound = PathBound { path: max_path, len: 7u8 }
+    let parsed: PathParseOutcome = parse_paths_bounded(mut r, bound, huf, mut paths)?
+    if parsed.last_relevant < 0i32 {
+        let out = DecodeOutcome { last_relevant: -1i32, any_path: parsed.any_path, n_decoded: 0u32, connect_touched: false }
+        return out
+    }
+    let last_i: u64 = parsed.last_relevant.to_u64()
+    let i: u64 = 0u64
+    let n_decoded: u32 = 0u32
+    while i <= last_i {
+        let fp: FieldPath = paths[i]
+        let node_idx: u32 = find_field_node(sers, root_ser, fp)?
+        let node = sers.nodes[node_idx.to_u64()]
+        if node.kind == KIND_VALUE && node.listen_emit {
+            seen[node_idx.to_u64()] = 1u8
+        }
+        let decoder: DecoderKind = decoder_from_node(sers, node_idx)?
+        let qf_idx: u32 = node_qf_idx(sers, node_idx)
+        skip_value(mut r, decoder, qf_idx, sers.qf)?
+        n_decoded += 1u32
+        i += 1u64
+    }
+    let out = DecodeOutcome { last_relevant: parsed.last_relevant, any_path: parsed.any_path, n_decoded, connect_touched: false }
+    out
+}
+
 priv fn decode_fields_budgeted(
     mut r: Bitreader,
     mut ent: EntityState,
@@ -341,17 +522,19 @@ priv fn decode_fields_budgeted(
         let fp: FieldPath = paths[i]
         let node_idx: u32 = find_field_node(sers, root_ser, fp)?
         let decoder: DecoderKind = decoder_from_node(sers, node_idx)?
-        let slot: i32 = find_needed_slot(needed, fp)
-        if slot >= 0i32 {
-            let slot_u: u64 = slot.to_u64()
-            if slot_u == SLOT_NAME.to_u64() {
+        let entry_opt = find_needed_entry(needed, fp)
+        if entry_opt is .Some(entry) {
+            let slot: i32 = if entry.slot != SLOT_NONE { entry.slot.to_i32() } else { -1i32 }
+            if slot == SLOT_NAME.to_i32() {
+                let slot_u: u64 = slot.to_u64()
                 decode_name_into(mut r, mut ent)?
                 ent.props[slot_u].present = true
                 ent.props[slot_u].kind = DEC_NONE
                 if !is_baseline && ent.kind == 1u8 {
                     connect_touched = true
                 }
-            } else {
+            } else if slot >= 0i32 {
+                let slot_u: u64 = slot.to_u64()
                 let qf_idx: u32 = node_qf_idx(sers, node_idx)
                 let val: DecodedValue = decode_scalar(mut r, decoder, qf_idx, sers.qf)?
                 ent.props[slot_u].present = true
@@ -369,6 +552,48 @@ priv fn decode_fields_budgeted(
                 }
                 if !is_baseline && ent.kind == 1u8 && (slot_u >= SLOT_TEAMNUM.to_u64() && slot_u <= SLOT_PAWN.to_u64()) {
                     connect_touched = true
+                }
+            } else {
+                let qf_idx: u32 = node_qf_idx(sers, node_idx)
+                if decoder is DecoderKind.String || decoder is DecoderKind.BinaryBlock {
+                    let cap: u64 = std.Vec.cap(ent.extra_bytes)
+                    if cap > 0u64 && ent.extra_bytes.len() + 4096u64 > cap {
+                        compact_extra_bytes(mut ent)
+                    }
+                }
+                let base: u64 = ent.extra_bytes.len()
+                let val: DecodedValue = decode_value(mut r, decoder, qf_idx, sers.qf, mut ent.extra_bytes)?
+                let fi_opt = get_propinfo(sers, node_idx, fp)
+                let effective_prop: u32 = match fi_opt {
+                    .Some(fi) => fi.prop_id
+                    .None => entry.prop_id
+                }
+                let raw_vec_index: i64 = match fi_opt {
+                    .Some(fi) => fi.vec_index
+                    .None => -1i64
+                }
+                let is_vec_size: bool = match fi_opt {
+                    .Some(fi) => fi.vec_size
+                    .None => false
+                }
+                if !remap_path_allowed(entry.prop_id, fp) || !remap_prop_allowed(entry.prop_id, effective_prop) {
+                    fail DemoParserError.MalformedMessage
+                }
+                let vec_index: i64 = if raw_vec_index >= 0i64 {
+                    if raw_vec_index.to_u64() >= MAX_COLLECTED_VEC_LEN {
+                        fail DemoParserError.MalformedMessage
+                    }
+                    raw_vec_index
+                } else if raw_vec_index == -1i64 {
+                    -1i64
+                } else {
+                    fail DemoParserError.MalformedMessage
+                }
+                store_extra_value(mut ent, effective_prop, vec_index, val, base)
+                if is_vec_size && val.kind == DEC_U32 {
+                    let n: u64 = val.u32v.to_u64()
+                    let count: u64 = if n > MAX_COLLECTED_VEC_LEN { MAX_COLLECTED_VEC_LEN } else { n }
+                    truncate_collected_extra(mut ent, effective_prop, count)
                 }
             }
             n_decoded += 1u32
@@ -412,9 +637,14 @@ pub struct RestrictedResult {
     pub stream: EntitySparseStream
     pub ticks: Vec<u32>
     pub stats: ParseStats
+    pub uniq_prop_names: Vec<str>
 }
 
 pub struct ParserState {
+    pub config: PropConfig,
+    pub pc: PropController,
+    pub needed: NeededSet,
+    pub prop_seen: Vec<u8>,
     pub ser: Serializers,
     pub cls_len: u32,
     pub cls_root_ser: Vec<i32>,
@@ -447,6 +677,10 @@ pub const PATH_SLOTS: u64 = 16384u64
 pub const ENTITY_INITIAL: u64 = 1024u64
 
 pub fn ParserState.new(huf_bytes: [u8]) -> ParserState {
+    ParserState.new_with_config(huf_bytes, default_prop_config())
+}
+
+pub fn ParserState.new_with_config(huf_bytes: [u8], config: PropConfig) -> ParserState {
     let huf: Vec<u8> = Vec.with_capacity(262144u64)
     huf.push_bytes(huf_bytes)
     if huf.len() > 262144u64 {
@@ -464,7 +698,13 @@ pub fn ParserState.new(huf_bytes: [u8]) -> ParserState {
     for _ in 0u64..ENTITY_INITIAL {
         entities.push(empty_entity())
     }
+    let pc = PropController.new([], [], Map.new<str, PropStateValue>(), Map.new<str, str>(), PropFlags { needs_velocity: false, parse_projectiles: false, parse_weapons: false, vector_props_as_lists: false }, [])
+    let needed = compute_needed(pc, config)
     ParserState {
+        config: config.clone()
+        pc
+        needed
+        prop_seen: []
         ser: Serializers.new_empty()
         cls_len: 0u32
         cls_root_ser: []
@@ -504,7 +744,17 @@ pub fn ParserState.new_seeded(shared: ParserState) -> ParserState {
     for _ in 0u64..ENTITY_INITIAL {
         entities.push(empty_entity())
     }
+    let prop_seen: Vec<u8> = Vec.with_capacity(if shared.config.list_props { shared.ser.nodes.len() } else { 0u64 })
+    if shared.config.list_props {
+        for _ in 0u64..shared.ser.nodes.len() {
+            prop_seen.push(0u8)
+        }
+    }
     ParserState {
+        config: shared.config.clone()
+        pc: shared.pc.clone()
+        needed: shared.needed.clone()
+        prop_seen
         ser: shared.ser.clone()
         cls_len: shared.cls_len
         cls_root_ser: shared.cls_root_ser.clone()
@@ -599,6 +849,43 @@ priv fn load_sendtables_payload(mut st: ParserState, payload: [u8]) fails { Demo
     let inner = data[ptr..ptr + n64]
     let msg: CSVCMsg_FlattenedSerializer = try { CSVCMsg_FlattenedSerializer.decode(inner, proto.Options.standard())? } catch { _e => fail DemoParserError.MalformedMessage }
     st.ser = Serializers.from_flattened(msg)?
+    let needs_vel: bool = PropConfig.needs_velocity_flag(st.config)
+    let wanted_player = st.config.wanted_player_props.clone()
+    if needs_vel {
+        for extra_prop in ["X", "Y", "Z"] {
+            if !vec_has_str(wanted_player, extra_prop) {
+                wanted_player.push(extra_prop.clone())
+            }
+        }
+    }
+    let wanted_other = st.config.wanted_other_props.clone()
+    let wanted_states = st.config.wanted_prop_states.clone()
+    let og_names = st.config.real_name_to_og_name.clone()
+    let wanted_evs = st.config.wanted_events.clone()
+    let flags = PropFlags {
+        needs_velocity: needs_vel
+        parse_projectiles: st.config.parse_projectiles
+        parse_weapons: st.config.parse_weapons
+        vector_props_as_lists: st.config.vector_props_as_lists
+    }
+    let pc = PropController.new(
+        move wanted_player,
+        move wanted_other,
+        move wanted_states,
+        move og_names,
+        flags,
+        move wanted_evs,
+    )
+    st.pc = pc
+    attach_prop_controller(mut st.pc, mut st.ser)
+    mark_listen_fields(mut st.ser)
+    st.pc.set_custom_propinfos()
+    st.needed = compute_needed(st.pc, st.config)
+    let seen: Vec<u8> = Vec.with_capacity(st.ser.nodes.len())
+    for _ in 0u64..st.ser.nodes.len() {
+        seen.push(0u8)
+    }
+    st.prop_seen = seen
 }
 
 priv fn load_class_info_payload(mut st: ParserState, payload: [u8]) fails { DemoParserError } {
@@ -651,15 +938,13 @@ priv fn load_class_info_payload(mut st: ParserState, payload: [u8]) fails { Demo
                 false
             }
             if !already {
-                if st.ser.by_name.lookup_str(nm) is .Some(si) {
+                if st.ser.by_name.get_cloned_str(nm) is .Some(si) {
                     used.push(nm.clone())
                     root_ser = si
                     if nm == "CCSPlayerController" {
                         kind = 1u8
                     }
-                    if nm == "CCSPlayerPawn" || nm == "CCSPlayerController" {
-                        needed = build_needed_class(st.ser, si)
-                    }
+                    needed = build_needed_class_for_ids(st.ser, si, st.needed)
                 }
             }
         }
@@ -905,7 +1190,25 @@ priv fn create_new_entity(mut st: ParserState, mut r: Bitreader, entity_id: i32)
     st.entities[idx].kind = kind
     st.entities[idx].cls_id = cls_id
     empty_props_reset(mut st.entities[idx])
-    if st.cls_needed[cid_u].has_needed {
+    st.entities[idx].extra = []
+    st.entities[idx].extra_bytes = []
+    if st.config.list_props {
+        if st.baselines.get_cloned(cls_id) is .Some(base_bytes) {
+            let br = Bitreader.new(base_bytes.view_of())
+            let root_ser: i32 = st.cls_root_ser[cid_u]
+            if root_ser >= 0i32 {
+                let _outcome = decode_fields_list_budgeted(
+                    mut br,
+                    st.ser,
+                    mut st.paths,
+                    st.huf.view_of(),
+                    root_ser,
+                    mut st.prop_seen,
+                )?
+                st.decode_calls += 1u64
+            }
+        }
+    } else if st.cls_needed[cid_u].has_needed {
         if st.baselines.get_cloned(cls_id) is .Some(base_bytes) {
             let br = Bitreader.new(base_bytes.view_of())
             let root_ser: i32 = st.cls_root_ser[cid_u]
@@ -947,6 +1250,22 @@ priv fn update_entity_needed(
         fail DemoParserError.ClassNotFound
     }
     let cid_u: u64 = cls_id.to_u64()
+    if st.config.list_props {
+        let root_ser: i32 = st.cls_root_ser[cid_u]
+        if root_ser >= 0i32 {
+            let _outcome = decode_fields_list_budgeted(
+                mut r,
+                st.ser,
+                mut st.paths,
+                st.huf.view_of(),
+                root_ser,
+                mut st.prop_seen,
+            )?
+            st.decode_calls += 1u64
+        }
+        jump_to_end(mut r, entity_end)?
+        return
+    }
     let needed = st.cls_needed[cid_u]
     if !needed.has_needed {
         jump_to_end(mut r, entity_end)?
@@ -1247,10 +1566,14 @@ fn demo_magic_ok(demo: [u8]) -> bool {
 }
 
 pub fn parse_restricted_first_pass(demo: [u8], huf_bytes: [u8]) -> ParserState fails { DemoParserError } {
+    parse_restricted_first_pass_with_config(demo, huf_bytes, default_prop_config())?
+}
+
+pub fn parse_restricted_first_pass_with_config(demo: [u8], huf_bytes: [u8], config: PropConfig) -> ParserState fails { DemoParserError } {
     if !demo_magic_ok(demo) {
         fail DemoParserError.MalformedMessage
     }
-    let st = ParserState.new(huf_bytes)
+    let st = ParserState.new_with_config(huf_bytes, config)
     walk_demo_frames(mut st, demo, true)?
     st
 }
@@ -1324,7 +1647,7 @@ pub fn parse_restricted_segment(
     let stats = ParseStats {
         frames_first: 0u64
         frames_second: st.frames_second
-        serializer_count: st.ser.defs.len()
+        serializer_count: st.ser.top_defs.len()
         class_count: if st.cls_len > 0u32 { st.cls_len.to_u64() - 1u64 } else { 0u64 }
         qf_count: st.ser.qf.len()
         packet_entity_messages: st.packet_entity_messages
@@ -1338,21 +1661,30 @@ pub fn parse_restricted_segment(
         string_table_updates: st.string_table_updates
         decode_calls: st.decode_calls
     }
-    RestrictedResult { stream: st.stream, ticks: st.ticks, stats }
+    let uniq: Vec<str> = collect_seen_prop_names(st.ser, st.prop_seen)
+    for ui in 0u64..uniq.len() {
+        st.pc.note_uniq_prop_name(uniq[ui])
+    }
+    let uniq_sorted: Vec<str> = st.pc.uniq_prop_names_sorted()
+    RestrictedResult { stream: st.stream, ticks: st.ticks, stats, uniq_prop_names: uniq_sorted }
 }
 
 pub fn parse_restricted_demo(demo: [u8], huf_bytes: [u8]) -> RestrictedResult fails { DemoParserError } {
+    parse_restricted_demo_with_config(demo, huf_bytes, default_prop_config())?
+}
+
+pub fn parse_restricted_demo_with_config(demo: [u8], huf_bytes: [u8], config: PropConfig) -> RestrictedResult fails { DemoParserError } {
     if !demo_magic_ok(demo) {
         fail DemoParserError.MalformedMessage
     }
-    let st = ParserState.new(huf_bytes)
+    let st = ParserState.new_with_config(huf_bytes, config)
     walk_demo_frames(mut st, demo, true)?
     walk_demo_frames(mut st, demo, false)?
     let stats = ParseStats {
         frames_first: st.frames_first
         frames_second: st.frames_second
-        serializer_count: st.ser.defs.len()
-        class_count: st.cls_len.to_u64() - 1u64
+        serializer_count: st.ser.top_defs.len()
+        class_count: if st.cls_len > 0u32 { st.cls_len.to_u64() - 1u64 } else { 0u64 }
         qf_count: st.ser.qf.len()
         packet_entity_messages: st.packet_entity_messages
         packet_entity_entries: st.packet_entity_entries
@@ -1365,5 +1697,10 @@ pub fn parse_restricted_demo(demo: [u8], huf_bytes: [u8]) -> RestrictedResult fa
         string_table_updates: st.string_table_updates
         decode_calls: st.decode_calls
     }
-    RestrictedResult { stream: st.stream, ticks: st.ticks, stats }
+    let uniq: Vec<str> = collect_seen_prop_names(st.ser, st.prop_seen)
+    for ui in 0u64..uniq.len() {
+        st.pc.note_uniq_prop_name(uniq[ui])
+    }
+    let uniq_sorted: Vec<str> = st.pc.uniq_prop_names_sorted()
+    RestrictedResult { stream: st.stream, ticks: st.ticks, stats, uniq_prop_names: uniq_sorted }
 }
