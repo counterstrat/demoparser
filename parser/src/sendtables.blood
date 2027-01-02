@@ -1189,6 +1189,81 @@ pub fn get_decoder_from_field(sers: Serializers, node_idx: u32) -> DecoderKind f
     decoder_from_node(sers, node_idx)?
 }
 
+// Per-remappable-base element limits (valid element index < limit; MY_WEAPONS_OFFSET
+// maps element k to base + k + 1, so offsets 1..=limit). Observed maxima are from the
+// test_demo.dem packet-entity corpus.
+// MY_WEAPONS_OFFSET (64): CNetworkUtlVectorBase<CHandle<CBasePlayerWeapon>>; player weapon
+//   services hold at most 64 weapon entries; corpus max index 7.
+// WEAPON_SKIN_ID (32): CUtlVector<CEconItemAttribute> on item views; attribute lists cap at
+//   32 entries in the protocol; corpus max index 23.
+// GLOVE_PAINT_ID (32): same CEconItemAttribute list on CCSPlayerPawn.m_EconGloves; no glove
+//   attribute indices observed in the corpus.
+// GRENADE_AMMO_ID (32): m_iAmmo is fixed uint16[32]; corpus remap at index 14 (flashbang).
+// ITEM_PURCHASE_COUNT (32): CUtlVectorEmbeddedNetworkVar<WeaponPurchaseCount_t>; a buy window
+//   has primary/secondary/armor/kit/four grenades plus spares; corpus max index 6.
+// ITEM_PURCHASE_DEF_IDX (32): CUtlVectorEmbeddedNetworkVar<SellbackPurchaseEntry_t>; corpus
+//   max index 13.
+// ITEM_PURCHASE_COST (32): same sellback vector; corpus max index 13.
+// ITEM_PURCHASE_HANDLE (32): same sellback vector; corpus max index 13.
+// ITEM_PURCHASE_NEW_DEF_IDX (32): same purchase-count vector; corpus max index 6.
+pub fn remap_base_limit(prop_id: u32) -> u32 {
+    if prop_id == MY_WEAPONS_OFFSET { return 64u32 }
+    if prop_id == WEAPON_SKIN_ID { return 32u32 }
+    if prop_id == GLOVE_PAINT_ID { return 32u32 }
+    if prop_id == GRENADE_AMMO_ID { return 32u32 }
+    if prop_id == ITEM_PURCHASE_COUNT { return 32u32 }
+    if prop_id == ITEM_PURCHASE_DEF_IDX { return 32u32 }
+    if prop_id == ITEM_PURCHASE_COST { return 32u32 }
+    if prop_id == ITEM_PURCHASE_HANDLE { return 32u32 }
+    if prop_id == ITEM_PURCHASE_NEW_DEF_IDX { return 32u32 }
+    0u32
+}
+
+pub fn remap_path_allowed(base_prop: u32, fp: FieldPath) -> bool {
+    let limit: u32 = remap_base_limit(base_prop)
+    if limit == 0u32 {
+        return true
+    }
+    if base_prop == MY_WEAPONS_OFFSET {
+        if fp.last == 1u8 {
+            return true
+        }
+        let idx: i32 = fp.path[2]
+        return idx >= 0i32 && idx.to_u64() < limit.to_u64()
+    }
+    if base_prop == WEAPON_SKIN_ID || base_prop == GLOVE_PAINT_ID {
+        let idx: i32 = fp.path[1]
+        return idx >= 0i32 && idx.to_u64() < limit.to_u64()
+    }
+    if base_prop == GRENADE_AMMO_ID {
+        let idx: i32 = fp.path[2]
+        return idx >= 0i32 && idx.to_u64() < limit.to_u64()
+    }
+    if fp.path[1] == 1i32 {
+        return true
+    }
+    let idx: i32 = fp.path[2]
+    idx >= 0i32 && idx.to_u64() < limit.to_u64()
+}
+
+pub fn remap_prop_allowed(base_prop: u32, effective_prop: u32) -> bool {
+    let limit: u32 = remap_base_limit(base_prop)
+    if limit == 0u32 || effective_prop == base_prop {
+        return true
+    }
+    if base_prop == GRENADE_AMMO_ID {
+        return effective_prop == FLASHBANG_AMMO_ID
+    }
+    if effective_prop <= base_prop {
+        return false
+    }
+    let off: u64 = (effective_prop - base_prop).to_u64()
+    if base_prop == MY_WEAPONS_OFFSET {
+        return off >= 1u64 && off <= limit.to_u64()
+    }
+    off < limit.to_u64()
+}
+
 pub fn get_propinfo(sers: Serializers, node_idx: u32, fp: FieldPath) -> Option<FieldInfo> {
     let node = sers.nodes[node_idx.to_u64()]
     let fi: FieldInfo = if node.kind == KIND_VALUE {

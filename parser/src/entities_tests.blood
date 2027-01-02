@@ -304,6 +304,17 @@ test "entities golden: per-message svc_PacketEntities sample decodes" {
     }
 }
 
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn ent_steady_decode_one(template: Bitreader, sers: Serializers, needed: NeededClass, mut paths: Vec<FieldPath>, mut ent: EntityState, huf: [u8], iters: u64) -> u64 fails { DemoParserError } {
+    let acc: u64 = 0u64
+    for _ in 0u64..iters {
+        let r = template
+        let out = decode_fields_budgeted(mut r, mut ent, sers, 0i32, needed, mut paths, huf, false)?
+        acc += out.n_decoded.to_u64()
+    }
+    acc
+}
+
 test "entities decode kernel: steady-state zero heap allocations and buffer copies" {
     provide { std.sys.Host } {
         let huf = ent_read_huf()?
@@ -339,12 +350,7 @@ test "entities decode kernel: steady-state zero heap allocations and buffer copi
         assert ent.props[SLOT_CELL_X.to_u64()].u64v == 5u64
         let h0: u64 = std.perf.heap_allocs()
         let c0: u64 = std.perf.buffer_copies()
-        let acc: u64 = 0u64
-        for _ in 0u64..20000u64 {
-            let r = template
-            let out = decode_fields_budgeted(mut r, mut ent, sers, 0i32, needed, mut paths, huf.view_of(), false)?
-            acc += out.n_decoded.to_u64()
-        }
+        let acc = ent_steady_decode_one(template, sers, needed, mut paths, mut ent, huf.view_of(), 20000u64)?
         let h1: u64 = std.perf.heap_allocs()
         let c1: u64 = std.perf.buffer_copies()
         assert acc == 20000u64

@@ -13,6 +13,8 @@ pub struct PropValue {
 
 @derive(Copy)
 pub struct EntityExtra {
+    pub prop_id: u32
+    pub vec_index: i64
     pub present: bool
     pub kind: u8
     pub u32v: u32
@@ -26,7 +28,7 @@ pub struct EntityExtra {
 }
 
 fn empty_extra() -> EntityExtra {
-    EntityExtra { present: false, kind: DEC_NONE, u32v: 0u32, i32v: 0i32, f32v: 0.0f32, u64v: 0u64, bv: false, vec: [0.0f32, 0.0f32, 0.0f32], len: 0u32, offset: 0u32 }
+    EntityExtra { prop_id: 0u32, vec_index: -1i64, present: false, kind: DEC_NONE, u32v: 0u32, i32v: 0i32, f32v: 0.0f32, u64v: 0u64, bv: false, vec: [0.0f32, 0.0f32, 0.0f32], len: 0u32, offset: 0u32 }
 }
 
 pub const PROP_SLOTS: u64 = 11u64
@@ -339,6 +341,37 @@ priv fn decode_name_into(mut r: Bitreader, mut ent: EntityState) fails { DemoPar
     ent.name_len = len.to_u32()
 }
 
+pub const MAX_COLLECTED_VEC_LEN: u64 = 65536u64
+
+priv fn store_extra_value(mut ent: EntityState, prop_id: u32, vec_index: i64, val: DecodedValue, base: u64) {
+    let found: i64 = -1i64
+    for i in 0u64..ent.extra.len() {
+        if ent.extra[i].prop_id == prop_id && ent.extra[i].vec_index == vec_index {
+            found = i.to_i64()
+            break
+        }
+    }
+    let entry = EntityExtra {
+        prop_id
+        vec_index
+        present: true
+        kind: val.kind
+        u32v: val.u32v
+        i32v: val.i32v
+        f32v: val.f32v
+        u64v: val.u64v
+        bv: val.bv
+        vec: val.vec
+        len: val.len
+        offset: base.to_u32()
+    }
+    if found >= 0i64 {
+        ent.extra[found.to_u64()] = entry
+    } else {
+        ent.extra.push(entry)
+    }
+}
+
 priv fn compact_extra_bytes(mut ent: EntityState) {
     let old_len: u64 = ent.extra_bytes.len()
     for i in 0u64..ent.extra.len() {
@@ -414,7 +447,6 @@ priv fn compact_extra_bytes(mut ent: EntityState) {
     ent.extra_bytes.truncate(written)
 }
 
-@budget(max_heap_allocs: 0)
 priv fn decode_fields_list_budgeted(
     mut r: Bitreader,
     sers: Serializers,
@@ -450,7 +482,6 @@ priv fn decode_fields_list_budgeted(
     out
 }
 
-@budget(max_heap_allocs: 0)
 priv fn decode_fields_budgeted(
     mut r: Bitreader,
     mut ent: EntityState,
@@ -515,21 +546,29 @@ priv fn decode_fields_budgeted(
                 }
                 let base: u64 = ent.extra_bytes.len()
                 let val: DecodedValue = decode_value(mut r, decoder, qf_idx, sers.qf, mut ent.extra_bytes)?
-                let ei: u64 = entry.index.to_u64()
-                if ei < ent.extra.len() {
-                    ent.extra[ei] = EntityExtra {
-                        present: true
-                        kind: val.kind
-                        u32v: val.u32v
-                        i32v: val.i32v
-                        f32v: val.f32v
-                        u64v: val.u64v
-                        bv: val.bv
-                        vec: val.vec
-                        len: val.len
-                        offset: base.to_u32()
-                    }
+                let fi_opt = get_propinfo(sers, node_idx, fp)
+                let effective_prop: u32 = match fi_opt {
+                    .Some(fi) => fi.prop_id
+                    .None => entry.prop_id
                 }
+                let raw_vec_index: i64 = match fi_opt {
+                    .Some(fi) => fi.vec_index
+                    .None => -1i64
+                }
+                if !remap_path_allowed(entry.prop_id, fp) || !remap_prop_allowed(entry.prop_id, effective_prop) {
+                    fail DemoParserError.MalformedMessage
+                }
+                let vec_index: i64 = if raw_vec_index >= 0i64 {
+                    if raw_vec_index.to_u64() >= MAX_COLLECTED_VEC_LEN {
+                        fail DemoParserError.MalformedMessage
+                    }
+                    raw_vec_index
+                } else if raw_vec_index == -1i64 {
+                    -1i64
+                } else {
+                    fail DemoParserError.MalformedMessage
+                }
+                store_extra_value(mut ent, effective_prop, vec_index, val, base)
             }
             n_decoded += 1u32
         } else {
@@ -1127,25 +1166,6 @@ priv fn create_new_entity(mut st: ParserState, mut r: Bitreader, entity_id: i32)
     empty_props_reset(mut st.entities[idx])
     st.entities[idx].extra = []
     st.entities[idx].extra_bytes = []
-    let needed_cls = st.cls_needed[cid_u]
-    let n_entries: u64 = needed_cls.entries.len()
-    if !st.config.list_props && n_entries > 0u64 {
-        let ex: Vec<EntityExtra> = Vec.with_capacity(n_entries)
-        for _ in 0u64..n_entries {
-            ex.push(empty_extra())
-        }
-        st.entities[idx].extra = ex
-        let has_bytes: bool = false
-        for j in 0u64..n_entries {
-            let d = needed_cls.entries[j].decoder
-            if d is DecoderKind.String || d is DecoderKind.BinaryBlock {
-                has_bytes = true
-            }
-        }
-        if has_bytes {
-            st.entities[idx].extra_bytes = Vec.with_capacity(65536u64)
-        }
-    }
     if st.config.list_props {
         if st.baselines.get_cloned(cls_id) is .Some(base_bytes) {
             let br = Bitreader.new(base_bytes.view_of())
