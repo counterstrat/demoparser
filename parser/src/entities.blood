@@ -372,6 +372,23 @@ priv fn store_extra_value(mut ent: EntityState, prop_id: u32, vec_index: i64, va
     }
 }
 
+priv fn truncate_collected_extra(mut ent: EntityState, prop_id: u32, count: u64) {
+    for i in 0u64..ent.extra.len() {
+        let ex = ent.extra[i]
+        if ex.prop_id == prop_id && ex.vec_index >= 0i64 && ex.vec_index.to_u64() >= count {
+            ent.extra[i].present = false
+            ent.extra[i].kind = DEC_NONE
+            ent.extra[i].u32v = 0u32
+            ent.extra[i].i32v = 0i32
+            ent.extra[i].f32v = 0.0f32
+            ent.extra[i].u64v = 0u64
+            ent.extra[i].bv = false
+            ent.extra[i].len = 0u32
+            ent.extra[i].offset = 0u32
+        }
+    }
+}
+
 priv fn compact_extra_bytes(mut ent: EntityState) {
     let old_len: u64 = ent.extra_bytes.len()
     for i in 0u64..ent.extra.len() {
@@ -555,6 +572,10 @@ priv fn decode_fields_budgeted(
                     .Some(fi) => fi.vec_index
                     .None => -1i64
                 }
+                let is_vec_size: bool = match fi_opt {
+                    .Some(fi) => fi.vec_size
+                    .None => false
+                }
                 if !remap_path_allowed(entry.prop_id, fp) || !remap_prop_allowed(entry.prop_id, effective_prop) {
                     fail DemoParserError.MalformedMessage
                 }
@@ -569,6 +590,11 @@ priv fn decode_fields_budgeted(
                     fail DemoParserError.MalformedMessage
                 }
                 store_extra_value(mut ent, effective_prop, vec_index, val, base)
+                if is_vec_size && val.kind == DEC_U32 {
+                    let n: u64 = val.u32v.to_u64()
+                    let count: u64 = if n > MAX_COLLECTED_VEC_LEN { MAX_COLLECTED_VEC_LEN } else { n }
+                    truncate_collected_extra(mut ent, effective_prop, count)
+                }
             }
             n_decoded += 1u32
         } else {

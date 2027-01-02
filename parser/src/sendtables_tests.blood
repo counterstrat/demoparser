@@ -1401,6 +1401,44 @@ fn st_indexed_path_data(huf: [u8], path1: u32, path2: u32, value: u32) -> Vec<u8
     w.bytes
 }
 
+fn st_bw_varint(mut w: StBitWriter, value: u32) {
+    let v: u32 = value
+    loop {
+        let byte: u32 = v & 127u32
+        v = v >> 7u32
+        if v == 0u32 {
+            st_bw_write(mut w, byte.to_u64(), 8u32)
+            break
+        }
+        st_bw_write(mut w, (byte | 128u32).to_u64(), 8u32)
+    }
+}
+
+fn st_vec_size_data(huf: [u8], count: u32) -> Vec<u8> {
+    let w = st_bw_new()
+    // op7: bump path[0] from -1 to 0, push path[1] = 0 -> [0,0] last1.
+    st_bw_symbol(mut w, huf, 7u8)
+    st_bw_symbol(mut w, huf, 39u8)
+    st_bw_varint(mut w, count)
+    w.bytes
+}
+
+fn st_indexed_string_data(huf: [u8], path1: u32, path2: u32, text: str) -> Vec<u8> {
+    let w = st_bw_new()
+    st_bw_symbol(mut w, huf, 25u8)
+    st_bw_write(mut w, 2u64, 6u32)
+    st_bw_write(mut w, 1u64, 6u32)
+    st_bw_ubit_var_fp(mut w, path1)
+    st_bw_ubit_var_fp(mut w, path2)
+    st_bw_symbol(mut w, huf, 39u8)
+    let bytes: [u8] = text
+    for i in 0u64..bytes.len() {
+        st_bw_write(mut w, bytes[i].to_u64(), 8u32)
+    }
+    st_bw_write(mut w, 0u64, 8u32)
+    w.bytes
+}
+
 fn st_remap_ser(base_prop: u32) -> Serializers {
     let nodes: Vec<FieldNode> = []
     nodes.push(FieldNode { kind: KIND_POINTER, decoder: DecoderKind.Boolean, qf_idx: 0u32, inner: 0u32, ser_idx: 1i32, var_name: "", element_base: "", prop_id: 0u32, full_name: "", should_parse: false, vec_depth: -1i8, collect_vec: false, vec_bytes: false, listen_emit: false, listen_name: "" })
@@ -1431,11 +1469,11 @@ fn st_remap_attr_ser(base_prop: u32) -> Serializers {
     Serializers { defs, nodes, qf: [], by_name: new_serializer_map(), top_defs: [] }
 }
 
-fn st_list_ser(prop_id: u32) -> Serializers {
+fn st_collected_vec_ser(prop_id: u32, decoder: DecoderKind, vec_bytes: bool) -> Serializers {
     let nodes: Vec<FieldNode> = []
     nodes.push(FieldNode { kind: KIND_POINTER, decoder: DecoderKind.Boolean, qf_idx: 0u32, inner: 0u32, ser_idx: 1i32, var_name: "", element_base: "", prop_id: 0u32, full_name: "", should_parse: false, vec_depth: -1i8, collect_vec: false, vec_bytes: false, listen_emit: false, listen_name: "" })
     nodes.push(FieldNode { kind: KIND_VECTOR, decoder: DecoderKind.Unsigned, qf_idx: 0u32, inner: 2u32, ser_idx: -1i32, var_name: "", element_base: "uint32", prop_id: 0u32, full_name: "", should_parse: false, vec_depth: -1i8, collect_vec: false, vec_bytes: false, listen_emit: false, listen_name: "" })
-    nodes.push(FieldNode { kind: KIND_VALUE, decoder: DecoderKind.Unsigned, qf_idx: 0u32, inner: 0u32, ser_idx: -1i32, var_name: "m_bSpottedByMask", element_base: "", prop_id, full_name: "T.m_bSpottedByMask", should_parse: true, vec_depth: 2i8, collect_vec: true, vec_bytes: false, listen_emit: false, listen_name: "" })
+    nodes.push(FieldNode { kind: KIND_VALUE, decoder, qf_idx: 0u32, inner: 0u32, ser_idx: -1i32, var_name: "m_bSpottedByMask", element_base: "", prop_id, full_name: "T.m_bSpottedByMask", should_parse: true, vec_depth: 2i8, collect_vec: true, vec_bytes, listen_emit: false, listen_name: "" })
     let root_fields: Vec<u32> = []
     root_fields.push(0u32)
     let nested_fields: Vec<u32> = []
@@ -1444,6 +1482,19 @@ fn st_list_ser(prop_id: u32) -> Serializers {
     defs.push(SerDef { name: "Root", fields: root_fields })
     defs.push(SerDef { name: "Nested", fields: nested_fields })
     Serializers { defs, nodes, qf: [], by_name: new_serializer_map(), top_defs: [] }
+}
+
+fn st_list_ser(prop_id: u32) -> Serializers {
+    st_collected_vec_ser(prop_id, DecoderKind.Unsigned, false)
+}
+
+fn st_collected_vec_needed(prop_id: u32) -> NeededClass {
+    let p: [i32; 7] = [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32]
+    let b: [i32; 7] = [0i32, 0i32, 2147483647i32, 0i32, 0i32, 0i32, 0i32]
+    let entries: Vec<NeededEntry> = []
+    entries.push(NeededEntry { path: p, last: 1u8, slot: SLOT_NONE, prop_id, wild: 0u8, index: 0u16, decoder: DecoderKind.Unsigned })
+    entries.push(NeededEntry { path: p, last: 2u8, slot: SLOT_NONE, prop_id, wild: 4u8, index: 1u16, decoder: DecoderKind.Unsigned })
+    NeededClass { has_needed: true, bound: PathBound { path: b, len: 3u8 }, entries }
 }
 
 fn st_remap_needed(base_prop: u32) -> NeededClass {
@@ -1474,6 +1525,16 @@ fn st_find_extra_key_u32(ent: EntityState, prop_id: u32, vec_index: i64) -> Opti
 
 fn st_find_extra_u32(ent: EntityState, prop_id: u32) -> Option<u32> {
     st_find_extra_key_u32(ent, prop_id, -1i64)
+}
+
+fn st_has_extra_key(ent: EntityState, prop_id: u32, vec_index: i64) -> bool {
+    for i in 0u64..ent.extra.len() {
+        let e = ent.extra[i]
+        if e.present && e.prop_id == prop_id && e.vec_index == vec_index {
+            return true
+        }
+    }
+    false
 }
 
 fn st_decode_remap_err(huf: [u8], sers: Serializers, needed: NeededClass, path1: u32, path2: u32, value: u32) -> str {
@@ -1733,5 +1794,125 @@ test "sendtables lazy extra storage grows on demand and reuses slots" {
         assert h1 == h0
         assert c1 == c0
         assert ent.extra.len() == 3u64
+    }
+}
+
+test "sendtables collected vector size updates truncate elements and avoid stale regrowth" {
+    provide { std.sys.Host } {
+        let huf = st_read_huf()?
+        let huf_v: [u8] = huf.view_of()
+        let prop_id: u32 = 4242u32
+        let sers = st_list_ser(prop_id)
+        let needed = st_collected_vec_needed(prop_id)
+        let paths = st_new_paths()
+        let ent = empty_entity()
+
+        let e0 = st_indexed_path_data(huf_v, 0u32, 0u32, 10u32)
+        let e1 = st_indexed_path_data(huf_v, 0u32, 1u32, 20u32)
+        let e2 = st_indexed_path_data(huf_v, 0u32, 2u32, 30u32)
+        let e3 = st_indexed_path_data(huf_v, 0u32, 3u32, 40u32)
+        let re0 = Bitreader.new(e0.view_of())
+        let _ = decode_fields_budgeted(mut re0, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        let re1 = Bitreader.new(e1.view_of())
+        let _ = decode_fields_budgeted(mut re1, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        let re2 = Bitreader.new(e2.view_of())
+        let _ = decode_fields_budgeted(mut re2, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        let re3 = Bitreader.new(e3.view_of())
+        let _ = decode_fields_budgeted(mut re3, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        assert st_find_extra_key_u32(ent, prop_id, 0i64) is .Some(10u32)
+        assert st_find_extra_key_u32(ent, prop_id, 1i64) is .Some(20u32)
+        assert st_find_extra_key_u32(ent, prop_id, 2i64) is .Some(30u32)
+        assert st_find_extra_key_u32(ent, prop_id, 3i64) is .Some(40u32)
+
+        // Shrink to 2: elements at/after index 2 disappear.
+        let c2 = st_vec_size_data(huf_v, 2u32)
+        let rc2 = Bitreader.new(c2.view_of())
+        let _ = decode_fields_budgeted(mut rc2, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        assert st_find_extra_key_u32(ent, prop_id, -1i64) is .Some(2u32)
+        assert st_find_extra_key_u32(ent, prop_id, 0i64) is .Some(10u32)
+        assert st_find_extra_key_u32(ent, prop_id, 1i64) is .Some(20u32)
+        assert st_find_extra_key_u32(ent, prop_id, 2i64) is .None
+        assert st_find_extra_key_u32(ent, prop_id, 3i64) is .None
+
+        // Shrink to zero: all elements disappear.
+        let c0 = st_vec_size_data(huf_v, 0u32)
+        let rc0 = Bitreader.new(c0.view_of())
+        let _ = decode_fields_budgeted(mut rc0, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        assert st_find_extra_key_u32(ent, prop_id, -1i64) is .Some(0u32)
+        assert st_find_extra_key_u32(ent, prop_id, 0i64) is .None
+        assert st_find_extra_key_u32(ent, prop_id, 1i64) is .None
+
+        // Grow without resending elements: old values must not reappear.
+        let c4 = st_vec_size_data(huf_v, 4u32)
+        let rc4 = Bitreader.new(c4.view_of())
+        let _ = decode_fields_budgeted(mut rc4, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        assert st_find_extra_key_u32(ent, prop_id, -1i64) is .Some(4u32)
+        assert st_find_extra_key_u32(ent, prop_id, 0i64) is .None
+        assert st_find_extra_key_u32(ent, prop_id, 1i64) is .None
+        assert st_find_extra_key_u32(ent, prop_id, 2i64) is .None
+        assert st_find_extra_key_u32(ent, prop_id, 3i64) is .None
+
+        // Resend only index 0, then shrink/grow around it.
+        let re0b = Bitreader.new(e0.view_of())
+        let _ = decode_fields_budgeted(mut re0b, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        assert st_find_extra_key_u32(ent, prop_id, 0i64) is .Some(10u32)
+        let rc1 = Bitreader.new(st_vec_size_data(huf_v, 1u32).view_of())
+        let _ = decode_fields_budgeted(mut rc1, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        assert st_find_extra_key_u32(ent, prop_id, 0i64) is .Some(10u32)
+        let rc4b = Bitreader.new(st_vec_size_data(huf_v, 4u32).view_of())
+        let _ = decode_fields_budgeted(mut rc4b, mut ent, sers, 0i32, needed, mut paths, huf_v, false)?
+        assert st_find_extra_key_u32(ent, prop_id, 0i64) is .Some(10u32)
+        assert st_find_extra_key_u32(ent, prop_id, 1i64) is .None
+
+        // Steady-state count updates are zero-alloc and zero-copy.
+        let t2 = Bitreader.new(c2.view_of())
+        let t4 = Bitreader.new(c4.view_of())
+        let h0: u64 = std.perf.heap_allocs()
+        let c0p: u64 = std.perf.buffer_copies()
+        let acc = st_steady_decode_two(t2, t4, sers, needed, mut paths, mut ent, huf_v, 10000u64)?
+        let h1: u64 = std.perf.heap_allocs()
+        let c1: u64 = std.perf.buffer_copies()
+        assert acc == 20000u64
+        assert h1 == h0
+        assert c1 == c0p
+
+        // vec_bytes collected vector truncates the same way as Rust Bytes.
+        let bytes_prop: u32 = 4243u32
+        let ser_b = st_collected_vec_ser(bytes_prop, DecoderKind.Unsigned, true)
+        let need_b = st_collected_vec_needed(bytes_prop)
+        let p_b = st_new_paths()
+        let ent_b = empty_entity()
+        let b0 = st_indexed_path_data(huf_v, 0u32, 0u32, 1u32)
+        let b1 = st_indexed_path_data(huf_v, 0u32, 1u32, 2u32)
+        let rb0 = Bitreader.new(b0.view_of())
+        let _ = decode_fields_budgeted(mut rb0, mut ent_b, ser_b, 0i32, need_b, mut p_b, huf_v, false)?
+        let rb1 = Bitreader.new(b1.view_of())
+        let _ = decode_fields_budgeted(mut rb1, mut ent_b, ser_b, 0i32, need_b, mut p_b, huf_v, false)?
+        let rcb1 = Bitreader.new(st_vec_size_data(huf_v, 1u32).view_of())
+        let _ = decode_fields_budgeted(mut rcb1, mut ent_b, ser_b, 0i32, need_b, mut p_b, huf_v, false)?
+        assert st_find_extra_key_u32(ent_b, bytes_prop, 0i64) is .Some(1u32)
+        assert st_find_extra_key_u32(ent_b, bytes_prop, 1i64) is .None
+
+        // String-backed collected vector elements are invalidated and compaction drops their bytes.
+        let str_prop: u32 = 4244u32
+        let ser_s = st_collected_vec_ser(str_prop, DecoderKind.String, false)
+        let need_s = st_collected_vec_needed(str_prop)
+        let p_s = st_new_paths()
+        let ent_s = empty_entity()
+        let s0 = st_indexed_string_data(huf_v, 0u32, 0u32, "A")
+        let s1 = st_indexed_string_data(huf_v, 0u32, 1u32, "B")
+        let rs0 = Bitreader.new(s0.view_of())
+        let _ = decode_fields_budgeted(mut rs0, mut ent_s, ser_s, 0i32, need_s, mut p_s, huf_v, false)?
+        let rs1 = Bitreader.new(s1.view_of())
+        let _ = decode_fields_budgeted(mut rs1, mut ent_s, ser_s, 0i32, need_s, mut p_s, huf_v, false)?
+        let rcs = Bitreader.new(st_vec_size_data(huf_v, 1u32).view_of())
+        let _ = decode_fields_budgeted(mut rcs, mut ent_s, ser_s, 0i32, need_s, mut p_s, huf_v, false)?
+        assert st_has_extra_key(ent_s, str_prop, 0i64)
+        assert !st_has_extra_key(ent_s, str_prop, 1i64)
+        // A further update compacts only the live string, dropping the invalidated element's bytes.
+        let s0b = st_indexed_string_data(huf_v, 0u32, 0u32, "C")
+        let rs0b = Bitreader.new(s0b.view_of())
+        let _ = decode_fields_budgeted(mut rs0b, mut ent_s, ser_s, 0i32, need_s, mut p_s, huf_v, false)?
+        assert ent_s.extra_bytes.len() <= 2u64
     }
 }
