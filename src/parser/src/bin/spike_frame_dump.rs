@@ -11,6 +11,7 @@ use counterstrat_demoparser::first_pass::parser_settings::{FirstPassParser, Pars
 use counterstrat_demoparser::second_pass::parser_settings::create_huffman_lookup_table;
 use read_bits::{read_varint, Bitreader};
 use snap::raw::{decompress_len, Decoder};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -161,6 +162,72 @@ struct TableMeta {
     user_data_size_bits: u32,
     flags: i32,
     var_bit_counts: bool,
+}
+
+#[derive(Clone)]
+struct RegEntry {
+    key: String,
+    value: Vec<u8>,
+}
+
+#[derive(Clone, Default)]
+struct RegTable {
+    name: String,
+    user_data_fixed: bool,
+    user_data_size_bits: u32,
+    flags: i32,
+    var_bit_counts: bool,
+    entries: Vec<RegEntry>,
+    index: std::collections::HashMap<String, usize>,
+}
+
+impl RegTable {
+    fn new(name: String) -> Self {
+        RegTable {
+            name,
+            user_data_fixed: false,
+            user_data_size_bits: 0,
+            flags: 0,
+            var_bit_counts: false,
+            entries: Vec::new(),
+            index: std::collections::HashMap::new(),
+        }
+    }
+    fn set_meta(&mut self, meta: &TableMeta) {
+        self.user_data_fixed = meta.user_data_fixed;
+        self.user_data_size_bits = meta.user_data_size_bits;
+        self.flags = meta.flags;
+        self.var_bit_counts = meta.var_bit_counts;
+    }
+    fn upsert(&mut self, key: String, value: Vec<u8>) {
+        if let Some(&pos) = self.index.get(&key) {
+            self.entries[pos].value = value;
+            return;
+        }
+        self.index.insert(key.clone(), self.entries.len());
+        self.entries.push(RegEntry { key, value });
+    }
+}
+
+#[derive(Default)]
+struct Registry {
+    tables: Vec<RegTable>,
+    proto_names: Vec<String>,
+    convars: BTreeMap<String, String>,
+}
+
+impl Registry {
+    fn table_index(&self, name: &str) -> Option<usize> {
+        self.tables.iter().position(|t| t.name == name)
+    }
+    fn ensure_table(&mut self, name: String) -> usize {
+        if let Some(idx) = self.table_index(&name) {
+            return idx;
+        }
+        let idx = self.tables.len();
+        self.tables.push(RegTable::new(name));
+        idx
+    }
 }
 
 #[derive(Clone)]
@@ -418,38 +485,69 @@ fn parse_items_t(bytes: &[u8], out: &mut DemoStringTablesCounts, clientside: boo
     Ok(())
 }
 
-fn parse_table_t(bytes: &[u8], out: &mut DemoStringTablesCounts) -> Result<(), String> {
-    out.tables += 1;
+fn parse_table_item(bytes: &[u8]) -> Result<(String, Vec<u8>), String> {
+    let mut key = String::new();
+    let mut data: Vec<u8> = Vec::new();
     let mut pb = Pb::new(bytes);
     while let Some((field, val)) = pb.next()? {
         match field {
-            1 => {
-                let _ = expect_bytes(val, "table_name")?;
-            }
+            1 => key = bytes_to_string(expect_bytes(val, "item.str")?),
+            2 => data = expect_bytes(val, "item.data")?.to_vec(),
+            _ => {}
+        }
+    }
+    Ok((key, data))
+}
+
+fn parse_table_t(
+    bytes: &[u8],
+    out: &mut DemoStringTablesCounts,
+    registry: &mut Registry,
+) -> Result<(), String> {
+    out.tables += 1;
+    let mut name = String::new();
+    let mut flags = 0i32;
+    let mut items: Vec<&[u8]> = Vec::new();
+    let mut pb = Pb::new(bytes);
+    while let Some((field, val)) = pb.next()? {
+        match field {
+            1 => name = bytes_to_string(expect_bytes(val, "table_name")?),
             2 => {
                 let item = expect_bytes(val, "items")?;
                 parse_items_t(item, out, false)?;
                 out.items += 1;
+                items.push(item);
             }
             3 => {
                 let item = expect_bytes(val, "items_clientside")?;
                 parse_items_t(item, out, true)?;
                 out.clientside_items += 1;
             }
-            4 => {
-                let _ = expect_varint(val, "table_flags")?;
-            }
+            4 => flags = expect_varint(val, "table_flags")? as u32 as i32,
             _ => {}
         }
+    }
+    let existed = registry.table_index(&name).is_some();
+    let tid = registry.ensure_table(name);
+    if !existed {
+        registry.tables[tid].flags = flags;
+    }
+    for item in items {
+        let (key, data) = parse_table_item(item)?;
+        registry.tables[tid].upsert(key, data);
     }
     Ok(())
 }
 
-fn parse_demo_string_tables(bytes: &[u8], out: &mut DemoStringTablesCounts) -> Result<(), String> {
+fn parse_demo_string_tables(
+    bytes: &[u8],
+    out: &mut DemoStringTablesCounts,
+    registry: &mut Registry,
+) -> Result<(), String> {
     let mut pb = Pb::new(bytes);
     while let Some((field, val)) = pb.next()? {
         if field == 1 {
-            parse_table_t(expect_bytes(val, "tables")?, out)?;
+            parse_table_t(expect_bytes(val, "tables")?, out, registry)?;
         }
     }
     Ok(())
@@ -470,6 +568,7 @@ fn parse_full_packet(
     bytes: &[u8],
     stats: &mut WalkStats,
     capture: &mut Capture,
+    registry: &mut Registry,
 ) -> Result<(), String> {
     let mut pb = Pb::new(bytes);
     while let Some((field, val)) = pb.next()? {
@@ -477,6 +576,7 @@ fn parse_full_packet(
             1 => parse_demo_string_tables(
                 expect_bytes(val, "CDemoFullPacket.string_table")?,
                 &mut stats.fullpacket_string_table,
+                registry,
             )?,
             2 => {
                 let packet_bytes = expect_bytes(val, "CDemoFullPacket.packet")?;
@@ -500,6 +600,17 @@ fn read_string_len(br: &mut Bitreader) -> Result<usize, String> {
     }
 }
 
+fn read_string_lossy(br: &mut Bitreader) -> Result<String, String> {
+    let mut out: Vec<u8> = Vec::new();
+    loop {
+        let c = br.read_nbits(8).map_err(|e| format!("{:?}", e))? as u8;
+        if c == 0 {
+            return Ok(String::from_utf8_lossy(&out).into_owned());
+        }
+        out.push(c);
+    }
+}
+
 fn decompress_raw(src: &[u8]) -> Result<Vec<u8>, String> {
     let len = decompress_len(src).map_err(|e| format!("snappy length: {}", e))?;
     let mut out = vec![0u8; len];
@@ -517,9 +628,10 @@ fn parse_stringtable_entries(
     is_create: bool,
     stats: &mut StringTableCounts,
     capture: &mut Capture,
+    table: Option<&mut RegTable>,
 ) -> Result<(), String> {
     let mut br = Bitreader::new(data);
-    let mut keys: Vec<usize> = Vec::new();
+    let mut keys: Vec<String> = Vec::new();
     if n_updates < 0 {
         return Ok(());
     }
@@ -530,30 +642,38 @@ fn parse_stringtable_entries(
             br.bits_remaining().unwrap_or(0)
         ));
     }
+    let mut table = table;
     for _ in 0..n_updates {
         let mut value_len: usize = 0;
         if !br.read_boolean().map_err(|e| format!("{:?}", e))? {
             let _ = br.read_varint().map_err(|e| format!("{:?}", e))?;
         }
         if br.read_boolean().map_err(|e| format!("{:?}", e))? {
+            let mut key = String::new();
             let history = br.read_boolean().map_err(|e| format!("{:?}", e))?;
-            let key_len = if history {
+            if history {
                 let position = br.read_nbits(5).map_err(|e| format!("{:?}", e))? as usize;
                 let length = br.read_nbits(5).map_err(|e| format!("{:?}", e))? as usize;
                 if position >= keys.len() {
-                    read_string_len(&mut br)?
+                    key.push_str(&read_string_lossy(&mut br)?);
                 } else {
-                    let s_len = keys[position];
-                    let prefix_len = if length > s_len { s_len } else { length };
-                    prefix_len + read_string_len(&mut br)?
+                    let s = &keys[position];
+                    if length > s.len() {
+                        key.push_str(s);
+                    } else {
+                        key.push_str(s.get(0..length).unwrap_or(""));
+                    }
+                    key.push_str(&read_string_lossy(&mut br)?);
                 }
             } else {
-                read_string_len(&mut br)?
-            };
+                key.push_str(&read_string_lossy(&mut br)?);
+            }
+            let key_len = key.len();
             if keys.len() >= 32 {
                 keys.remove(0);
             }
-            keys.push(key_len);
+            keys.push(key.clone());
+            let mut stored_value: Vec<u8> = Vec::new();
             if br.read_boolean().map_err(|e| format!("{:?}", e))? {
                 let bits: u32;
                 let mut is_compressed = false;
@@ -585,10 +705,14 @@ fn parse_stringtable_entries(
                     if capture.entry_value.is_none() {
                         capture.capture_entry_value(&meta.name, &value, &decompressed);
                     }
-                    value_len = decompressed.len();
+                    stored_value = decompressed;
                 } else {
-                    value_len = value.len();
+                    stored_value = value;
                 }
+                value_len = stored_value.len();
+            }
+            if let Some(t) = table.as_deref_mut() {
+                t.upsert(key, stored_value);
             }
             if is_create {
                 stats.create_key_bytes += key_len as u64;
@@ -654,6 +778,7 @@ fn parse_create_stringtable(
     stats: &mut StringTableCounts,
     tables: &mut Vec<TableMeta>,
     capture: &mut Capture,
+    registry: &mut Registry,
 ) -> Result<(), String> {
     let msg = parse_create_stringtable_msg(bytes)?;
     stats.create_tables += 1;
@@ -676,6 +801,9 @@ fn parse_create_stringtable(
     } else {
         msg.string_data
     };
+    registry.proto_names.push(msg.name.clone());
+    let tid = registry.ensure_table(msg.name.clone());
+    registry.tables[tid].set_meta(&meta);
     parse_stringtable_entries(
         &data,
         msg.num_entries,
@@ -683,6 +811,7 @@ fn parse_create_stringtable(
         true,
         stats,
         capture,
+        Some(&mut registry.tables[tid]),
     )?;
     tables.push(meta);
     Ok(())
@@ -717,6 +846,7 @@ fn parse_update_stringtable(
     stats: &mut StringTableCounts,
     tables: &[TableMeta],
     capture: &mut Capture,
+    registry: &mut Registry,
 ) -> Result<(), String> {
     let msg = parse_update_stringtable_msg(bytes)?;
     stats.update_tables += 1;
@@ -725,6 +855,12 @@ fn parse_update_stringtable(
         return Ok(());
     }
     let meta = tables[msg.table_id as usize].clone();
+    let name = registry
+        .proto_names
+        .get(msg.table_id as usize)
+        .cloned()
+        .unwrap_or_else(|| meta.name.clone());
+    let tid = registry.ensure_table(name);
     parse_stringtable_entries(
         &msg.string_data,
         msg.num_changed_entries,
@@ -732,6 +868,7 @@ fn parse_update_stringtable(
         false,
         stats,
         capture,
+        Some(&mut registry.tables[tid]),
     )
 }
 
@@ -754,11 +891,41 @@ fn skip_n_bytes(br: &mut Bitreader, n: usize) -> Result<(), String> {
     Ok(())
 }
 
+fn parse_set_convar(bytes: &[u8], convars: &mut BTreeMap<String, String>) -> Result<(), String> {
+    let mut pb = Pb::new(bytes);
+    while let Some((field, val)) = pb.next()? {
+        if field != 1 {
+            continue;
+        }
+        let inner = expect_bytes(val, "setconvar.convars")?;
+        let mut inner_pb = Pb::new(inner);
+        while let Some((cvar_field, cvar_val)) = inner_pb.next()? {
+            if cvar_field != 1 {
+                continue;
+            }
+            let cvar_bytes = expect_bytes(cvar_val, "cvar")?;
+            let mut cvar_pb = Pb::new(cvar_bytes);
+            let mut name = String::new();
+            let mut value = String::new();
+            while let Some((kf, kv)) = cvar_pb.next()? {
+                match kf {
+                    1 => name = bytes_to_string(expect_bytes(kv, "cvar name")?),
+                    2 => value = bytes_to_string(expect_bytes(kv, "cvar value")?),
+                    _ => {}
+                }
+            }
+            convars.insert(name, value);
+        }
+    }
+    Ok(())
+}
+
 fn walk_packet(
     payload: &[u8],
     stats: &mut WalkStats,
     tables: &mut Vec<TableMeta>,
     capture: &mut Capture,
+    registry: &mut Registry,
 ) -> Result<(), String> {
     let data = parse_packet_data(payload)?;
     let mut br = Bitreader::new(data);
@@ -772,19 +939,39 @@ fn walk_packet(
                 .read_n_bytes(size as usize)
                 .map_err(|e| format!("{:?}", e))?;
             stats.net.create_string_table += 1;
-            parse_create_stringtable(&msg_bytes, &mut stats.stringtables, tables, capture)?;
+            parse_create_stringtable(
+                &msg_bytes,
+                &mut stats.stringtables,
+                tables,
+                capture,
+                registry,
+            )?;
         } else if msg_type == 45 {
             let msg_bytes = br
                 .read_n_bytes(size as usize)
                 .map_err(|e| format!("{:?}", e))?;
             stats.net.update_string_table += 1;
-            parse_update_stringtable(&msg_bytes, &mut stats.stringtables, tables, capture)?;
+            parse_update_stringtable(
+                &msg_bytes,
+                &mut stats.stringtables,
+                tables,
+                capture,
+                registry,
+            )?;
+        } else if msg_type == 6 {
+            let msg_bytes = br
+                .read_n_bytes(size as usize)
+                .map_err(|e| format!("{:?}", e))?;
+            parse_set_convar(&msg_bytes, &mut registry.convars)?;
+            stats.net.other += 1;
         } else {
             skip_n_bytes(&mut br, size as usize)?;
             if msg_type == 51 {
                 stats.net.clear_all_string_tables += 1;
                 stats.stringtables.clears += 1;
                 tables.clear();
+                registry.tables.clear();
+                registry.proto_names.clear();
             } else if msg_type == 55 {
                 stats.net.packet_entities += 1;
             } else if msg_type == 205 {
@@ -807,7 +994,11 @@ fn decompress_outer(src: &[u8], buf: &mut Vec<u8>) -> Result<(), String> {
     Ok(())
 }
 
-fn walk_demo(bytes: &[u8], capture: Option<&mut Capture>) -> Result<WalkStats, String> {
+fn walk_demo(
+    bytes: &[u8],
+    capture: Option<&mut Capture>,
+    registry: &mut Registry,
+) -> Result<WalkStats, String> {
     if bytes.len() < HEADER_ENDS_AT_BYTE {
         return Err("demo shorter than 16-byte outer header".to_string());
     }
@@ -889,9 +1080,9 @@ fn walk_demo(bytes: &[u8], capture: Option<&mut Capture>) -> Result<WalkStats, S
             2 => parse_file_info(payload, &mut stats.file_info)?,
             4 => stats.sendtables_data_len += parse_sendtables(payload)?,
             5 => stats.class_count += parse_class_info(payload)?,
-            6 => parse_demo_string_tables(payload, &mut stats.dem_string_tables)?,
-            7 | 8 => walk_packet(payload, &mut stats, &mut tables, capture)?,
-            13 => parse_full_packet(payload, &mut stats, capture)?,
+            6 => parse_demo_string_tables(payload, &mut stats.dem_string_tables, registry)?,
+            7 | 8 => walk_packet(payload, &mut stats, &mut tables, capture, registry)?,
+            13 => parse_full_packet(payload, &mut stats, capture, registry)?,
             _ => {}
         }
     }
@@ -1301,6 +1492,117 @@ fn write_counts(out_dir: &Path, test_stats: &WalkStats, large_stats: &WalkStats)
     Ok(())
 }
 
+fn fnv64(data: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in data {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+fn write_registry_tables(out: &mut String, registry: &Registry) {
+    out.push('[');
+    for (ti, table) in registry.tables.iter().enumerate() {
+        if ti > 0 {
+            out.push(',');
+        }
+        out.push('{');
+        write_str_field(out, "name", &table.name, true);
+        write_bool_field(out, "user_data_fixed", table.user_data_fixed, true);
+        write_u64_field(out, "user_data_size_bits", table.user_data_size_bits as u64, true);
+        write_i64_field(out, "flags", table.flags as i64, true);
+        write_bool_field(out, "var_bit_counts", table.var_bit_counts, true);
+        write_u64_field(out, "entry_count", table.entries.len() as u64, true);
+        key(out, "entries");
+        out.push('[');
+        for (ei, entry) in table.entries.iter().enumerate() {
+            if ei > 0 {
+                out.push(',');
+            }
+            out.push('{');
+            write_str_field(out, "key", &entry.key, true);
+            write_u64_field(out, "len", entry.value.len() as u64, true);
+            write_str_field(out, "fnv64", &format!("{:016x}", fnv64(&entry.value)), false);
+            out.push('}');
+        }
+        out.push_str("]}");
+    }
+    out.push(']');
+}
+
+fn write_descriptors(
+    out: &mut String,
+    ge_list: &ahash::AHashMap<i32, csgoproto::csvc_msg_game_event_list::DescriptorT>,
+) {
+    let mut ids: Vec<i32> = ge_list.keys().cloned().collect();
+    ids.sort();
+    out.push('[');
+    for (i, id) in ids.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let d = &ge_list[id];
+        out.push('{');
+        write_i64_field(out, "event_id", d.eventid() as i64, true);
+        write_str_field(out, "name", d.name(), true);
+        key(out, "keys");
+        out.push('[');
+        for (ki, k) in d.keys.iter().enumerate() {
+            if ki > 0 {
+                out.push(',');
+            }
+            out.push('{');
+            write_i64_field(out, "kind", k.r#type() as i64, true);
+            write_str_field(out, "name", k.name(), false);
+            out.push('}');
+        }
+        out.push_str("]}");
+    }
+    out.push(']');
+}
+
+fn write_classes(out: &mut String, cls_by_id: &[counterstrat_demoparser::second_pass::other_netmessages::Class]) {
+    out.push('[');
+    for (i, c) in cls_by_id.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push('{');
+        write_u64_field(out, "id", i as u64, true);
+        write_str_field(out, "name", &c.name, false);
+        out.push('}');
+    }
+    out.push(']');
+}
+
+fn write_string_map_sorted(out: &mut String, map: &ahash::AHashMap<String, String>) {
+    let mut keys: Vec<&String> = map.keys().collect();
+    keys.sort();
+    out.push('{');
+    for (i, k) in keys.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write_str_field(out, k, map.get(*k).map(|s| s.as_str()).unwrap_or(""), false);
+    }
+    out.push('}');
+}
+
+fn write_registry_convars(out: &mut String, convars: &BTreeMap<String, String>) {
+    out.push('[');
+    for (i, (k, v)) in convars.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push('{');
+        write_str_field(out, "name", k, true);
+        write_str_field(out, "value", v, false);
+        out.push('}');
+    }
+    out.push(']');
+}
+
 fn first_pass_json(path: &Path) -> Result<String, String> {
     let bytes = fs::read(path).map_err(|e| format!("read demo {}: {}", path.display(), e))?;
     let huf = create_huffman_lookup_table();
@@ -1329,11 +1631,24 @@ fn first_pass_json(path: &Path) -> Result<String, String> {
     let shared = FirstPassParser::new(&inputs)
         .parse_demo(&bytes, false)
         .map_err(|e| format!("first pass failed: {:?}", e))?;
+    let mut registry = Registry::default();
+    let _ = walk_demo(&bytes, None, &mut registry)?;
+
     let mut out = String::new();
     out.push('{');
     write_u64_field(&mut out, "file_len", bytes.len() as u64, true);
     write_u64_field(&mut out, "fullpacket_offsets_len", shared.fullpacket_offsets.len() as u64, true);
     write_u64_field(&mut out, "fullpacket_ticks_len", shared.fullpacket_ticks.len() as u64, true);
+    key(&mut out, "fullpacket_ticks");
+    out.push('[');
+    for (i, tick) in shared.fullpacket_ticks.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write!(out, "{}", tick).unwrap();
+    }
+    out.push(']');
+    out.push(',');
     write_u64_field(&mut out, "string_tables_len", shared.string_tables.len() as u64, true);
     write_u64_field(&mut out, "baselines_len", shared.baselines.len() as u64, true);
     write_u64_field(&mut out, "stringtable_players_len", shared.stringtable_players.len() as u64, true);
@@ -1342,7 +1657,57 @@ fn first_pass_json(path: &Path) -> Result<String, String> {
     write_str_field(&mut out, "header_map_name", shared.header.get("map_name").map(|s| s.as_str()).unwrap_or(""), true);
     write_str_field(&mut out, "header_server_name", shared.header.get("server_name").map(|s| s.as_str()).unwrap_or(""), true);
     write_u64_field(&mut out, "header_fields", shared.header.len() as u64, true);
-    write_u64_field(&mut out, "added_temp_props_len", shared.added_temp_props.len() as u64, false);
+    write_u64_field(&mut out, "added_temp_props_len", shared.added_temp_props.len() as u64, true);
+    write_u64_field(&mut out, "registry_tables_len", registry.tables.len() as u64, true);
+    key(&mut out, "header");
+    write_string_map_sorted(&mut out, &shared.header);
+    out.push(',');
+    key(&mut out, "descriptors");
+    write_descriptors(&mut out, &shared.ge_list);
+    out.push(',');
+    key(&mut out, "classes");
+    write_classes(&mut out, &shared.cls_by_id[..]);
+    out.push(',');
+    key(&mut out, "string_tables");
+    write_registry_tables(&mut out, &registry);
+    out.push(',');
+    key(&mut out, "convars");
+    write_registry_convars(&mut out, &registry.convars);
+    out.push(',');
+    key(&mut out, "baselines");
+    let mut base_keys: Vec<u32> = shared.baselines.keys().cloned().collect();
+    base_keys.sort();
+    out.push('[');
+    for (i, k) in base_keys.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let value = &shared.baselines[k];
+        out.push('{');
+        write_u64_field(&mut out, "class_id", *k as u64, true);
+        write_u64_field(&mut out, "len", value.len() as u64, true);
+        write_str_field(&mut out, "fnv64", &format!("{:016x}", fnv64(value)), false);
+        out.push('}');
+    }
+    out.push(']');
+    out.push(',');
+    key(&mut out, "stringtable_players");
+    let mut player_ids: Vec<i32> = shared.stringtable_players.keys().cloned().collect();
+    player_ids.sort();
+    out.push('[');
+    for (i, uid) in player_ids.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let p = &shared.stringtable_players[uid];
+        out.push('{');
+        write_i64_field(&mut out, "userid", p.userid as i64, true);
+        write_u64_field(&mut out, "steamid", p.steamid, true);
+        write_str_field(&mut out, "name", &p.name, true);
+        write_bool_field(&mut out, "is_hltv", p.is_hltv, false);
+        out.push('}');
+    }
+    out.push(']');
     out.push('}');
     Ok(out)
 }
@@ -1403,8 +1768,10 @@ fn main() {
                     let test_bytes = fs::read(&test_path).map_err(|e| format!("read test demo: {}", e))?;
                     let large_bytes = fs::read(&large_path).map_err(|e| format!("read large demo: {}", e))?;
                     let mut capture = Capture::default();
-                    let test_stats = walk_demo(&test_bytes, Some(&mut capture))?;
-                    let large_stats = walk_demo(&large_bytes, None)?;
+                    let mut test_registry = Registry::default();
+                    let mut large_registry = Registry::default();
+                    let test_stats = walk_demo(&test_bytes, Some(&mut capture), &mut test_registry)?;
+                    let large_stats = walk_demo(&large_bytes, None, &mut large_registry)?;
                     let frames = scan_frames(&test_bytes)?;
                     let mut fixtures = select_fixtures(&frames, &test_bytes);
                     if let Some(fx) = capture.create_data {
@@ -1433,7 +1800,8 @@ fn main() {
             } else {
                 (|| -> Result<(), String> {
                     let bytes = fs::read(&args[1]).map_err(|e| format!("read demo: {}", e))?;
-                    let stats = walk_demo(&bytes, None)?;
+                    let mut registry = Registry::default();
+                    let stats = walk_demo(&bytes, None, &mut registry)?;
                     let mut out = String::new();
                     write_stats(&mut out, &stats);
                     println!("{}", out);

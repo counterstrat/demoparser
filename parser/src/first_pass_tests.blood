@@ -1,0 +1,983 @@
+namespace blood_parser
+
+@derive(std.Json)
+struct FpRegEntry {
+    key: str
+    len: u64
+    fnv64: str
+}
+
+@derive(std.Json)
+struct FpRegTable {
+    name: str
+    user_data_fixed: bool
+    user_data_size_bits: u64
+    flags: i64
+    var_bit_counts: bool
+    entry_count: u64
+    entries: Vec<FpRegEntry>
+}
+
+@derive(std.Json)
+struct FpDescriptorKey {
+    kind: i64
+    name: str
+}
+
+@derive(std.Json)
+struct FpDescriptor {
+    event_id: i64
+    name: str
+    keys: Vec<FpDescriptorKey>
+}
+
+@derive(std.Json)
+struct FpClass {
+    id: u64
+    name: str
+}
+
+@derive(std.Json)
+struct FpConvar {
+    name: str
+    value: str
+}
+
+@derive(std.Json)
+struct FpBaseline {
+    class_id: u64
+    len: u64
+    fnv64: str
+}
+
+@derive(std.Json)
+struct FpPlayer {
+    userid: i64
+    steamid: u64
+    name: str
+    is_hltv: bool
+}
+
+@derive(std.Json)
+struct FpHeader {
+    addons: str
+    allow_clientside_entities: str
+    allow_clientside_particles: str
+    client_name: str
+    demo_file_stamp: str
+    demo_version_guid: str
+    demo_version_name: str
+    fullpackets_version: str
+    game_directory: str
+    map_name: str
+    patch_version: str
+    server_name: str
+}
+
+@derive(std.Json)
+struct FpOracle {
+    file_len: u64
+    fullpacket_offsets_len: u64
+    fullpacket_ticks_len: u64
+    fullpacket_ticks: Vec<i64>
+    string_tables_len: u64
+    baselines_len: u64
+    stringtable_players_len: u64
+    cls_by_id_len: u64
+    ge_list_len: u64
+    header_map_name: str
+    header_server_name: str
+    header_fields: u64
+    added_temp_props_len: u64
+    registry_tables_len: u64
+    header: FpHeader
+    descriptors: Vec<FpDescriptor>
+    classes: Vec<FpClass>
+    string_tables: Vec<FpRegTable>
+    convars: Vec<FpConvar>
+    baselines: Vec<FpBaseline>
+    stringtable_players: Vec<FpPlayer>
+    skipped_dem_packet_frames: u64
+    skipped_dem_animation_data_frames: u64
+    dispatched_frames: u64
+}
+
+@derive(std.Json)
+struct FpOracleFile {
+    version: u64
+    test_demo: FpOracle
+    large_mirage: FpOracle
+}
+
+@derive(Show)
+enum FpTestError {
+    MissingAsset { msg: str }
+}
+
+fn fp_read_candidates(candidates: Vec<str>, missing: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, FpTestError } {
+    for p in candidates {
+        let exists = try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
+        if exists {
+            return std.sys.Fs.read(p)?
+        }
+    }
+    fail .MissingAsset { msg: missing.clone() }
+}
+
+fn fp_read_demo() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, FpTestError } {
+    let c: Vec<str> = ["../../src/parser/test_demo.dem", "src/parser/test_demo.dem", "../src/parser/test_demo.dem"]
+    fp_read_candidates(c, "missing src/parser/test_demo.dem")?
+}
+
+fn fp_read_huf() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, FpTestError } {
+    let c: Vec<str> = ["../../src/parser/src/second_pass/huf.b", "src/parser/src/second_pass/huf.b", "../src/parser/src/second_pass/huf.b"]
+    fp_read_candidates(c, "missing src/parser/src/second_pass/huf.b")?
+}
+
+fn fp_read_packet_asset(name: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, FpTestError } {
+    let a = "testdata/packets/${name}"
+    let b = "parser/testdata/packets/${name}"
+    let c: Vec<str> = [a, b]
+    fp_read_candidates(c, "missing parser/testdata/packets/${name}")?
+}
+
+fn fp_load_oracle() -> FpOracleFile needs { std.sys.Fs } fails { std.sys.IoError, FpTestError, std.Malformed, std.json.Bad } {
+    let bytes = fp_read_packet_asset("rust_default_first_pass.json")?
+    let text = std.text.from_utf8(bytes)?
+    let oracle: FpOracleFile = std.json.decode<FpOracleFile>(text)?
+    oracle
+}
+
+fn fp_hex16(v: u64) -> str {
+    let digits: str = "0123456789abcdef"
+    let out: str = ""
+    for i in 0u64..16u64 {
+        let shift: u64 = (15u64 - i) * 4u64
+        let nib: u64 = (v >> shift) & 0xfu64
+        let start: u64 = nib
+        out.push(digits[start..start + 1u64])
+    }
+    out
+}
+
+fn fp_assert_map_str(m: Map<str, str>, key: str, want: str) {
+    if m.get_cloned_str(key) is .Some(v) {
+        assert v == want
+    } else {
+        assert false
+    }
+}
+
+fn fp_check_header(h: DemoHeader, oracle: FpHeader, header_fields: u64) {
+    assert h.present
+    let m = demo_header_string_map(h)
+    assert m.len() == header_fields
+    fp_assert_map_str(m, "demo_file_stamp", oracle.demo_file_stamp)
+    fp_assert_map_str(m, "demo_version_guid", oracle.demo_version_guid)
+    fp_assert_map_str(m, "patch_version", oracle.patch_version)
+    fp_assert_map_str(m, "server_name", oracle.server_name)
+    fp_assert_map_str(m, "client_name", oracle.client_name)
+    fp_assert_map_str(m, "map_name", oracle.map_name)
+    fp_assert_map_str(m, "game_directory", oracle.game_directory)
+    fp_assert_map_str(m, "fullpackets_version", oracle.fullpackets_version)
+    fp_assert_map_str(m, "allow_clientside_entities", oracle.allow_clientside_entities)
+    fp_assert_map_str(m, "allow_clientside_particles", oracle.allow_clientside_particles)
+    fp_assert_map_str(m, "addons", oracle.addons)
+    fp_assert_map_str(m, "demo_version_name", oracle.demo_version_name)
+}
+
+fn fp_check_tables(st: ParserState, oracle: Vec<FpRegTable>) {
+    assert st.string_tables.len() == oracle.len()
+    for ti in 0u64..oracle.len() {
+        let want = oracle[ti]
+        let got = st.string_tables[ti]
+        assert got.name == want.name
+        assert got.user_data_fixed == want.user_data_fixed
+        assert got.user_data_size.to_i64() == want.user_data_size_bits.to_i64()
+        assert got.flags.to_i64() == want.flags
+        assert got.var_bit_counts == want.var_bit_counts
+        assert got.entries.len() == want.entry_count
+        assert got.entries.len() == want.entries.len()
+        for ei in 0u64..want.entries.len() {
+            let we = want.entries[ei]
+            let ge = got.entries[ei]
+            assert ge.key == we.key
+            assert ge.value.len() == we.len
+            assert fp_hex16(fnv64_bytes(ge.value.view_of())) == we.fnv64
+        }
+    }
+}
+
+fn fp_check_fullpacket_ticks(st: ParserState, oracle: Vec<i64>) {
+    assert st.fullpacket_ticks.len() == oracle.len()
+    for i in 0u64..oracle.len() {
+        assert st.fullpacket_ticks[i].to_i64() == oracle[i]
+    }
+}
+
+fn fp_check_descriptors(st: ParserState, oracle: Vec<FpDescriptor>) {
+    assert st.ge_list.descriptors.len() == oracle.len()
+    assert st.ge_list.by_name.len() == oracle.len()
+    for i in 0u64..oracle.len() {
+        let want = oracle[i]
+        let id: i32 = want.event_id.to_i32()
+        if st.ge_list.descriptors.lookup(id) is .Some(got) {
+            assert got.event_id == id
+            assert got.name == want.name
+            assert got.keys.len() == want.keys.len()
+            for ki in 0u64..want.keys.len() {
+                let wk = want.keys[ki]
+                let gk = got.keys[ki]
+                assert gk.kind == wk.kind.to_i32()
+                assert gk.name == wk.name
+            }
+        } else {
+            assert false
+        }
+        if st.ge_list.by_name.get_cloned_str(want.name) is .Some(mapped) {
+            assert mapped == id
+        } else {
+            assert false
+        }
+    }
+}
+
+fn fp_check_classes(st: ParserState, oracle: Vec<FpClass>) {
+    assert st.cls_by_id.len() == oracle.len()
+    for i in 0u64..oracle.len() {
+        let want = oracle[i]
+        assert want.id == i
+        let got = st.cls_by_id[i]
+        assert got.class_id == want.id.to_u32()
+        assert got.name == want.name
+        assert got.serializer == st.cls_root_ser[i]
+        if want.name == "None" {
+            assert got.serializer < 0i32
+        } else {
+            assert got.serializer >= 0i32
+        }
+    }
+}
+
+fn fp_check_convars(st: ParserState, oracle: Vec<FpConvar>) {
+    assert st.convars.len() == oracle.len()
+    for i in 0u64..oracle.len() {
+        let want = oracle[i]
+        if st.convars.get_cloned_str(want.name) is .Some(v) {
+            assert v == want.value
+        } else {
+            assert false
+        }
+    }
+}
+
+fn fp_check_baselines(st: ParserState, oracle: Vec<FpBaseline>, oracle_len: u64) {
+    assert oracle.len() == oracle_len
+    let non_max: u64 = 0u64
+    for i in 0u64..oracle.len() {
+        let want = oracle[i]
+        if want.class_id == 4294967295u64 {
+            continue
+        }
+        non_max += 1u64
+        if st.baselines.get_cloned(want.class_id.to_u32()) is .Some(v) {
+            assert v.len() == want.len
+            assert fp_hex16(fnv64_bytes(v.view_of())) == want.fnv64
+        } else {
+            assert false
+        }
+    }
+    assert st.baselines.len() == non_max
+}
+
+fn fp_check_players(st: ParserState, oracle: Vec<FpPlayer>, oracle_len: u64) {
+    assert oracle.len() == oracle_len
+    assert st.stringtable_players.len() == oracle_len
+    for i in 0u64..oracle.len() {
+        let want = oracle[i]
+        if st.stringtable_players.lookup(want.userid.to_i32()) is .Some(got) {
+            assert got.userid == want.userid.to_i32()
+            assert got.steamid == want.steamid
+            assert got.name == want.name
+            assert got.is_hltv == want.is_hltv
+        } else {
+            assert false
+        }
+    }
+}
+
+test "first pass registry parity vs Rust oracle on test_demo" {
+    provide { std.sys.Host } {
+        let demo = fp_read_demo()?
+        let huf = fp_read_huf()?
+        let oracle_file = fp_load_oracle()?
+        let oracle = oracle_file.test_demo
+        assert oracle_file.version == 1u64
+        let st = parse_restricted_first_pass(demo.view_of(), huf.view_of())?
+        assert st.fullpacket_offsets.len() == oracle.fullpacket_offsets_len
+        assert st.fullpacket_ticks.len() == oracle.fullpacket_ticks_len
+        fp_check_fullpacket_ticks(st, oracle.fullpacket_ticks)
+        assert st.cls_by_id.len() == oracle.cls_by_id_len
+        assert st.ge_list.descriptors.len() == oracle.ge_list_len
+        assert st.string_tables.len() == oracle.registry_tables_len
+        fp_check_header(st.header, oracle.header, oracle.header_fields)
+        fp_check_tables(st, oracle.string_tables)
+        fp_check_descriptors(st, oracle.descriptors)
+        fp_check_classes(st, oracle.classes)
+        fp_check_convars(st, oracle.convars)
+        fp_check_baselines(st, oracle.baselines, oracle.baselines_len)
+        fp_check_players(st, oracle.stringtable_players, oracle.stringtable_players_len)
+        assert st.header.build_num == 9842i32
+        assert st.header.game == ""
+        assert st.header.server_start_tick == 0i32
+    }
+}
+
+struct FpBitWriter {
+    bytes: Vec<u8>
+    bit_len: u64
+}
+
+fn fp_bw_new() -> FpBitWriter {
+    FpBitWriter { bytes: Vec.new<u8>(), bit_len: 0u64 }
+}
+
+fn fp_bw_write(mut w: FpBitWriter, value: u64, n: u32) {
+    for i in 0u64..n.to_u64() {
+        let bit: u64 = (value >> i) & 1u64
+        let pos: u64 = w.bit_len + i
+        let byte_index: u64 = pos / 8u64
+        let bit_index: u8 = (pos % 8u64).to_u8()
+        if byte_index >= w.bytes.len() {
+            w.bytes.push(0u8)
+        }
+        if bit != 0u64 {
+            w.bytes[byte_index] = w.bytes[byte_index] | (1u8 << bit_index)
+        }
+    }
+    w.bit_len += n.to_u64()
+}
+
+fn fp_bw_u_bit_var(mut w: FpBitWriter, v: u32) {
+    if v < 16u32 {
+        fp_bw_write(mut w, v.to_u64(), 6u32)
+    } else if v <= 255u32 {
+        fp_bw_write(mut w, (16u32 | (v & 15u32)).to_u64(), 6u32)
+        fp_bw_write(mut w, (v >> 4u32).to_u64(), 4u32)
+    } else if v <= 4095u32 {
+        fp_bw_write(mut w, (32u32 | (v & 15u32)).to_u64(), 6u32)
+        fp_bw_write(mut w, (v >> 4u32).to_u64(), 8u32)
+    } else {
+        fp_bw_write(mut w, (48u32 | (v & 15u32)).to_u64(), 6u32)
+        fp_bw_write(mut w, (v >> 4u32).to_u64(), 28u32)
+    }
+}
+
+fn fp_bw_varint(mut w: FpBitWriter, value: u64) {
+    loop (v: u64 = value) {
+        if v < 0x80u64 {
+            fp_bw_write(mut w, v, 8u32)
+            break
+        }
+        fp_bw_write(mut w, (v & 0x7fu64) | 0x80u64, 8u32)
+        continue(v >> 7u64)
+    }
+}
+
+fn fp_bw_bytes(mut w: FpBitWriter, data: [u8]) {
+    for i in 0..data.len() {
+        fp_bw_write(mut w, data[i].to_u64(), 8u32)
+    }
+}
+
+fn fp_bw_cstr(mut w: FpBitWriter, data: [u8]) {
+    fp_bw_bytes(mut w, data)
+    fp_bw_write(mut w, 0u64, 8u32)
+}
+
+fn fp_bw_msg(mut w: FpBitWriter, msg_type: u32, msg_bytes: [u8]) {
+    fp_bw_u_bit_var(mut w, msg_type)
+    fp_bw_varint(mut w, msg_bytes.len())
+    fp_bw_bytes(mut w, msg_bytes)
+}
+
+fn fp_push_varint(mut out: Vec<u8>, value: u64) {
+    loop (v: u64 = value) {
+        if v < 0x80u64 {
+            out.push(v.to_u8())
+            break
+        }
+        out.push(((v & 0x7fu64) | 0x80u64).to_u8())
+        continue(v >> 7u64)
+    }
+}
+
+fn fp_push_bytes(mut out: Vec<u8>, data: [u8]) {
+    for i in 0..data.len() {
+        out.push(data[i])
+    }
+}
+
+fn fp_push_pb_bytes(mut out: Vec<u8>, field: u64, data: [u8]) {
+    fp_push_varint(mut out, (field << 3u64) | 2u64)
+    fp_push_varint(mut out, data.len())
+    fp_push_bytes(mut out, data)
+}
+
+fn fp_push_pb_varint(mut out: Vec<u8>, field: u64, value: u64) {
+    fp_push_varint(mut out, field << 3u64)
+    fp_push_varint(mut out, value)
+}
+
+fn fp_demo_header_bytes() -> Vec<u8> {
+    let out: Vec<u8> = []
+    fp_push_bytes(mut out, b"PBDEMS2\x00")
+    for _ in 0..8 {
+        out.push(0u8)
+    }
+    out
+}
+
+fn fp_push_frame(mut demo: Vec<u8>, cmd: u32, tick: u64, payload: [u8]) {
+    fp_push_varint(mut demo, cmd.to_u64())
+    fp_push_varint(mut demo, tick)
+    fp_push_varint(mut demo, payload.len())
+    fp_push_bytes(mut demo, payload)
+}
+
+fn fp_wrap_packet(data: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    fp_push_pb_bytes(mut out, 3u64, data)
+    out
+}
+
+fn fp_signon_stream_demo(stream: [u8]) -> Vec<u8> {
+    let demo = fp_demo_header_bytes()
+    let payload = fp_wrap_packet(stream)
+    fp_push_frame(mut demo, 8u32, 0u64, payload.view_of())
+    demo
+}
+
+fn fp_pb_create_msg(
+    name: [u8],
+    num_entries: u64,
+    flags: u64,
+    string_data: [u8],
+    data_compressed: bool,
+    user_data_fixed: bool,
+    user_data_size: u64,
+    using_varint_bitcounts: bool
+) -> Vec<u8> {
+    let msg: Vec<u8> = []
+    fp_push_pb_bytes(mut msg, 1u64, name)
+    fp_push_pb_varint(mut msg, 2u64, num_entries)
+    if user_data_fixed {
+        fp_push_pb_varint(mut msg, 3u64, 1u64)
+    }
+    fp_push_pb_varint(mut msg, 4u64, user_data_size)
+    fp_push_pb_varint(mut msg, 6u64, flags)
+    fp_push_pb_bytes(mut msg, 7u64, string_data)
+    if data_compressed {
+        fp_push_pb_varint(mut msg, 9u64, 1u64)
+    }
+    if using_varint_bitcounts {
+        fp_push_pb_varint(mut msg, 10u64, 1u64)
+    }
+    msg
+}
+
+fn fp_pb_update_msg(table_id: u64, num_changed: u64, string_data: [u8]) -> Vec<u8> {
+    let msg: Vec<u8> = []
+    fp_push_pb_varint(mut msg, 1u64, table_id)
+    fp_push_pb_varint(mut msg, 2u64, num_changed)
+    fp_push_pb_bytes(mut msg, 3u64, string_data)
+    msg
+}
+
+fn fp_pb_items(str: [u8], data: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    fp_push_pb_bytes(mut out, 1u64, str)
+    fp_push_pb_bytes(mut out, 2u64, data)
+    out
+}
+
+fn fp_pb_demo_table(name: [u8], str: [u8], data: [u8]) -> Vec<u8> {
+    let item = fp_pb_items(str, data)
+    let tbl: Vec<u8> = []
+    fp_push_pb_bytes(mut tbl, 1u64, name)
+    fp_push_pb_bytes(mut tbl, 2u64, item.view_of())
+    tbl
+}
+
+fn fp_pb_string_tables(name: [u8], str: [u8], data: [u8]) -> Vec<u8> {
+    let tbl = fp_pb_demo_table(name, str, data)
+    let out: Vec<u8> = []
+    fp_push_pb_bytes(mut out, 1u64, tbl.view_of())
+    out
+}
+
+fn fp_pb_ge_key(kind: u64, name: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    fp_push_pb_varint(mut out, 1u64, kind)
+    fp_push_pb_bytes(mut out, 2u64, name)
+    out
+}
+
+fn fp_pb_ge_descriptor(id: u64, name: [u8], keys: Vec<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    fp_push_pb_varint(mut out, 1u64, id)
+    fp_push_pb_bytes(mut out, 2u64, name)
+    for i in 0u64..keys.len() {
+        fp_push_pb_bytes(mut out, 3u64, keys[i].view_of())
+    }
+    out
+}
+
+fn fp_pb_ge_list(descriptors: Vec<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0u64..descriptors.len() {
+        fp_push_pb_bytes(mut out, 1u64, descriptors[i].view_of())
+    }
+    out
+}
+
+fn fp_demo_single_frame(cmd: u32, payload: [u8]) -> Vec<u8> {
+    let demo = fp_demo_header_bytes()
+    fp_push_frame(mut demo, cmd, 0u64, payload)
+    demo
+}
+
+fn fp_expect_malformed(demo: [u8], huf: [u8]) -> bool fails { DemoParserError } {
+    try {
+        let _ = parse_restricted_first_pass(demo, huf)?
+        false
+    } catch {
+        DemoParserError.MalformedMessage => true
+        e => fail e
+    }
+}
+
+test "first pass header parses all 15 CDemoFileHeader fields" {
+    provide { std.sys.Host } {
+        let payload: Vec<u8> = []
+        fp_push_pb_bytes(mut payload, 1u64, b"PBDEMS2\x00")
+        fp_push_pb_varint(mut payload, 2u64, 7u64)
+        fp_push_pb_bytes(mut payload, 3u64, b"srv")
+        fp_push_pb_bytes(mut payload, 4u64, b"cli")
+        fp_push_pb_bytes(mut payload, 5u64, b"de_mirage")
+        fp_push_pb_bytes(mut payload, 6u64, b"/game")
+        fp_push_pb_varint(mut payload, 7u64, 2u64)
+        fp_push_pb_varint(mut payload, 8u64, 1u64)
+        fp_push_pb_varint(mut payload, 9u64, 0u64)
+        fp_push_pb_bytes(mut payload, 10u64, b"addons")
+        fp_push_pb_bytes(mut payload, 11u64, b"v1")
+        fp_push_pb_bytes(mut payload, 12u64, b"guid-1")
+        fp_push_pb_varint(mut payload, 13u64, 12345u64)
+        fp_push_pb_bytes(mut payload, 14u64, b"csgo")
+        fp_push_pb_varint(mut payload, 15u64, 777u64)
+        let demo = fp_demo_single_frame(1u32, payload.view_of())
+        let st = parse_restricted_first_pass(demo.view_of(), b"")?
+        let h = st.header
+        assert h.present
+        assert h.demo_file_stamp == "PBDEMS2\x00"
+        assert h.patch_version == 7i32
+        assert h.server_name == "srv"
+        assert h.client_name == "cli"
+        assert h.map_name == "de_mirage"
+        assert h.game_directory == "/game"
+        assert h.fullpackets_version == 2i32
+        assert h.allow_clientside_entities
+        assert !h.allow_clientside_particles
+        assert h.addons == "addons"
+        assert h.demo_version_name == "v1"
+        assert h.demo_version_guid == "guid-1"
+        assert h.build_num == 12345i32
+        assert h.game == "csgo"
+        assert h.server_start_tick == 777i32
+        let m = demo_header_string_map(h)
+        assert m.len() == 12u64
+        fp_assert_map_str(m, "allow_clientside_entities", "true")
+        fp_assert_map_str(m, "allow_clientside_particles", "false")
+    }
+}
+
+test "first pass applies Rust game event list fallback when no descriptors seen" {
+    provide { std.sys.Host } {
+        let demo = fp_demo_header_bytes()
+        let st = parse_restricted_first_pass(demo.view_of(), b"")?
+        assert st.ge_list.descriptors.len() == 272u64
+        assert st.ge_list.by_name.len() == 272u64
+        if st.ge_list.by_name.get_cloned_str("server_spawn") is .Some(id) {
+            assert id == 0i32
+        } else {
+            assert false
+        }
+        if st.ge_list.descriptors.lookup(0i32) is .Some(d) {
+            assert d.name == "server_spawn"
+            assert d.keys.len() == 10u64
+            assert d.keys[0u64].name == "hostname"
+            assert d.keys[0u64].kind == 1i32
+        } else {
+            assert false
+        }
+        if st.ge_list.by_name.get_cloned_str("clientside_reload_custom_econ") is .Some(id) {
+            assert id == 273i32
+        } else {
+            assert false
+        }
+        assert st.fullpacket_offsets.len() == 1u64
+        assert st.fullpacket_offsets[0u64] == 16u64
+        assert st.fullpacket_ticks.len() == 1u64
+        assert st.fullpacket_ticks[0u64] == -2147483648i32
+    }
+}
+
+test "first pass tracks snapshots, clears registry, and decompresses compressed values" {
+    provide { std.sys.Host } {
+        let snap_demo = fp_demo_header_bytes()
+        let tables = fp_pb_string_tables(b"snap", b"k1", b"v1")
+        fp_push_frame(mut snap_demo, 6u32, 0u64, tables.view_of())
+        let fp_payload = fp_pb_string_tables(b"snap", b"k2", b"v2")
+        let full_packet: Vec<u8> = []
+        fp_push_pb_bytes(mut full_packet, 1u64, fp_payload.view_of())
+        fp_push_frame(mut snap_demo, 13u32, 1u64, full_packet.view_of())
+        let st = parse_restricted_first_pass(snap_demo.view_of(), b"")?
+        assert st.string_tables.len() == 1u64
+        assert st.string_tables[0u64].name == "snap"
+        assert st.string_tables[0u64].entries.len() == 2u64
+        assert st.string_tables[0u64].entries[0u64].key == "k1"
+        assert st.string_tables[0u64].entries[0u64].value.len() == 2u64
+        assert st.string_tables[0u64].entries[1u64].key == "k2"
+        assert st.string_tables[0u64].entries[1u64].value.len() == 2u64
+        assert st.fullpacket_offsets.len() == 2u64
+        assert st.fullpacket_ticks.len() == 2u64
+
+        let comp = fp_read_packet_asset("stringtable_entry_value_instancebaseline.snappy")?
+        let raw = fp_read_packet_asset("stringtable_entry_value_instancebaseline.raw")?
+        let bw = fp_bw_new()
+        fp_bw_write(mut bw, 1u64, 1u32)
+        fp_bw_write(mut bw, 1u64, 1u32)
+        fp_bw_write(mut bw, 0u64, 1u32)
+        fp_bw_write(mut bw, 0x6bu64, 8u32)
+        fp_bw_write(mut bw, 0u64, 8u32)
+        fp_bw_write(mut bw, 1u64, 1u32)
+        fp_bw_write(mut bw, 1u64, 1u32)
+        fp_bw_write(mut bw, comp.len(), 17u32)
+        fp_bw_bytes(mut bw, comp.view_of())
+        let create = fp_pb_create_msg(b"cv", 1u64, 1u64, bw.bytes.view_of(), false, false, 0u64, false)
+        let w2 = fp_bw_new()
+        fp_bw_msg(mut w2, 44u32, create.view_of())
+        let demo2 = fp_signon_stream_demo(w2.bytes.view_of())
+        let st2 = parse_restricted_first_pass(demo2.view_of(), b"")?
+        assert st2.string_tables.len() == 1u64
+        assert st2.string_tables[0u64].name == "cv"
+        assert st2.string_tables[0u64].entries.len() == 1u64
+        assert st2.string_tables[0u64].entries[0u64].key == "k"
+        if std.bytes.eq(st2.string_tables[0u64].entries[0u64].value.view_of(), raw.view_of()) {
+            assert true
+        } else {
+            assert false
+        }
+
+        let create_data_snappy = fp_read_packet_asset("stringtable_create_data_decalprecache.snappy")?
+        let create_data = fp_pb_create_msg(b"decalprecache", 182u64, 0u64, create_data_snappy.view_of(), true, true, 1u64, true)
+        let w3 = fp_bw_new()
+        fp_bw_msg(mut w3, 44u32, create_data.view_of())
+        let demo3 = fp_signon_stream_demo(w3.bytes.view_of())
+        let st3 = parse_restricted_first_pass(demo3.view_of(), b"")?
+        assert st3.string_tables.len() == 1u64
+        assert st3.string_tables[0u64].name == "decalprecache"
+        assert st3.string_tables[0u64].entries.len() > 0u64
+        assert st3.string_tables[0u64].entries[0u64].key == "Params"
+
+        let clear_demo = fp_demo_header_bytes()
+        let stream: Vec<u8> = []
+        let bw4 = fp_bw_new()
+        let c_a = fp_pb_create_msg(b"a", 0u64, 0u64, b"", false, false, 0u64, false)
+        let c_b = fp_pb_create_msg(b"b", 0u64, 0u64, b"", false, false, 0u64, false)
+        fp_bw_msg(mut bw4, 44u32, c_a.view_of())
+        fp_bw_msg(mut bw4, 51u32, b"")
+        fp_bw_msg(mut bw4, 44u32, c_b.view_of())
+        fp_push_bytes(mut stream, bw4.bytes.view_of())
+        let clear_payload = fp_wrap_packet(stream.view_of())
+        fp_push_frame(mut clear_demo, 8u32, 0u64, clear_payload.view_of())
+        let st4 = parse_restricted_first_pass(clear_demo.view_of(), b"")?
+        assert st4.string_tables.len() == 1u64
+        assert st4.string_tables[0u64].name == "b"
+        assert st4.proto_table_names.len() == 1u64
+    }
+}
+
+test "first pass adversarial: truncated descriptors, forged counts, unknown ids, corrupt compressed data" {
+    provide { std.sys.Host } {
+        let truncated_ge = fp_bw_new()
+        fp_bw_msg(mut truncated_ge, 205u32, b"\x0a\x7f")
+        let d1 = fp_signon_stream_demo(truncated_ge.bytes.view_of())
+        assert fp_expect_malformed(d1.view_of(), b"")?
+
+        let forged = fp_pb_create_msg(b"x", 2147483647u64, 0u64, b"\x00", false, false, 0u64, false)
+        let forged_w = fp_bw_new()
+        fp_bw_msg(mut forged_w, 44u32, forged.view_of())
+        let d2 = fp_signon_stream_demo(forged_w.bytes.view_of())
+        assert fp_expect_malformed(d2.view_of(), b"")?
+
+        let unknown_upd = fp_pb_update_msg(0u64, 0u64, b"")
+        let unknown_w = fp_bw_new()
+        fp_bw_msg(mut unknown_w, 45u32, unknown_upd.view_of())
+        let d3 = fp_signon_stream_demo(unknown_w.bytes.view_of())
+        let unknown_code: bool = try {
+            let _ = parse_restricted_first_pass(d3.view_of(), b"")?
+            false
+        } catch {
+            DemoParserError.StringTableNotFound => true
+            e => fail e
+        }
+        assert unknown_code
+
+        let corrupt_create_data = fp_pb_create_msg(b"x", 1u64, 1u64, b"\xff\xff", true, false, 0u64, false)
+        let cc_w = fp_bw_new()
+        fp_bw_msg(mut cc_w, 44u32, corrupt_create_data.view_of())
+        let d4 = fp_signon_stream_demo(cc_w.bytes.view_of())
+        assert fp_expect_malformed(d4.view_of(), b"")?
+
+        let cv = fp_bw_new()
+        fp_bw_write(mut cv, 1u64, 1u32)
+        fp_bw_write(mut cv, 1u64, 1u32)
+        fp_bw_write(mut cv, 0u64, 1u32)
+        fp_bw_write(mut cv, 0x6bu64, 8u32)
+        fp_bw_write(mut cv, 0u64, 8u32)
+        fp_bw_write(mut cv, 1u64, 1u32)
+        fp_bw_write(mut cv, 1u64, 1u32)
+        fp_bw_write(mut cv, 2u64, 17u32)
+        fp_bw_write(mut cv, 0xffu64, 8u32)
+        fp_bw_write(mut cv, 0xffu64, 8u32)
+        let corrupt_value = fp_pb_create_msg(b"cv", 1u64, 1u64, cv.bytes.view_of(), false, false, 0u64, false)
+        let cv_w = fp_bw_new()
+        fp_bw_msg(mut cv_w, 44u32, corrupt_value.view_of())
+        let d5 = fp_signon_stream_demo(cv_w.bytes.view_of())
+        assert fp_expect_malformed(d5.view_of(), b"")?
+    }
+}
+
+test "first pass seed keeps full registry snapshot and isolates per-segment state" {
+    provide { std.sys.Host } {
+        let demo = fp_demo_header_bytes()
+        let tables = fp_pb_string_tables(b"snap", b"k1", b"v1")
+        fp_push_frame(mut demo, 6u32, 0u64, tables.view_of())
+        let payload: Vec<u8> = []
+        fp_push_pb_bytes(mut payload, 1u64, b"stamp")
+        fp_push_pb_bytes(mut payload, 5u64, b"de_mirage")
+        fp_push_frame(mut demo, 1u32, 0u64, payload.view_of())
+        let conv = fp_bw_new()
+        let cvars: Vec<u8> = []
+        let cvar: Vec<u8> = []
+        fp_push_pb_bytes(mut cvar, 1u64, b"sv_test")
+        fp_push_pb_bytes(mut cvar, 2u64, b"1")
+        fp_push_pb_bytes(mut cvars, 1u64, cvar.view_of())
+        fp_push_pb_bytes(mut conv.bytes, 1u64, cvars.view_of())
+        let w = fp_bw_new()
+        fp_bw_msg(mut w, 6u32, conv.bytes.view_of())
+        let stream_payload = fp_wrap_packet(w.bytes.view_of())
+        fp_push_frame(mut demo, 8u32, 0u64, stream_payload.view_of())
+        let st = parse_restricted_first_pass(demo.view_of(), b"")?
+        assert st.string_tables.len() == 1u64
+        assert st.convars.len() == 1u64
+        assert st.header.present
+        assert st.ge_list.descriptors.len() == 272u64
+        let seeded = ParserState.new_seeded(st)
+        assert seeded.string_tables.len() == st.string_tables.len()
+        assert seeded.ge_list.descriptors.len() == st.ge_list.descriptors.len()
+        assert seeded.convars.len() == st.convars.len()
+        assert seeded.header.map_name == st.header.map_name
+        seeded.convars.insert("extra", "extra")
+        seeded.string_tables.clear()
+        assert st.convars.len() == 1u64
+        assert st.string_tables.len() == 1u64
+    }
+}
+
+test "first pass registry parity vs Rust oracle on large demo when SPIKE_LARGE_DEMO is set" {
+    provide { std.sys.Host } {
+        let oracle_file = fp_load_oracle()?
+        assert oracle_file.version == 1u64
+        let path = std.sys.Env.var("SPIKE_LARGE_DEMO")
+        if path is .Some(p) {
+            let demo = std.sys.Fs.read(p)?
+            let huf = fp_read_huf()?
+            let oracle = oracle_file.large_mirage
+            let st = parse_restricted_first_pass(demo.view_of(), huf.view_of())?
+            assert st.fullpacket_offsets.len() == oracle.fullpacket_offsets_len
+            assert st.fullpacket_ticks.len() == oracle.fullpacket_ticks_len
+            fp_check_fullpacket_ticks(st, oracle.fullpacket_ticks)
+            assert st.cls_by_id.len() == oracle.cls_by_id_len
+            assert st.ge_list.descriptors.len() == oracle.ge_list_len
+            assert st.string_tables.len() == oracle.registry_tables_len
+            fp_check_header(st.header, oracle.header, oracle.header_fields)
+            fp_check_tables(st, oracle.string_tables)
+            fp_check_descriptors(st, oracle.descriptors)
+            fp_check_classes(st, oracle.classes)
+            fp_check_convars(st, oracle.convars)
+            fp_check_baselines(st, oracle.baselines, oracle.baselines_len)
+            fp_check_players(st, oracle.stringtable_players, oracle.stringtable_players_len)
+        }
+    }
+}
+
+test "first pass registry parity vs Rust oracle on test_demo seeded state" {
+    provide { std.sys.Host } {
+        let demo = fp_read_demo()?
+        let huf = fp_read_huf()?
+        let oracle_file = fp_load_oracle()?
+        let oracle = oracle_file.test_demo
+        let st = parse_restricted_first_pass(demo.view_of(), huf.view_of())?
+        let seeded = ParserState.new_seeded(st)
+        assert seeded.string_tables.len() == oracle.registry_tables_len
+        assert seeded.ge_list.descriptors.len() == oracle.ge_list_len
+        assert seeded.cls_by_id.len() == oracle.cls_by_id_len
+        assert seeded.convars.len() == oracle.convars.len()
+        assert seeded.stringtable_players.len() == oracle.stringtable_players_len
+        assert seeded.fullpacket_offsets.len() == 0u64
+        assert seeded.fullpacket_ticks.len() == 0u64
+        for i in 0u64..seeded.string_tables.len() {
+            assert seeded.string_tables[i].name == oracle.string_tables[i].name
+            assert seeded.string_tables[i].entries.len() == 0u64
+            assert seeded.string_tables[i].index.len() == 0u64
+            assert seeded.string_tables[i].var_bit_counts == oracle.string_tables[i].var_bit_counts
+        }
+        seeded.convars.insert("fp_seed", "1")
+        assert st.convars.len() == oracle.convars.len()
+    }
+}
+
+test "first pass svc create overwrites snapshot table meta before update decode" {
+    provide { std.sys.Host } {
+        let demo = fp_demo_header_bytes()
+        let tables = fp_pb_string_tables(b"mytbl", b"snap_key", b"snap_val")
+        fp_push_frame(mut demo, 6u32, 0u64, tables.view_of())
+        let upd = fp_bw_new()
+        fp_bw_write(mut upd, 1u64, 1u32)
+        fp_bw_write(mut upd, 1u64, 1u32)
+        fp_bw_write(mut upd, 0u64, 1u32)
+        fp_bw_cstr(mut upd, b"upd_key")
+        fp_bw_write(mut upd, 1u64, 1u32)
+        fp_bw_write(mut upd, 0xabu64, 8u32)
+        fp_bw_write(mut upd, 0xcdu64, 8u32)
+        let create = fp_pb_create_msg(b"mytbl", 0u64, 3u64, b"", false, true, 16u64, true)
+        let update = fp_pb_update_msg(0u64, 1u64, upd.bytes.view_of())
+        let w = fp_bw_new()
+        fp_bw_msg(mut w, 44u32, create.view_of())
+        fp_bw_msg(mut w, 45u32, update.view_of())
+        let stream_payload = fp_wrap_packet(w.bytes.view_of())
+        fp_push_frame(mut demo, 8u32, 1u64, stream_payload.view_of())
+        let st = parse_restricted_first_pass(demo.view_of(), b"")?
+        assert st.string_tables.len() == 1u64
+        let t = st.string_tables[0u64]
+        assert t.name == "mytbl"
+        assert t.user_data_fixed
+        assert t.user_data_size == 16i32
+        assert t.flags == 3i32
+        assert t.var_bit_counts
+        assert t.entries.len() == 2u64
+        assert t.entries[0u64].key == "snap_key"
+        assert t.entries[1u64].key == "upd_key"
+        assert t.entries[1u64].value.len() == 2u64
+        assert t.entries[1u64].value[0u64] == 0xabu8
+        assert t.entries[1u64].value[1u64] == 0xcdu8
+    }
+}
+
+test "first pass varint bitcount stringtable length branch" {
+    provide { std.sys.Host } {
+        let comp = fp_read_packet_asset("stringtable_entry_value_instancebaseline.snappy")?
+        let raw = fp_read_packet_asset("stringtable_entry_value_instancebaseline.raw")?
+        let bw = fp_bw_new()
+        fp_bw_write(mut bw, 1u64, 1u32)
+        fp_bw_write(mut bw, 1u64, 1u32)
+        fp_bw_write(mut bw, 0u64, 1u32)
+        fp_bw_cstr(mut bw, b"alpha")
+        fp_bw_write(mut bw, 1u64, 1u32)
+        fp_bw_write(mut bw, 0u64, 1u32)
+        fp_bw_u_bit_var(mut bw, 20u32)
+        for i in 0u64..20u64 {
+            fp_bw_write(mut bw, 0xa0u64 + i, 8u32)
+        }
+        fp_bw_write(mut bw, 1u64, 1u32)
+        fp_bw_write(mut bw, 1u64, 1u32)
+        fp_bw_write(mut bw, 0u64, 1u32)
+        fp_bw_cstr(mut bw, b"beta")
+        fp_bw_write(mut bw, 1u64, 1u32)
+        fp_bw_write(mut bw, 1u64, 1u32)
+        fp_bw_u_bit_var(mut bw, comp.len().to_u32())
+        fp_bw_bytes(mut bw, comp.view_of())
+        let create = fp_pb_create_msg(b"varbits", 2u64, 1u64, bw.bytes.view_of(), false, false, 0u64, true)
+        let w = fp_bw_new()
+        fp_bw_msg(mut w, 44u32, create.view_of())
+        let demo = fp_signon_stream_demo(w.bytes.view_of())
+        let st = parse_restricted_first_pass(demo.view_of(), b"")?
+        assert st.string_tables.len() == 1u64
+        let t = st.string_tables[0u64]
+        assert t.name == "varbits"
+        assert !t.user_data_fixed
+        assert t.flags == 1i32
+        assert t.var_bit_counts
+        assert t.entries.len() == 2u64
+        assert t.entries[0u64].key == "alpha"
+        assert t.entries[0u64].value.len() == 20u64
+        for i in 0u64..20u64 {
+            assert t.entries[0u64].value[i] == (0xa0u64 + i).to_u8()
+        }
+        assert t.entries[1u64].key == "beta"
+        if std.bytes.eq(t.entries[1u64].value.view_of(), raw.view_of()) {
+            assert true
+        } else {
+            assert false
+        }
+    }
+}
+
+test "first pass rejects invalid UTF-8 header string" {
+    provide { std.sys.Host } {
+        let payload: Vec<u8> = []
+        fp_push_pb_bytes(mut payload, 3u64, b"\xff\xfe")
+        let demo = fp_demo_single_frame(1u32, payload.view_of())
+        assert fp_expect_malformed(demo.view_of(), b"")?
+    }
+}
+
+test "first pass game event list last message wins" {
+    provide { std.sys.Host } {
+        let keys1: Vec<Vec<u8>> = []
+        keys1.push(fp_pb_ge_key(1u64, b"reason"))
+        let descs1: Vec<Vec<u8>> = []
+        descs1.push(fp_pb_ge_descriptor(3u64, b"old_event", keys1))
+        let list1 = fp_pb_ge_list(descs1)
+        let keys2: Vec<Vec<u8>> = []
+        keys2.push(fp_pb_ge_key(2u64, b"value"))
+        let descs2: Vec<Vec<u8>> = []
+        descs2.push(fp_pb_ge_descriptor(7u64, b"new_event", keys2))
+        let list2 = fp_pb_ge_list(descs2)
+        let w = fp_bw_new()
+        fp_bw_msg(mut w, 205u32, list1.view_of())
+        fp_bw_msg(mut w, 205u32, list2.view_of())
+        let demo = fp_signon_stream_demo(w.bytes.view_of())
+        let st = parse_restricted_first_pass(demo.view_of(), b"")?
+        assert st.ge_list.descriptors.len() == 1u64
+        assert st.ge_list.by_name.len() == 1u64
+        assert st.ge_list.descriptors.lookup(3i32) is .None
+        if st.ge_list.descriptors.lookup(7i32) is .Some(d) {
+            assert d.event_id == 7i32
+            assert d.name == "new_event"
+            assert d.keys.len() == 1u64
+            assert d.keys[0u64].kind == 2i32
+            assert d.keys[0u64].name == "value"
+        } else {
+            assert false
+        }
+        if st.ge_list.by_name.get_cloned_str("new_event") is .Some(id) {
+            assert id == 7i32
+        } else {
+            assert false
+        }
+        assert st.ge_list.by_name.get_cloned_str("old_event") is .None
+    }
+}
